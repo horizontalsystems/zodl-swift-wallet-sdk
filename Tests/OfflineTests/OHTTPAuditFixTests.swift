@@ -105,7 +105,7 @@ final class OHTTPAuditFixTests: XCTestCase {
     /// Tests that header stripping works for alias URLs (cmc.zodl.com, near.zodl.com, vote.zodl.com).
     func testHeaderStrippingForAliasHosts() {
         // Alias hosts that should have headers stripped
-        let aliasHosts = ["cmc.zodl.com", "near.zodl.com", "vote.zodl.com"]
+        let aliasHosts = ["cmc.zodl.com", "near.zodl.com", "vote.zodl.com", "swapkit.zodl.com"]
 
         for host in aliasHosts {
             XCTAssertTrue(

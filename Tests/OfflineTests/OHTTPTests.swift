@@ -31,7 +31,7 @@ final class OHTTPTests: XCTestCase {
     func testTheCredentialAliasesAreNotLightwalletdGateways() {
         // An alias is an HTTP destination the gateway serves with its own credentials. Typed as a custom
         // server it must stay a plain host: never sealed to the gateway as a lightwalletd endpoint.
-        for alias in ["cmc.zodl.com", "near.zodl.com", "vote.zodl.com", "flexa.zodl.com", "CMC.zodl.com"] {
+        for alias in ["cmc.zodl.com", "near.zodl.com", "vote.zodl.com", "flexa.zodl.com", "swapkit.zodl.com", "CMC.zodl.com"] {
             XCTAssertFalse(OHTTPEndpoints.isGateway(alias), alias)
             XCTAssertTrue(OHTTPEndpoints.isAliasHost(alias), alias)
             XCTAssertNoThrow(try OHTTPEndpoints.checkGatewayNetwork(host: alias, network: .testnet), alias)
@@ -39,6 +39,14 @@ final class OHTTPTests: XCTestCase {
         XCTAssertFalse(OHTTPEndpoints.isAliasHost(OHTTPTestSupport.mainnetHost))
         XCTAssertFalse(OHTTPEndpoints.isAliasHost("prod.vote-chain-primary.valargroup.org"))
         XCTAssertFalse(OHTTPEndpoints.isAliasHost("example.com"))
+    }
+
+    func testSwapkitMapsToItsAlias() throws {
+        OHTTPTestSupport.installExampleConfiguration()
+        let url = try XCTUnwrap(URL(string: "https://api.swapkit.dev/v3/quote"))
+        let proxied = try XCTUnwrap(OHTTPEndpoints.proxyURL(for: url))
+        XCTAssertEqual(proxied.host, "swapkit.zodl.com")
+        XCTAssertEqual(proxied.path, "/v3/quote")
     }
 
     func testOHTTPEndpointsRelayMapping() throws {

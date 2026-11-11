@@ -31,6 +31,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relay weights key).
   `OHTTPEndpoints.relayWeightsBlockID(for:)` returns the id of the block in force, or `""` for the
   app's own shares, for a diagnostics screen.
+- `api.swapkit.dev` maps to the mainnet-only gateway alias `swapkit.zodl.com`, whose credentials the
+  gateway adds; its traffic counts under the `.swaps` health scope.
 
 ## Changed
 
