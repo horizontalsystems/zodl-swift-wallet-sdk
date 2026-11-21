@@ -203,8 +203,11 @@ final class OHTTPHealthTraffic: Sendable {
 /// Classification is copied before reading any thread-local native error text or disposing owners.
 struct OHTTPNativeHTTPFailure: Error {
     let outcome: OHTTPHealthOutcome
+    /// The native kind of the failure: 1 deadline, 2 transport, 3 configuration, 4 size limit, 5 inconclusive.
+    let kind: UInt32
 
     init(_ native: FfiTorHttpOutcome) {
+        kind = native.kind
         switch native.http_status {
         case 401, 403, 426: outcome = .policyRejected
         case 400, 404, 405, 409, 413, 415, 422: outcome = .responseRejected

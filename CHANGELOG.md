@@ -28,7 +28,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OHTTPEndpoints.relayURL(for:)` returns it, the route's health and key-configuration cache belong
   to it, and the signed key configuration is fetched through it first, then through the others in
   list order, and only then from DNS. The relays of a list share the key-fetch time: the first gets
-  half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request is never sent twice, to the same relay or another.
+  half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request
+  is never sent twice, to the same relay or another.
 
 ## Changed
 

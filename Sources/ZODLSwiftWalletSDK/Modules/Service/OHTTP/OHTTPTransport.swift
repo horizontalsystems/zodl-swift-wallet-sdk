@@ -1020,7 +1020,7 @@ extension OHTTPTransport {
 
 extension OHTTPTransport {
     /// Tries DNS-over-HTTPS as a fallback source when relay fetch or verification fails.
-    /// Queries each resolver in order (Cloudflare, then Google), parses the DoH JSON
+    /// Queries each resolver of the core's list in order, parses the DoH JSON
     /// response to extract the signed envelope, and verifies it.
     /// If the gateway is unknown (no DNS source), the original relay error is thrown.
     /// If all DNS resolvers fail, the original relay error is thrown (preserving its kind).
@@ -1233,10 +1233,18 @@ struct OHTTPRelayAttempt: Sendable {
         failed(with: error)
     }
 
-    /// Whether `error` counts against the relay: not a cancellation, a size limit, or a timeout of a wait
-    /// shorter than ``minimumRelayTimeout`` (the caller's deadline, not the relay's).
+    /// Whether `error` counts against the relay: not a cancellation, a size limit, a local configuration
+    /// failure, or a timeout of a wait shorter than ``minimumRelayTimeout`` (the caller's deadline, not the
+    /// relay's). A timeout is the URL loading system's, or the deadline of the native sender over Tor.
     static func isRelayFailure(_ error: Error, timeout: TimeInterval) -> Bool {
         if error is CancellationError { return false }
+        if let error = error as? OHTTPNativeHTTPFailure {
+            switch error.kind {
+            case 1: return timeout >= minimumRelayTimeout
+            case 3, 4: return false
+            default: return true
+            }
+        }
         if let error = error as? URLError {
             switch error.code {
             case .cancelled: return false

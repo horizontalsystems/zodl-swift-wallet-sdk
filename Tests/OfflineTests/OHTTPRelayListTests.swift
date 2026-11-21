@@ -8,6 +8,7 @@
 //
 
 import CryptoKit
+import libzcashlc
 import XCTest
 @testable import ZODLSwiftWalletSDK
 
@@ -432,6 +433,33 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(CancellationError(), timeout: 30))
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(OHTTPError.responseTooLarge("x"), timeout: 30))
         XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(URLError(.cannotConnectToHost), timeout: 1))
+    }
+
+    /// The native sender over Tor reports its deadline, a size limit and a local configuration failure by kind.
+    func testANativeDeadlineFollowsTheSameRuleAsATimeout() {
+        func native(_ kind: UInt32) -> Error {
+            OHTTPNativeHTTPFailure(FfiTorHttpOutcome(kind: kind, http_status: 0, retry_not_before_ns: 0))
+        }
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(native(1), timeout: 2), "a short deadline is the caller's")
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(native(1), timeout: 5))
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(native(2), timeout: 2), "a transport failure is the relay's")
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(native(3), timeout: 30), "a configuration failure is local")
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(native(4), timeout: 30), "a size limit is not reported")
+    }
+
+    func testANativeDeadlineUnderFiveSecondsReportsNothing() async throws {
+        let (_, b) = try installRelays("deadline")
+        let recorder = Recorder()
+        let transport = try makeAnsweringTransport(recorder: recorder) { request in
+            if request.url?.host == b {
+                throw OHTTPNativeHTTPFailure(FfiTorHttpOutcome(kind: 1, http_status: 0, retry_not_before_ns: 0))
+            }
+            return (Data(), OHTTPTestSupport.response(for: request.url, status: 409))
+        }
+        for _ in 0..<80 {
+            _ = try? await transport.roundTrip(request: request, timeoutMS: 2000)
+        }
+        XCTAssertGreaterThan(recorder.posts.filter { $0 == b }.count, 1, "the relay stays in the choice")
     }
 
     func testAPausedRelayHandsThePostOnInListOrderAfterIt() async throws {
