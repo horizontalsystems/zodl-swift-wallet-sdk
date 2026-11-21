@@ -779,11 +779,12 @@ actor OHTTPTransport {
         guard status == 429 else { return }
         let delay = Self.retryAfter(retryAfter) ?? Self.defaultRateLimitPause
         let pausedRelay = relay ?? relayURL
-        await keyCache.setBackoff(until: Date().addingTimeInterval(delay), for: backoffKey(for: pausedRelay))
-        // The core's choice passes the paused relay over, so that the relay it picks is one a post goes to.
+        // The core's choice passes the paused relay over, so that the relay it picks is one a post goes to. Told
+        // first, synchronously: while this actor waits on the cache below, another request may already choose.
         if relayList().configured {
             OHTTPNative.noteRelayPause(pausedRelay, delay: delay)
         }
+        await keyCache.setBackoff(until: Date().addingTimeInterval(delay), for: backoffKey(for: pausedRelay))
     }
 
     /// Fails at once, without sending, while the pause of an earlier 429 through `relay` (default

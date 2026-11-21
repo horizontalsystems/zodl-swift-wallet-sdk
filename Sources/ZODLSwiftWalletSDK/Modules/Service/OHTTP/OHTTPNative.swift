@@ -348,7 +348,10 @@ enum OHTTPNative {
     /// that ``chooseRelayURL(for:)`` passes it over while another relay of its list is not paused.
     static func noteRelayPause(_ relayURL: String, delay: TimeInterval) {
         let bytes = Array(relayURL.utf8)
-        let milliseconds = UInt64(max(0, delay) * 1000)
+        // NaN, negative and huge delays are clamped before the conversion, which would trap on them; the core caps
+        // a pause at its own maximum anyway.
+        let seconds = delay.isNaN ? 0 : min(max(0, delay), 86_400)
+        let milliseconds = UInt64(seconds * 1000)
         _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_pause($0.baseAddress, UInt($0.count), milliseconds) }
     }
 
