@@ -344,6 +344,14 @@ enum OHTTPNative {
         _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_success_of($0.baseAddress, UInt($0.count), sentAt) }
     }
 
+    /// Tells the core's relay selector that `relayURL` asked for a pause of `delay` (a 429's `Retry-After`), so
+    /// that ``chooseRelayURL(for:)`` passes it over while another relay of its list is not paused.
+    static func noteRelayPause(_ relayURL: String, delay: TimeInterval) {
+        let bytes = Array(relayURL.utf8)
+        let milliseconds = UInt64(max(0, delay) * 1000)
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_pause($0.baseAddress, UInt($0.count), milliseconds) }
+    }
+
     /// Whether an outer `status` counts as the relay's failure (429, 5xx, a redirect, 401, 403, 404, 405, 407,
     /// 421). The request is not sent again whatever the answer.
     static func relayStatusFailsOver(_ status: Int) -> Bool {

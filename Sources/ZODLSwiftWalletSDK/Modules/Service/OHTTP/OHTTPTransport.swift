@@ -778,7 +778,12 @@ actor OHTTPTransport {
         OHTTPHealthTraffic.current?.outerResponse(status: status, retryAfter: retryAfter)
         guard status == 429 else { return }
         let delay = Self.retryAfter(retryAfter) ?? Self.defaultRateLimitPause
-        await keyCache.setBackoff(until: Date().addingTimeInterval(delay), for: backoffKey(for: relay ?? relayURL))
+        let pausedRelay = relay ?? relayURL
+        await keyCache.setBackoff(until: Date().addingTimeInterval(delay), for: backoffKey(for: pausedRelay))
+        // The core's choice passes the paused relay over, so that the relay it picks is one a post goes to.
+        if relayList().configured {
+            OHTTPNative.noteRelayPause(pausedRelay, delay: delay)
+        }
     }
 
     /// Fails at once, without sending, while the pause of an earlier 429 through `relay` (default
@@ -1161,11 +1166,18 @@ extension OHTTPTransport {
     /// (nothing has been sent, so it may); with every relay paused it fails as that 429, without sending. The
     /// hand-over skips paused relays only: it may land on a relay the core's selector holds out after a failure,
     /// which is still better than not sending.
+    ///
+    /// The core's choice may make this post the probe of a relay whose hold just ended, so it is asked for only
+    /// once nothing local stands in the way of sending: a spent budget fails first, and the core knows the relays'
+    /// pauses, so that it chooses one that is not paused while there is one.
     func relayForPost() async throws -> OHTTPRelayPost {
         let (relays, configured) = relayList()
         var drawn = relayURL
-        if configured, relays.count > 1, let choice = OHTTPNative.chooseRelayURL(for: gatewayHost), relays.contains(choice) {
-            drawn = choice
+        if configured, relays.count > 1 {
+            _ = try Self.budgeted(URLRequest(url: URL(fileURLWithPath: "/")))
+            if let choice = OHTTPNative.chooseRelayURL(for: gatewayHost), relays.contains(choice) {
+                drawn = choice
+            }
         }
         let start = relays.firstIndex(of: drawn) ?? 0
         for offset in relays.indices {

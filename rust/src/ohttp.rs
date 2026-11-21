@@ -42,9 +42,9 @@ use ffi_helpers::panic::catch_panic;
 use zodl_ohttp_client::{
     BhttpRequest, BhttpResponse, ChunkedResponseDecoder, ChunkedResponseOpener, ClientProfile,
     KEY_BYTES, KeyConfig, Network, NetworkRule, OhttpNetworks, OuterOutcome, OuterResponse,
-    RelaySelector, ResponseEvent, check_size, classify_outer_response, encapsulate_chunked_request,
-    encode_bhttp_request, pack_fields, relay_status_fails_over, signed_config_url, unpack_fields,
-    verify_signed_config,
+    RelayBackoff, RelaySelector, ResponseEvent, check_size, classify_outer_response,
+    encapsulate_chunked_request, encode_bhttp_request, pack_fields, relay_status_fails_over,
+    signed_config_url, unpack_fields, verify_signed_config,
 };
 
 use crate::ohttp_config::installed_networks;
@@ -1222,6 +1222,32 @@ pub unsafe extern "C" fn zcashlc_ohttp_note_relay_success_of(
     unwrap_exc_or(res, false)
 }
 
+/// Reports that the relay at `relay_url` asked for a pause of `delay_ms` milliseconds (a `429` and its
+/// `Retry-After`, capped at the core's maximum) before its next request (`RelayBackoff::global`).
+/// [`zcashlc_ohttp_choose_relay_for`] then passes the relay over while the pause runs and another
+/// relay of its list is not paused, so that a request it chooses is one that will be sent. A shorter
+/// pause never cuts a running one short.
+///
+/// Returns false, with the last error set, only for a URL that is not UTF-8.
+///
+/// # Safety
+///
+/// - `relay_url` must be valid for reads for `relay_url_len` bytes, with an alignment of `1`, or
+///   null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_note_relay_pause(
+    relay_url: *const u8,
+    relay_url_len: usize,
+    delay_ms: u64,
+) -> bool {
+    let res = catch_panic(|| {
+        let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
+        RelayBackoff::global().note(relay_url, Duration::from_millis(delay_ms));
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
 /// Whether an outer `status` from a relay counts as that relay's failure, to be reported with
 /// [`zcashlc_ohttp_note_relay_failure_of`]: `429`, any `5xx`, a redirect, and
 /// `401`/`403`/`404`/`405`/`407`/`421` (`relay_status_fails_over`). The request is not sent again
@@ -1860,6 +1886,24 @@ mod tests {
             (0..200).any(|_| choose_relay_for(host).as_deref() == Some(b)),
             "b is back in the choice"
         );
+    }
+
+    #[test]
+    fn a_paused_relay_is_not_chosen_while_another_is_not() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-pause.example/relay";
+        let b = "https://relay-b.list-pause.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        assert!(unsafe { zcashlc_ohttp_note_relay_pause(b.as_ptr(), b.len(), 60_000) });
+        for _ in 0..64 {
+            assert_eq!(choose_relay_for(host).as_deref(), Some(a), "b is paused");
+        }
+        let bad = [0xff_u8];
+        zcashlc_clear_last_error();
+        assert!(!unsafe { zcashlc_ohttp_note_relay_pause(bad.as_ptr(), bad.len(), 1) });
+        assert!(zcashlc_last_error_length() > 0);
+        zcashlc_clear_last_error();
     }
 
     #[test]

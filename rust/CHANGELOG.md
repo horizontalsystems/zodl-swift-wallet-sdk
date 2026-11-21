@@ -95,7 +95,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with `zcashlc_string_free`); `zcashlc_ohttp_profile_info` returns the profile's request headers and
     key-cache rules as an `OhttpProfileInfo`, freed with `zcashlc_free_ohttp_profile_info`.
 
-- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0).
+- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0 and 2.3.0).
   `zcashlc_ohttp_relay_url_for` returns the stable relay, the first of the list, as before; use it for the
   key-configuration cache, the health route and the first key-configuration fetch. Every string below is
   freed with `zcashlc_string_free`, and a host that is not a configured gateway gives NULL with no last error.
@@ -105,6 +105,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
     configuration order, one per line (`\n`-separated), the stable relay first: the order of the
     key-configuration fetch and of the hand-over of a request whose relay is paused.
+  - `zcashlc_ohttp_note_relay_pause(relay_url, relay_url_len, delay_ms)` records a relay's `429` pause, so that
+    `zcashlc_ohttp_choose_relay_for` passes it over while another relay of the list is not paused. A choice may
+    make its request the probe of a relay whose hold just ended: ask for one only for a request that will be sent.
   - `zcashlc_ohttp_relay_clock_now()` reads the monotonic relay clock (nanoseconds); read it just before a post.
   - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns)` reports a post that failed
     through that relay (no connection, a broken exchange, an answer that does not open, a success that is no
