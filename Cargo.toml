@@ -166,7 +166,7 @@ hex = "0.4"
 # `zcashlc_ohttp_*` C functions. At least 2.2.0, the first with relay lists (`choose_relay_for`,
 # `relays`, `RelaySelector`). The SDK and Slipstream must take it from the same source: the engine
 # takes the OHTTP configuration as this crate's `OhttpNetworks`, which a second source would make a
-# different type. `[patch.crates-io]` below replaces it for the whole graph, Slipstream included.
+# different type: both resolve to this one crates.io release.
 zodl-ohttp-client = { version = "2.2", default-features = false }
 
 [dev-dependencies]
@@ -273,10 +273,6 @@ zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a
 zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zip321 = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-# zodl-ohttp-client 2.2.0 (relay lists) from its public repository until it is published to
-# crates.io; then this pin goes and the requirement above takes the published 2.2.0. It replaces the
-# crate for Slipstream too, so both keep one `OhttpNetworks` type.
-zodl-ohttp-client = { git = "https://github.com/zodl-inc/zodl-ohttp", rev = "32bb16e6af4fbb1e3400380d3abf0e37e7c59cfc" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes
