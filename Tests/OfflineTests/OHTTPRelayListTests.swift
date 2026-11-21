@@ -7,6 +7,7 @@
 //  passed over, and no request is ever sent twice.
 //
 
+import CryptoKit
 import XCTest
 @testable import ZODLSwiftWalletSDK
 
@@ -18,6 +19,7 @@ final class OHTTPRelayListTests: XCTestCase {
 
     private final class Recorder: @unchecked Sendable {
         var gets: [String] = []
+        var getTimeouts: [TimeInterval] = []
         var posts: [String] = []
     }
 
@@ -57,21 +59,66 @@ final class OHTTPRelayListTests: XCTestCase {
         get: @escaping (String) throws -> Int = { _ in 200 },
         post: @escaping (String) throws -> Int
     ) throws -> OHTTPTransport {
+        try makeAnsweringTransport(recorder: recorder, keyCache: keyCache, get: get) { request in
+            let host = request.url?.host ?? ""
+            return (Data(), OHTTPTestSupport.response(for: request.url, status: try post(host)))
+        }
+    }
+
+    /// As above, answering each post with what `answer` returns for it, and each streamed post with `stream`.
+    private func makeAnsweringTransport(
+        recorder: Recorder,
+        keyCache: OHTTPKeyCache = OHTTPKeyCache(),
+        keyVerifier: OHTTPTransport.KeyVerifier? = nil,
+        get: @escaping (String) throws -> Int = { _ in 200 },
+        decoder: @escaping () -> OHTTPStreamDecoding = { PassThroughStreamDecoder() },
+        stream: @escaping (String) throws -> OHTTPOuterStream = { _ in throw URLError(.badServerResponse) },
+        answer: @escaping (URLRequest) async throws -> (Data, HTTPURLResponse)
+    ) throws -> OHTTPTransport {
         OHTTPTransport(
             gatewayHost: OHTTPTestSupport.testnetHost,
             relayURL: try OHTTPEndpoints.relayURL(for: OHTTPTestSupport.testnetHost),
-            testKeyVerifier: OHTTPTestSupport.makeKeyVerifier(),
-            keyCache: keyCache
-        ) { request, _ in
-            let host = request.url?.host ?? ""
-            if request.httpMethod == "GET" {
-                recorder.gets.append(host)
-                let status = try get(host)
-                return (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: status))
+            testKeyVerifier: keyVerifier ?? OHTTPTestSupport.makeKeyVerifier(),
+            keyCache: keyCache,
+            streamSender: { request, _ in
+                let host = request.url?.host ?? ""
+                recorder.posts.append(host)
+                return try stream(host)
+            },
+            streamDecoderFactory: { _ in decoder() },
+            httpSender: { request, _ in
+                let host = request.url?.host ?? ""
+                if request.httpMethod == "GET" {
+                    recorder.gets.append(host)
+                    recorder.getTimeouts.append(request.timeoutInterval)
+                    let status = try get(host)
+                    return (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: status))
+                }
+                recorder.posts.append(host)
+                return try await answer(request)
             }
-            recorder.posts.append(host)
-            return (Data(), OHTTPTestSupport.response(for: request.url, status: try post(host)))
+        )
+    }
+
+    private func outer(status: Int = 200, chunks: [Data] = [Data("x".utf8)], failing: Error? = nil) -> OHTTPOuterStream {
+        OHTTPOuterStream(
+            status: status,
+            contentType: "message/ohttp-chunked-res",
+            retryAfter: nil,
+            body: AsyncThrowingStream { continuation in
+                chunks.forEach { continuation.yield($0) }
+                continuation.finish(throwing: failing)
+            }
+        )
+    }
+
+    /// How many of `count` further posts go to `host`.
+    private func share(of host: String, in count: Int, _ transport: OHTTPTransport, recorder: Recorder) async -> Int {
+        let before = recorder.posts.count
+        for _ in 0..<count {
+            await roundTrip(transport)
         }
+        return recorder.posts.dropFirst(before).filter { $0 == host }.count
     }
 
     private func roundTrip(_ transport: OHTTPTransport) async {
@@ -202,5 +249,225 @@ final class OHTTPRelayListTests: XCTestCase {
             await roundTrip(transport)
         }
         XCTAssertEqual(recorder.posts, Array(repeating: "testnet-operator-relay.example.invalid", count: 10))
+    }
+
+    // MARK: - The key-fetch time of a list
+
+    func testTheRelaysOfAListShareTheKeyFetchTime() async throws {
+        let (a, _) = try installRelays("keytime")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder, get: { $0 == a ? 503 : 200 }) { _ in 409 }
+
+        _ = try await transport.keyConfig()
+
+        XCTAssertEqual(recorder.getTimeouts.count, 2)
+        XCTAssertEqual(recorder.getTimeouts[0], 7.5, accuracy: 0.01, "the stable relay gets half of the 15 s")
+        XCTAssertEqual(recorder.getTimeouts[1], 15, accuracy: 2, "the last relay gets what is left")
+        XCTAssertLessThanOrEqual(recorder.getTimeouts[1], 15)
+    }
+
+    func testASingleRelayKeepsTheWholeKeyFetchTime() async throws {
+        let recorder = Recorder()
+        OHTTPTestSupport.installExampleConfiguration()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+
+        _ = try await transport.keyConfig()
+
+        XCTAssertEqual(recorder.getTimeouts, [15])
+    }
+
+    func testTheStableRelaysShareOfTheKeyFetchTime() {
+        XCTAssertEqual(OHTTPTransport.stableRelayKeyFetchTimeoutMS(of: 15000), 7500)
+        XCTAssertEqual(OHTTPTransport.stableRelayKeyFetchTimeoutMS(of: 30000), 10000, "at most 10 s")
+        XCTAssertEqual(OHTTPTransport.stableRelayKeyFetchTimeoutMS(of: 4000), 3000, "at least 3 s")
+        XCTAssertEqual(OHTTPTransport.stableRelayKeyFetchTimeoutMS(of: 2000), 2000, "never more than there is")
+    }
+
+    // MARK: - The key a refusal drops
+
+    func testARefusalOfAnOldKeyLeavesANewerCachedKeyInPlace() async throws {
+        OHTTPTestSupport.installExampleConfiguration()
+        let recorder = Recorder()
+        let cache = OHTTPKeyCache()
+        let relay = try OHTTPEndpoints.relayURL(for: OHTTPTestSupport.testnetHost)
+        let cacheKey = OHTTPTransport.keyCacheKey(relayURL: relay, gatewayHost: OHTTPTestSupport.testnetHost, viaTor: false)
+        let newer = try OHTTPTestSupport.makeKeyVerifier()(Data(), Date())
+        let transport = try makeAnsweringTransport(recorder: recorder, keyCache: cache) { request in
+            // Another request fetched a newer key while this one, sealed to the old key, was under way.
+            await cache.store(newer, for: cacheKey)
+            return (Data(), OHTTPTestSupport.response(for: request.url, status: 400))
+        }
+
+        await roundTrip(transport)
+        XCTAssertEqual(recorder.gets.count, 1)
+
+        let kept = try await transport.keyConfig()
+        XCTAssertEqual(kept, newer, "the refusal of the old key does not throw the newer one away")
+        XCTAssertEqual(recorder.gets.count, 1, "no fetch: the newer key is still cached")
+    }
+
+    func testAnOuter400Or422WhoseBodyBreaksOffStillDropsTheKey() async throws {
+        OHTTPTestSupport.installExampleConfiguration()
+        for status in [400, 422] {
+            for streamed in [false, true] {
+                let recorder = Recorder()
+                let transport = try makeAnsweringTransport(
+                    recorder: recorder,
+                    stream: { [self] _ in outer(status: status, chunks: [], failing: URLError(.networkConnectionLost)) },
+                    answer: { _ in
+                        // The sender saw the head, then lost the body.
+                        OHTTPHealthTraffic.current?.outerResponse(status: status, retryAfter: nil)
+                        throw URLError(.networkConnectionLost)
+                    }
+                )
+                for expectedFetches in 1...2 {
+                    do {
+                        if streamed {
+                            _ = try await transport.stream(request: request, timeoutMS: 5000)
+                        } else {
+                            _ = try await transport.roundTrip(request: request, timeoutMS: 5000)
+                        }
+                        XCTFail("status \(status) must fail")
+                    } catch {
+                        XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost, "status \(status), streamed \(streamed)")
+                    }
+                    XCTAssertEqual(recorder.gets.count, expectedFetches, "status \(status), streamed \(streamed): the key was dropped")
+                    XCTAssertEqual(recorder.posts.count, expectedFetches, "status \(status), streamed \(streamed): never sent again")
+                }
+            }
+        }
+    }
+
+    // MARK: - The reports
+
+    @available(iOS 17, macOS 14, *)
+    func testABufferedSealedSuccessIsReportedAndEndsAHold() async throws {
+        let (a, b) = try installRelays("success")
+        let recorder = Recorder()
+        let cache = OHTTPKeyCache()
+        let privateKey = Curve25519.KeyAgreement.PrivateKey()
+        let key = OHTTPVerifiedKey(bytes: Data([7]) + privateKey.publicKey.rawRepresentation, notAfter: UInt64.max, isTestnet: true)
+        let transport = try makeAnsweringTransport(recorder: recorder, keyCache: cache, keyVerifier: { _, _ in key }) { request in
+            let body = try OHTTPTestSupport.peerAnswer(to: request.httpBody ?? Data(), privateKey: privateKey, status: "0", trailer: "0", complete: true)
+            return (body, OHTTPTestSupport.response(for: request.url, status: 200, headers: ["Content-Type": "message/ohttp-chunked-res"]))
+        }
+        _ = OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost)
+        OHTTPNative.noteRelayFailure("https://\(b)/relay", sentAt: OHTTPNative.relayClockNow())
+        // The selector passes the held relay over; the pause of the other one hands the post to it all the same.
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(a)/relay")
+
+        let response = try await transport.roundTrip(request: request, timeoutMS: 5000)
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(recorder.posts, [b])
+
+        // Without the pause, the relay whose hold the success ended is chosen again.
+        let unpaused = try makeTransport(recorder: recorder) { _ in 409 }
+        let posts = await share(of: b, in: 60, unpaused, recorder: recorder)
+        XCTAssertGreaterThan(posts, 0, "the success ended the hold")
+    }
+
+    func testAStreamedAnswerReportsSuccessAtItsEndAndFailureWhenItBreaksOff() async throws {
+        let (a, b) = try installRelays("streamed")
+        let recorder = Recorder()
+        var breaksOff = false
+        let transport = try makeAnsweringTransport(
+            recorder: recorder,
+            stream: { [self] host in
+                breaksOff && host == b ? outer(failing: URLError(.networkConnectionLost)) : outer()
+            },
+            answer: { request in (Data(), OHTTPTestSupport.response(for: request.url, status: 409)) }
+        )
+        _ = OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost)
+        OHTTPNative.noteRelayFailure("https://\(b)/relay", sentAt: OHTTPNative.relayClockNow())
+        await transport.noteRelayAnswer(status: 429, retryAfter: "1", relay: "https://\(a)/relay")
+
+        // Held out, then reached through the hand-over: the answer read to its end ends the hold.
+        let streamed = try await transport.stream(request: request, timeoutMS: 5000)
+        for try await _ in streamed.body {}
+        XCTAssertEqual(recorder.posts, [b])
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        let afterSuccess = await share(of: b, in: 60, transport, recorder: recorder)
+        XCTAssertGreaterThan(afterSuccess, 0, "the completed answer ended the hold")
+
+        // An answer through it that breaks off holds it out again.
+        breaksOff = true
+        var viaB = false
+        for _ in 0..<200 where !viaB {
+            let before = recorder.posts.count
+            let streamed = try await transport.stream(request: request, timeoutMS: 5000)
+            viaB = recorder.posts[before] == b
+            do {
+                for try await _ in streamed.body {}
+                XCTAssertFalse(viaB, "the answer through the failing relay breaks off")
+            } catch {
+                XCTAssertTrue(viaB)
+            }
+        }
+        XCTAssertTrue(viaB, "the relay was drawn")
+        let afterFailure = await share(of: b, in: 30, transport, recorder: recorder)
+        XCTAssertEqual(afterFailure, 0, "the broken answer holds the relay out")
+    }
+
+    func testAShortTimeoutAndASizeLimitReportNothing() async throws {
+        let (_, b) = try installRelays("silent")
+        for (failure, timeoutMS) in [(URLError(.timedOut) as Error, 2000), (OHTTPError.responseTooLarge("too large") as Error, 30000)] {
+            let recorder = Recorder()
+            let transport = try makeAnsweringTransport(recorder: recorder) { request in
+                if request.url?.host == b { throw failure }
+                return (Data(), OHTTPTestSupport.response(for: request.url, status: 409))
+            }
+            var viaB = 0
+            for _ in 0..<80 {
+                _ = try? await transport.roundTrip(request: request, timeoutMS: timeoutMS)
+                viaB = recorder.posts.filter { $0 == b }.count
+            }
+            XCTAssertGreaterThan(viaB, 1, "\(failure): the relay stays in the choice")
+        }
+    }
+
+    func testATimeoutOfAFullWaitIsReported() {
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(URLError(.timedOut), timeout: 5))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(URLError(.timedOut), timeout: 4.9))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(URLError(.cancelled), timeout: 30))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(CancellationError(), timeout: 30))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(OHTTPError.responseTooLarge("x"), timeout: 30))
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(URLError(.cannotConnectToHost), timeout: 1))
+    }
+
+    func testAPausedRelayHandsThePostOnInListOrderAfterIt() async throws {
+        let name = "order"
+        let hosts = ["a", "b", "c"].map { "relay-\($0).\(name).example" }
+        try OHTTPEndpoints.configure(
+            OHTTPConfiguration(
+                mainnet: OHTTPTestSupport.exampleMainnet,
+                testnet: OHTTPNetworkConfiguration(
+                    gatewayHost: OHTTPTestSupport.exampleTestnet.gatewayHost,
+                    relayURL: hosts.map { "https://\($0)/relay" }.joined(separator: ","),
+                    keysDNSName: OHTTPTestSupport.exampleTestnet.keysDNSName,
+                    signingPublicKey: OHTTPTestSupport.exampleTestnet.signingPublicKey
+                )
+            )
+        )
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+        // Only the last relay is unpaused: a post drawn for either of the others ends there.
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(hosts[0])/relay")
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(hosts[1])/relay")
+        for _ in 0..<20 {
+            await roundTrip(transport)
+        }
+        XCTAssertEqual(recorder.posts, Array(repeating: hosts[2], count: 20))
+
+        // Only the middle relay paused: its posts go to the one after it, never back to the first.
+        let other = Recorder()
+        let second = try makeTransport(recorder: other) { _ in 409 }
+        await second.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(hosts[1])/relay")
+        for _ in 0..<300 {
+            await roundTrip(second)
+        }
+        let first = other.posts.filter { $0 == hosts[0] }.count
+        let last = other.posts.filter { $0 == hosts[2] }.count
+        XCTAssertEqual(first + last, 300, "nothing goes to the paused relay")
+        XCTAssertGreaterThan(last, first, "the paused relay's share goes to the relay after it")
     }
 }

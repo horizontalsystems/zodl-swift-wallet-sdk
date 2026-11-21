@@ -194,6 +194,10 @@ extension OHTTPTransport {
             throw error
         }
         await noteRelayAnswer(status: outer.status, retryAfter: outer.retryAfter, relay: relay.url)
+        // The status alone refuses the key: it is dropped now, whatever becomes of the refusal's body.
+        if Self.isKeyConfigRefusal(outer.status) {
+            await dropKeyConfig(key)
+        }
 
         if try OHTTPNative.answerIsSealed(status: outer.status, contentType: outer.contentType, attempt: 0) {
             return try await Self.open(outer.body, with: streamDecoderFactory(sealed.pending)) { sent.ended(with: $0) }
@@ -232,7 +236,7 @@ extension OHTTPTransport {
             )
 
         case .refetchKeyConfig(let status):
-            await dropKeyConfig()
+            await dropKeyConfig(key)
             throw Self.keyConfigRefusal(status: status)
 
         case .refused(let status, let detail):
@@ -281,9 +285,10 @@ extension OHTTPTransport {
                 guard headSent else {
                     throw OHTTPError.binaryHttpError("The gateway's answer has no response head")
                 }
+                // Before the body ends for its reader, so that the report is in when the reader goes on.
+                onEnd(nil)
                 bodyContinuation.finish()
                 trailersContinuation.finish()
-                onEnd(nil)
             } catch {
                 // A read stopped by the caller says nothing about the relay.
                 onEnd(Task.isCancelled ? CancellationError() : error)

@@ -9,6 +9,7 @@ final class OHTTPHealthTraffic: Sendable {
     private struct State {
         var stage = OHTTPHealthStage.keyConfiguration
         var failure: OHTTPHealthOutcome?
+        var outerStatus: Int?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -26,9 +27,16 @@ final class OHTTPHealthTraffic: Sendable {
     func advance(_ stage: OHTTPHealthStage) {
         state.withLock {
             $0.stage = stage
-            if stage == .connection || stage == .keyConfiguration { $0.failure = nil }
+            if stage == .connection || stage == .keyConfiguration {
+                $0.failure = nil
+                $0.outerStatus = nil
+            }
         }
     }
+
+    /// The outer status the sender of the current post saw, if its head arrived: known even when reading the body
+    /// failed afterwards.
+    var outerStatus: Int? { state.withLock { $0.outerStatus } }
 
     func failed(_ error: Error) {
         let value = state.withLock { $0 }
@@ -102,6 +110,7 @@ final class OHTTPHealthTraffic: Sendable {
     }
 
     func outerResponse(status: Int, retryAfter: String?) {
+        state.withLock { $0.outerStatus = status }
         if status == 429 {
             let seconds = OHTTPTransport.retryAfter(retryAfter) ?? OHTTPTransport.defaultRateLimitPause
             relayRateLimited(until: OHTTPHealthClock.nowNanoseconds + UInt64(seconds * 1_000_000_000))
@@ -112,6 +121,7 @@ final class OHTTPHealthTraffic: Sendable {
 
     func outerResponse(_ native: FfiTorHttpOutcome) {
         let status = Int(native.http_status)
+        if status != 0 { state.withLock { $0.outerStatus = status } }
         guard (400..<500).contains(status) else { return }
         if case .inconclusive = Self.statusOutcome(status) { return }
         if status == 429 {
