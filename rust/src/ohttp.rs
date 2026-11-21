@@ -42,7 +42,7 @@ use ffi_helpers::panic::catch_panic;
 use zodl_ohttp_client::{
     BhttpRequest, BhttpResponse, ChunkedResponseDecoder, ChunkedResponseOpener, ClientProfile,
     KEY_BYTES, KeyConfig, Network, NetworkRule, OhttpNetworks, OuterOutcome, OuterResponse,
-    RelayBackoff, RelaySelector, ResponseEvent, check_size, classify_outer_response,
+    RelayBackoff, RelayProbe, RelaySelector, ResponseEvent, check_size, classify_outer_response,
     encapsulate_chunked_request, encode_bhttp_request, pack_fields, relay_status_answered,
     relay_status_fails_over, signed_config_url, unpack_fields, verify_signed_config,
 };
@@ -1101,7 +1101,8 @@ pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for(
     unwrap_exc_or_null(res)
 }
 
-/// [`zcashlc_ohttp_choose_relay_for`], passing over the relays listed in `excluded` (relay URLs as
+/// The relay for ONE post, as [`zcashlc_ohttp_choose_relay_for`], passing over the relays listed in
+/// `excluded` (relay URLs as
 /// [`zcashlc_ohttp_relays_for`] gives them, one per line, `\n`-separated; empty for none): those
 /// the caller cannot send to now, such as relays it keeps paused itself
 /// (`OhttpNetworks::choose_relay_for_where`). An excluded relay is never returned and never let
@@ -1113,19 +1114,35 @@ pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for(
 /// the core knows of may still be returned: check the pause before sending. The string is freed
 /// with `zcashlc_string_free`.
 ///
+/// With a relay, `probe_out` receives the choice's probe token (`RelayProbe::to_raw`; 0, `NONE`,
+/// for a post that is no probe): keep it with the post and pass it back, unchanged, with its
+/// report ([`zcashlc_ohttp_note_relay_failure_of`], [`zcashlc_ohttp_note_relay_success_of`],
+/// [`zcashlc_ohttp_note_relay_answered_of`]), so that a late report never ends a newer probe.
+/// Without one it receives 0.
+///
 /// # Safety
 ///
 /// - `gateway_host` must be valid for reads for `gateway_host_len` bytes and `excluded` for
 ///   `excluded_len` bytes, each with an alignment of `1`, or null when the length is zero, and
 ///   must not be mutated for the duration of the call.
+/// - `probe_out` must be valid for a write of a `u64`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for_where(
     gateway_host: *const u8,
     gateway_host_len: usize,
     excluded: *const u8,
     excluded_len: usize,
+    probe_out: *mut u64,
 ) -> *mut c_char {
+    if !probe_out.is_null() {
+        unsafe { *probe_out = RelayProbe::NONE.to_raw() };
+    }
+    let probe_out = AssertUnwindSafe(probe_out);
     let res = catch_panic(|| {
+        let probe_out = *probe_out;
+        if probe_out.is_null() {
+            return Err(anyhow!("missing probe output"));
+        }
         let gateway_host = unsafe { gateway_host_arg(gateway_host, gateway_host_len)? };
         let excluded = std::str::from_utf8(unsafe { bytes(excluded, excluded_len)? })
             .map_err(|_| anyhow!("the excluded relays are not UTF-8"))?;
@@ -1134,7 +1151,11 @@ pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for_where(
         match networks
             .choose_relay_for_where(&lookup_host(gateway_host), |url| !excluded.contains(&url))
         {
-            Some(relay_url) => Ok(CString::new(relay_url)?.into_raw()),
+            Some((relay_url, probe)) => {
+                let relay_url = CString::new(relay_url)?.into_raw();
+                unsafe { *probe_out = probe.to_raw() };
+                Ok(relay_url)
+            }
             None => Ok(ptr::null_mut()),
         }
     });
@@ -1207,11 +1228,11 @@ unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a st
         .map_err(|_| anyhow!("the relay URL is not UTF-8"))
 }
 
-/// Reports that a post sent through the relay at `relay_url` at `sent_at_ns` (as for
+/// Reports that a post sent through the relay at `relay_url` with the probe token `probe` (as for
 /// [`zcashlc_ohttp_note_relay_failure_of`]) got an outer status for which
 /// [`zcashlc_ohttp_relay_status_answered`] is true: the relay delivered and the gateway refused.
-/// Neutral (`RelaySelector::note_answered_of`): it ends the relay's probe, neither a success nor a
-/// failure. The request is still refused and never sent again.
+/// Neutral (`RelaySelector::note_answered_of`): it ends the relay's probe if `probe` is still its
+/// current one, neither a success nor a failure. The request is still refused and never sent again.
 ///
 /// Returns false, with the last error set, only for a URL that is not UTF-8.
 ///
@@ -1223,11 +1244,11 @@ unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a st
 pub unsafe extern "C" fn zcashlc_ohttp_note_relay_answered_of(
     relay_url: *const u8,
     relay_url_len: usize,
-    sent_at_ns: u64,
+    probe: u64,
 ) -> bool {
     let res = catch_panic(|| {
         let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
-        RelaySelector::global().note_answered_of(relay_url, relay_sent_at(sent_at_ns));
+        RelaySelector::global().note_answered_of(relay_url, RelayProbe::from_raw(probe));
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -1247,7 +1268,8 @@ pub extern "C" fn zcashlc_ohttp_relay_status_answered(status: u16) -> bool {
 /// that is no sealed answer, or an outer status for which
 /// [`zcashlc_ohttp_relay_status_fails_over`] is true. Where its relay list has another relay, the
 /// relay is then held out of [`zcashlc_ohttp_choose_relay_for`] for a while
-/// (`RelaySelector::note_failure_of`). Nothing is resent.
+/// (`RelaySelector::note_failure_of_probe`). `probe` is the token the post's choice gave
+/// ([`zcashlc_ohttp_choose_relay_for_where`]), 0 for a post chosen without one. Nothing is resent.
 ///
 /// Not for a timeout that the caller's own short deadline caused, a size-limit failure or a
 /// cancellation: those say nothing about the relay.
@@ -1263,10 +1285,15 @@ pub unsafe extern "C" fn zcashlc_ohttp_note_relay_failure_of(
     relay_url: *const u8,
     relay_url_len: usize,
     sent_at_ns: u64,
+    probe: u64,
 ) -> bool {
     let res = catch_panic(|| {
         let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
-        RelaySelector::global().note_failure_of(relay_url, relay_sent_at(sent_at_ns));
+        RelaySelector::global().note_failure_of_probe(
+            relay_url,
+            relay_sent_at(sent_at_ns),
+            RelayProbe::from_raw(probe),
+        );
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -1274,7 +1301,8 @@ pub unsafe extern "C" fn zcashlc_ohttp_note_relay_failure_of(
 
 /// Reports that the sealed answer to a post sent through the relay at `relay_url` at
 /// `sent_at_ns` (as for [`zcashlc_ohttp_note_relay_failure_of`]) completed: the relay's failure hold
-/// ends (`RelaySelector::note_success_of`), unless a request sent later failed meanwhile.
+/// ends (`RelaySelector::note_success_of_probe`), unless a request sent later failed meanwhile.
+/// `probe` is the post's probe token, as for [`zcashlc_ohttp_note_relay_failure_of`].
 ///
 /// Returns false, with the last error set, only for an argument that is not UTF-8.
 ///
@@ -1287,10 +1315,15 @@ pub unsafe extern "C" fn zcashlc_ohttp_note_relay_success_of(
     relay_url: *const u8,
     relay_url_len: usize,
     sent_at_ns: u64,
+    probe: u64,
 ) -> bool {
     let res = catch_panic(|| {
         let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
-        RelaySelector::global().note_success_of(relay_url, relay_sent_at(sent_at_ns));
+        RelaySelector::global().note_success_of_probe(
+            relay_url,
+            relay_sent_at(sent_at_ns),
+            RelayProbe::from_raw(probe),
+        );
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -1938,13 +1971,13 @@ mod tests {
         choose_relay_for(host).expect("a gateway");
 
         let sent_at = zcashlc_ohttp_relay_clock_now();
-        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(b.as_ptr(), b.len(), sent_at) });
+        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(b.as_ptr(), b.len(), sent_at, 0) });
         for _ in 0..64 {
             assert_eq!(choose_relay_for(host).as_deref(), Some(a), "b is held out");
         }
 
         // A success of a request sent before the failure does not end the hold.
-        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), 0) });
+        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), 0, 0) });
         for _ in 0..64 {
             assert_eq!(
                 choose_relay_for(host).as_deref(),
@@ -1955,22 +1988,32 @@ mod tests {
 
         let later = zcashlc_ohttp_relay_clock_now();
         assert!(later >= sent_at, "the relay clock is monotonic");
-        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), later) });
+        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), later, 0) });
         assert!(
             (0..200).any(|_| choose_relay_for(host).as_deref() == Some(b)),
             "b is back in the choice"
         );
     }
 
-    fn choose_relay_for_where(host: &str, excluded: &str) -> Option<String> {
-        taken_string(unsafe {
+    fn choose_relay_with_probe(host: &str, excluded: &str) -> Option<(String, u64)> {
+        let mut probe = u64::MAX;
+        let relay = taken_string(unsafe {
             zcashlc_ohttp_choose_relay_for_where(
                 host.as_ptr(),
                 host.len(),
                 excluded.as_ptr(),
                 excluded.len(),
+                &mut probe,
             )
-        })
+        });
+        if relay.is_none() {
+            assert_eq!(probe, 0, "no choice, no probe");
+        }
+        relay.map(|relay| (relay, probe))
+    }
+
+    fn choose_relay_for_where(host: &str, excluded: &str) -> Option<String> {
+        choose_relay_with_probe(host, excluded).map(|(relay, _)| relay)
     }
 
     #[test]
@@ -1997,12 +2040,20 @@ mod tests {
             "no relay to take it is not an error"
         );
         let bad = [0xff_u8];
+        let mut probe = 7;
         assert!(
             unsafe {
-                zcashlc_ohttp_choose_relay_for_where(host.as_ptr(), host.len(), bad.as_ptr(), 1)
+                zcashlc_ohttp_choose_relay_for_where(
+                    host.as_ptr(),
+                    host.len(),
+                    bad.as_ptr(),
+                    1,
+                    &mut probe,
+                )
             }
             .is_null()
         );
+        assert_eq!(probe, 0);
         assert!(zcashlc_last_error_length() > 0);
         zcashlc_clear_last_error();
     }
@@ -2021,25 +2072,48 @@ mod tests {
                 b.as_ptr(),
                 b.len(),
                 zcashlc_ohttp_relay_clock_now(),
+                0,
             )
         });
         for _ in 0..32 {
             assert_eq!(choose_relay_for_where(host, b).as_deref(), Some(a));
         }
         // An answered refusal is neutral: reported, it changes nothing of the choice.
-        assert!(unsafe {
-            zcashlc_ohttp_note_relay_answered_of(
-                a.as_ptr(),
-                a.len(),
-                zcashlc_ohttp_relay_clock_now(),
-            )
-        });
+        assert!(unsafe { zcashlc_ohttp_note_relay_answered_of(a.as_ptr(), a.len(), 0) });
         assert_eq!(choose_relay_for_where(host, b).as_deref(), Some(a));
         let bad = [0xff_u8];
         zcashlc_clear_last_error();
         assert!(!unsafe { zcashlc_ohttp_note_relay_answered_of(bad.as_ptr(), 1, 0) });
         assert!(zcashlc_last_error_length() > 0);
         zcashlc_clear_last_error();
+    }
+
+    #[test]
+    fn a_choice_without_a_probe_gives_none_and_a_token_survives_the_round_trip() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-token.example/relay";
+        let b = "https://relay-b.list-token.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        // No relay is held: no choice is a probe, so each gives NONE.
+        for _ in 0..32 {
+            let (_, probe) = choose_relay_with_probe(host, "").expect("a relay");
+            assert_eq!(probe, RelayProbe::NONE.to_raw());
+        }
+        // Whatever bits a choice hands out come back as the same token.
+        for raw in [0, 1, 0x8000_0000_0000_0001, u64::MAX] {
+            assert_eq!(RelayProbe::from_raw(raw).to_raw(), raw);
+        }
+        // Reports take the token as given, NONE included.
+        assert!(unsafe { zcashlc_ohttp_note_relay_answered_of(a.as_ptr(), a.len(), 0) });
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_success_of(
+                a.as_ptr(),
+                a.len(),
+                zcashlc_ohttp_relay_clock_now(),
+                0,
+            )
+        });
     }
 
     #[test]
@@ -2075,15 +2149,15 @@ mod tests {
     fn a_report_refuses_a_relay_url_that_is_not_utf8() {
         let bad = [0xff_u8, 0xfe];
         zcashlc_clear_last_error();
-        assert!(!unsafe { zcashlc_ohttp_note_relay_failure_of(bad.as_ptr(), bad.len(), 0) });
+        assert!(!unsafe { zcashlc_ohttp_note_relay_failure_of(bad.as_ptr(), bad.len(), 0, 0) });
         assert!(zcashlc_last_error_length() > 0);
         zcashlc_clear_last_error();
-        assert!(!unsafe { zcashlc_ohttp_note_relay_success_of(bad.as_ptr(), bad.len(), 0) });
+        assert!(!unsafe { zcashlc_ohttp_note_relay_success_of(bad.as_ptr(), bad.len(), 0, 0) });
         assert!(zcashlc_last_error_length() > 0);
         zcashlc_clear_last_error();
         // A reading ahead of the clock is taken as now, not as an instant to come.
         let ok = "https://relay.list-ahead.example/relay";
-        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(ok.as_ptr(), ok.len(), u64::MAX) });
+        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(ok.as_ptr(), ok.len(), u64::MAX, 0) });
     }
 
     #[test]

@@ -312,25 +312,29 @@ enum OHTTPNative {
         return String(cString: result)
     }
 
-    /// ``chooseRelayURL(for:)``, passing over the relays in `excluded` (those the SDK cannot send to now): one of
-    /// them is never returned, and never takes a probe. nil when no relay can take the request now (all excluded,
-    /// or every one left has its probe out): fail it locally, nothing sent.
-    static func chooseRelayURL(for gatewayHost: String, excluding excluded: [String]) -> String? {
+    /// The relay for ONE post to `gatewayHost`, as ``chooseRelayURL(for:)``, passing over the relays in `excluded`
+    /// (those the SDK cannot send to now): one of them is never returned, and never takes a probe. With it, the
+    /// choice's probe token (0 for a post that is no probe): keep it with the post and pass it back, unchanged,
+    /// with its report. nil when no relay can take the request now (all excluded, or every one left has its probe
+    /// out): fail it locally, nothing sent.
+    static func chooseRelay(for gatewayHost: String, excluding excluded: [String]) -> (url: String, probe: UInt64)? {
         let host = Array(gatewayHost.utf8)
         let list = Array(excluded.joined(separator: "\n").utf8)
+        var probe: UInt64 = 0
         let result: UnsafeMutablePointer<CChar>? = host.withUnsafeBufferPointer { hostBuffer in
             list.withUnsafeBufferPointer { listBuffer in
                 zcashlc_ohttp_choose_relay_for_where(
                     hostBuffer.baseAddress,
                     UInt(hostBuffer.count),
                     listBuffer.baseAddress,
-                    UInt(listBuffer.count)
+                    UInt(listBuffer.count),
+                    &probe
                 )
             }
         }
         guard let result else { return nil }
         defer { zcashlc_string_free(result) }
-        return String(cString: result)
+        return (String(cString: result), probe)
     }
 
     /// Every relay the installed configuration has for `gatewayHost`, in configuration order, the stable
@@ -346,7 +350,7 @@ enum OHTTPNative {
     }
 
     /// The core's relay clock: monotonic nanoseconds, read just before a post is sent and handed back with
-    /// its report (``noteRelayFailure(_:sentAt:)``, ``noteRelaySuccess(_:sentAt:)``).
+    /// its report (``noteRelayFailure(_:sentAt:probe:)``, ``noteRelaySuccess(_:sentAt:probe:)``).
     static func relayClockNow() -> UInt64 {
         zcashlc_ohttp_relay_clock_now()
     }
@@ -354,16 +358,16 @@ enum OHTTPNative {
     /// Reports that the post sent through `relayURL` at `sentAt` (a ``relayClockNow()`` reading) failed in a
     /// way another relay may not; the relay is then held out of ``chooseRelayURL(for:)`` for a while where its
     /// list has another relay. Nothing is resent.
-    static func noteRelayFailure(_ relayURL: String, sentAt: UInt64) {
+    static func noteRelayFailure(_ relayURL: String, sentAt: UInt64, probe: UInt64 = 0) {
         let bytes = Array(relayURL.utf8)
-        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_failure_of($0.baseAddress, UInt($0.count), sentAt) }
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_failure_of($0.baseAddress, UInt($0.count), sentAt, probe) }
     }
 
-    /// Reports that the post sent through `relayURL` at `sentAt` got the gateway's refusal, delivered
+    /// Reports that the post sent through `relayURL` with the probe token `probe` got the gateway's refusal, delivered
     /// (``relayStatusAnswered(_:)``): neutral, it ends the relay's probe. Nothing is resent.
-    static func noteRelayAnswered(_ relayURL: String, sentAt: UInt64) {
+    static func noteRelayAnswered(_ relayURL: String, probe: UInt64) {
         let bytes = Array(relayURL.utf8)
-        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_answered_of($0.baseAddress, UInt($0.count), sentAt) }
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_answered_of($0.baseAddress, UInt($0.count), probe) }
     }
 
     /// Whether an outer `status` is the gateway's refusal delivered by the relay (400, 409, 413, 415, 422, 426).
@@ -373,9 +377,9 @@ enum OHTTPNative {
     }
 
     /// Reports that the sealed answer to the post sent through `relayURL` at `sentAt` completed.
-    static func noteRelaySuccess(_ relayURL: String, sentAt: UInt64) {
+    static func noteRelaySuccess(_ relayURL: String, sentAt: UInt64, probe: UInt64 = 0) {
         let bytes = Array(relayURL.utf8)
-        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_success_of($0.baseAddress, UInt($0.count), sentAt) }
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_success_of($0.baseAddress, UInt($0.count), sentAt, probe) }
     }
 
     /// Tells the core's relay selector that `relayURL` asked for a pause of `delay` (a 429's `Retry-After`), so

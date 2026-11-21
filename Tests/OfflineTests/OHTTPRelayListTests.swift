@@ -582,11 +582,11 @@ final class OHTTPRelayListTests: XCTestCase {
         let (a, b) = try installRelays("excluded")
         for _ in 0..<64 {
             XCTAssertEqual(
-                OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(b)/relay"]),
+                OHTTPNative.chooseRelay(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(b)/relay"])?.url,
                 "https://\(a)/relay"
             )
         }
-        XCTAssertNil(OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(a)/relay", "https://\(b)/relay"]))
+        XCTAssertNil(OHTTPNative.chooseRelay(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(a)/relay", "https://\(b)/relay"]))
     }
 
     func testTheStatusesARelayAnswered() {
@@ -596,5 +596,55 @@ final class OHTTPRelayListTests: XCTestCase {
         }
         XCTAssertFalse(OHTTPNative.relayStatusAnswered(503))
         XCTAssertFalse(OHTTPNative.relayStatusAnswered(70_000))
+    }
+
+    // MARK: - The probe token travels with the post
+
+    private final class Reports: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [(OHTTPRelayReport, String, UInt64)] = []
+        func add(_ report: OHTTPRelayReport, _ url: String, _ probe: UInt64) { lock.withLock { values.append((report, url, probe)) } }
+        var all: [(OHTTPRelayReport, String, UInt64)] { lock.withLock { values } }
+    }
+
+    /// The token a choice hands out is the one its post's report carries, unchanged, whatever the outcome.
+    func testTheProbeTokenOfAChoiceReachesItsReportUnchanged() async throws {
+        let (a, b) = try installRelays("token")
+        let token: UInt64 = 0x8000_0000_dead_beef
+        for (answer, expected) in [(200, OHTTPRelayReport.failure), (409, .answered), (503, .failure)] {
+            let recorder = Recorder()
+            let reports = Reports()
+            let transport = try makeTransport(recorder: recorder) { _ in answer }
+            await OHTTPTransport.$relayChoiceForTesting.withValue({ _ in ("https://\(b)/relay", token) }) {
+                await OHTTPTransport.$onRelayReportForTesting.withValue({ reports.add($0, $1, $2) }) {
+                    await roundTrip(transport)
+                }
+            }
+            XCTAssertEqual(recorder.posts, [b], "status \(answer)")
+            XCTAssertEqual(reports.all.map { $0.0 }, [expected], "status \(answer)")
+            XCTAssertEqual(reports.all.map { $0.1 }, ["https://\(b)/relay"])
+            XCTAssertEqual(reports.all.map { $0.2 }, [token], "status \(answer): the token comes back as it was given")
+        }
+        _ = a
+    }
+
+    /// A choice that is no probe gives NONE (0), and its report carries NONE.
+    func testANoneProbeChoiceReportsNone() async throws {
+        let (a, b) = try installRelays("nonetoken")
+        // No relay is held, so the core's choice is no probe.
+        for _ in 0..<16 {
+            let choice = try XCTUnwrap(OHTTPNative.chooseRelay(for: OHTTPTestSupport.testnetHost, excluding: []))
+            XCTAssertTrue([a, b].map { "https://\($0)/relay" }.contains(choice.url))
+            XCTAssertEqual(choice.probe, 0)
+        }
+        let reports = Reports()
+        let transport = try makeTransport(recorder: Recorder()) { _ in 503 }
+        await OHTTPTransport.$onRelayReportForTesting.withValue({ reports.add($0, $1, $2) }) {
+            for _ in 0..<4 {
+                await roundTrip(transport)
+            }
+        }
+        XCTAssertFalse(reports.all.isEmpty)
+        XCTAssertTrue(reports.all.allSatisfy { $0.2 == 0 }, "every report of a NONE choice carries NONE")
     }
 }

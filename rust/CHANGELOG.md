@@ -105,22 +105,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
     configuration order, one per line (`\n`-separated), the stable relay first: the order of the
     key-configuration fetch and of the hand-over of a request whose relay is paused.
-  - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len)` chooses as
-    `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the caller
-    cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never takes a
-    probe. NULL, with no last error, when no relay can take the request now: fail it locally, nothing sent.
-  - `zcashlc_ohttp_note_relay_answered_of(relay_url, relay_url_len, sent_at_ns)` reports an outer status for
+  - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len, probe_out)`
+    chooses as `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the
+    caller cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never
+    takes a probe. `probe_out` receives the choice's probe token (a `u64`, 0 for a post that is no probe): pass
+    it back unchanged with the post's report, so that a late report never ends a newer probe. NULL, with no last
+    error, when no relay can take the request now: fail it locally, nothing sent.
+  - `zcashlc_ohttp_note_relay_answered_of(relay_url, relay_url_len, probe)` reports an outer status for
     which `zcashlc_ohttp_relay_status_answered(status)` is true (400, 409, 413, 415, 422, 426): neutral, it
     ends the relay's probe. The request is still refused and never sent again.
   - `zcashlc_ohttp_note_relay_pause(relay_url, relay_url_len, delay_ms)` records a relay's `429` pause, so that
     `zcashlc_ohttp_choose_relay_for` passes it over while another relay of the list is not paused. A choice may
     make its request the probe of a relay whose hold just ended: ask for one only for a request that will be sent.
   - `zcashlc_ohttp_relay_clock_now()` reads the monotonic relay clock (nanoseconds); read it just before a post.
-  - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns)` reports a post that failed
+  - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a post that failed
     through that relay (no connection, a broken exchange, an answer that does not open, a success that is no
     sealed answer, or an outer status for which `zcashlc_ohttp_relay_status_fails_over(status)` is true);
-    `zcashlc_ohttp_note_relay_success_of(relay_url, relay_url_len, sent_at_ns)` reports a sealed answer that
-    completed. `sent_at_ns` is the clock reading taken before the post, so a late report neither ends nor
+    `zcashlc_ohttp_note_relay_success_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a sealed answer
+    that completed; `probe` is the post's token from its choice (0 without one). `sent_at_ns` is the clock reading taken before the post, so a late report neither ends nor
     lengthens a newer hold. Both return false, with a last error, only for a URL that is not UTF-8. Do not
     report a cancellation, a size-limit failure or a timeout of the caller's own short deadline, and never
     send a request again because of a report.

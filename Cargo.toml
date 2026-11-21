@@ -277,7 +277,7 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05b
 # zodl-ohttp-client 2.4.0 from its repository until it is published to crates.io; then this pin goes
 # and the requirement above takes the published release. It replaces the crate for Slipstream too,
 # so both keep one `OhttpNetworks` type.
-zodl-ohttp-client = { git = "https://github.com/zodl-inc/zodl-ohttp", rev = "13652745a39363fac7008167e8a7198734fee07b" }
+zodl-ohttp-client = { git = "https://github.com/zodl-inc/zodl-ohttp", rev = "be52a5b15e97220528f6e53897a4fdc159f4eb30" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

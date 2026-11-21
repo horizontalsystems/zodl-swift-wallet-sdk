@@ -1165,6 +1165,12 @@ extension OHTTPTransport {
     /// Test-only: runs whenever the core's selector is asked for a relay.
     @TaskLocal static var onRelayChoiceForTesting: (@Sendable () -> Void)?
 
+    /// Test-only: replaces the core's choice (given the paused relays) with its answer.
+    @TaskLocal static var relayChoiceForTesting: (@Sendable ([String]) -> (url: String, probe: UInt64)?)?
+
+    /// Test-only: sees each report to the core's selector, with the relay and the probe token it carries.
+    @TaskLocal static var onRelayReportForTesting: (@Sendable (OHTTPRelayReport, String, UInt64) -> Void)?
+
     /// The relay of one post: the core's choice for this post alone, among the relays this transport can send
     /// to now. The relays it keeps paused after a 429 (its own back-off, per relay and sender kind) are
     /// excluded from the choice (`choose_relay_for_where`), so that the relay chosen is one the post goes to.
@@ -1188,10 +1194,12 @@ extension OHTTPTransport {
             try await checkRelayBackoff(relay: relays[0])
         }
         Self.onRelayChoiceForTesting?()
-        guard let choice = OHTTPNative.chooseRelayURL(for: gatewayHost, excluding: paused), relays.contains(choice) else {
+        let chosen = Self.relayChoiceForTesting.map { $0(paused) }
+            ?? OHTTPNative.chooseRelay(for: gatewayHost, excluding: paused)
+        guard let choice = chosen, relays.contains(choice.url) else {
             throw OHTTPError.transportError("No OHTTP relay can take the request now: not sent")
         }
-        return OHTTPRelayPost(url: choice, reports: configured)
+        return OHTTPRelayPost(url: choice.url, reports: configured, probe: choice.probe)
     }
 }
 
@@ -1200,6 +1208,16 @@ struct OHTTPRelayPost: Equatable, Sendable {
     let url: String
     /// Whether ``url`` is a relay of the installed configuration, whose outcomes the core's relay selector is told.
     let reports: Bool
+    /// The probe token the core's choice gave with ``url`` (0 for a post that is no probe, and for a relay the
+    /// core did not choose), passed back unchanged with the post's report.
+    var probe: UInt64 = 0
+}
+
+/// What a post's report to the core's relay selector says.
+enum OHTTPRelayReport: Equatable, Sendable {
+    case success
+    case failure
+    case answered
 }
 
 /// One post through a relay, sent at ``sentAt`` (a reading of the core's relay clock): reports its outcome to the
@@ -1217,19 +1235,22 @@ struct OHTTPRelayAttempt: Sendable {
     /// The sealed answer completed.
     func succeeded() {
         guard relay.reports else { return }
-        OHTTPNative.noteRelaySuccess(relay.url, sentAt: sentAt)
+        OHTTPTransport.onRelayReportForTesting?(.success, relay.url, relay.probe)
+        OHTTPNative.noteRelaySuccess(relay.url, sentAt: sentAt, probe: relay.probe)
     }
 
     /// The relay delivered the gateway's refusal: neutral, it ends the relay's probe.
     func answered() {
         guard relay.reports else { return }
-        OHTTPNative.noteRelayAnswered(relay.url, sentAt: sentAt)
+        OHTTPTransport.onRelayReportForTesting?(.answered, relay.url, relay.probe)
+        OHTTPNative.noteRelayAnswered(relay.url, probe: relay.probe)
     }
 
     /// The relay failed this post in a way another relay may not.
     func failed() {
         guard relay.reports else { return }
-        OHTTPNative.noteRelayFailure(relay.url, sentAt: sentAt)
+        OHTTPTransport.onRelayReportForTesting?(.failure, relay.url, relay.probe)
+        OHTTPNative.noteRelayFailure(relay.url, sentAt: sentAt, probe: relay.probe)
     }
 
     /// The post, or the read or the opening of its answer, failed with `error`.
