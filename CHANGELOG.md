@@ -25,8 +25,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exchange, an answer that does not open, an outer `429`, `5xx`, redirect, `401`, `403`, `404`,
   `405`, `407` or `421`) is held out of the choice for a while (once the hold ends, one request at a
   time probes it), and so is one that answers some requests and hangs others. A relay paused by a
-  `429` is passed over, and hands a request it was drawn for to the next relay before anything is
-  sent. The first relay of the list is the stable one:
+  `429` is left out of the choice; with every relay paused a request fails locally, nothing sent. The first relay of the list is the stable one:
   `OHTTPEndpoints.relayURL(for:)` returns it, the route's health and key-configuration cache belong
   to it, and the signed key configuration is fetched through it first, then through the others in
   list order, and only then from DNS. The relays of a list share the key-fetch time: the first gets
@@ -35,8 +34,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
-- The OHTTP core is `zodl-ohttp-client` 2.3.0 (see its changelog, sections "2.0.0" to
-  "2.3.0"). Every outer OHTTP request now carries exactly the header list the core gives every
+- The OHTTP core is `zodl-ohttp-client` 2.4.0 (see its changelog, sections "2.0.0" to
+  "2.4.0"). Every outer OHTTP request now carries exactly the header list the core gives every
   client. The sealed POST:
   `Content-Type: message/ohttp-chunked-req`, `Accept: message/ohttp-chunked-res`,
   `Accept-Encoding: identity`, `Accept-Language: en`, `User-Agent: zodl-ohttp/1` (and, in a debug

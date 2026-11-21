@@ -1162,33 +1162,36 @@ extension OHTTPTransport {
         return (configured, true)
     }
 
-    /// The relay of one post: the core's choice for this post alone. When the relay drawn is paused by an
-    /// earlier 429, the post goes to the next relay that is not, in list order after the one drawn, wrapping
-    /// (nothing has been sent, so it may); with every relay paused it fails as that 429, without sending. The
-    /// hand-over skips paused relays only: it may land on a relay the core's selector holds out after a failure,
-    /// which is still better than not sending.
+    /// Test-only: runs whenever the core's selector is asked for a relay.
+    @TaskLocal static var onRelayChoiceForTesting: (@Sendable () -> Void)?
+
+    /// The relay of one post: the core's choice for this post alone, among the relays this transport can send
+    /// to now. The relays it keeps paused after a 429 (its own back-off, per relay and sender kind) are
+    /// excluded from the choice (`choose_relay_for_where`), so that the relay chosen is one the post goes to.
+    /// With every relay paused the post fails as that 429, without sending.
     ///
     /// The core's choice may make this post the probe of a relay whose hold just ended, so it is asked for only
-    /// once nothing local stands in the way of sending: a spent budget fails first, and the core knows the relays'
-    /// pauses, so that it chooses one that is not paused while there is one.
+    /// once nothing local stands in the way of sending: a spent budget fails first, and a paused relay is never
+    /// chosen. When no relay can take the post now (every one left has its probe out), it fails without sending.
     func relayForPost() async throws -> OHTTPRelayPost {
         let (relays, configured) = relayList()
-        var drawn = relayURL
-        if configured, relays.count > 1 {
-            _ = try Self.budgeted(URLRequest(url: URL(fileURLWithPath: "/")))
-            if let choice = OHTTPNative.chooseRelayURL(for: gatewayHost), relays.contains(choice) {
-                drawn = choice
-            }
+        guard configured, relays.count > 1 else {
+            try await checkRelayBackoff(relay: relayURL)
+            return OHTTPRelayPost(url: relayURL, reports: configured)
         }
-        let start = relays.firstIndex(of: drawn) ?? 0
-        for offset in relays.indices {
-            let relay = relays[(start + offset) % relays.count]
-            if await relayPauseRemaining(relay: relay) == nil {
-                return OHTTPRelayPost(url: relay, reports: configured)
-            }
+        _ = try Self.budgeted(URLRequest(url: URL(fileURLWithPath: "/")))
+        var paused: [String] = []
+        for relay in relays where await relayPauseRemaining(relay: relay) != nil {
+            paused.append(relay)
         }
-        try await checkRelayBackoff(relay: drawn)
-        return OHTTPRelayPost(url: drawn, reports: configured)
+        if paused.count == relays.count {
+            try await checkRelayBackoff(relay: relays[0])
+        }
+        Self.onRelayChoiceForTesting?()
+        guard let choice = OHTTPNative.chooseRelayURL(for: gatewayHost, excluding: paused), relays.contains(choice) else {
+            throw OHTTPError.transportError("No OHTTP relay can take the request now: not sent")
+        }
+        return OHTTPRelayPost(url: choice, reports: configured)
     }
 }
 
@@ -1217,6 +1220,12 @@ struct OHTTPRelayAttempt: Sendable {
         OHTTPNative.noteRelaySuccess(relay.url, sentAt: sentAt)
     }
 
+    /// The relay delivered the gateway's refusal: neutral, it ends the relay's probe.
+    func answered() {
+        guard relay.reports else { return }
+        OHTTPNative.noteRelayAnswered(relay.url, sentAt: sentAt)
+    }
+
     /// The relay failed this post in a way another relay may not.
     func failed() {
         guard relay.reports else { return }
@@ -1234,7 +1243,11 @@ struct OHTTPRelayAttempt: Sendable {
         case .response:
             succeeded()
         case .refused(let status, _), .refetchKeyConfig(let status):
-            if OHTTPNative.relayStatusFailsOver(status) { failed() }
+            if OHTTPNative.relayStatusFailsOver(status) {
+                failed()
+            } else if OHTTPNative.relayStatusAnswered(status) {
+                answered()
+            }
         case .wrongMediaType:
             failed()
         }

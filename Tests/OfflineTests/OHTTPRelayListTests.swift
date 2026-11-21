@@ -9,6 +9,7 @@
 
 import CryptoKit
 import libzcashlc
+import os
 import XCTest
 @testable import ZODLSwiftWalletSDK
 
@@ -497,5 +498,103 @@ final class OHTTPRelayListTests: XCTestCase {
         let last = other.posts.filter { $0 == hosts[2] }.count
         XCTAssertEqual(first + last, 300, "nothing goes to the paused relay")
         XCTAssertGreaterThan(last, first, "the paused relay's share goes to the relay after it")
+    }
+
+    // MARK: - The choice is asked for only for a post that is sent
+
+    /// A choice may make its request the probe of a relay whose hold just ended: one asked for a request that is
+    /// then not sent leaves that probe out. No budget left: the selector is never asked.
+    func testNoBudgetNoRelayChosen() async throws {
+        _ = try installRelays("nobudget")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+        // The key is cached first, so that only the post would need the budget.
+        await roundTrip(transport)
+        let choices = OSAllocatedUnfairLock(initialState: 0)
+        let clock = OSAllocatedUnfairLock(initialState: UInt64(1_000_000_000))
+        try await OHTTPTransport.$onRelayChoiceForTesting.withValue({ choices.withLock { $0 += 1 } }) {
+            try await SubmissionBudget.$monotonicNow.withValue({ clock.withLock { $0 } }) {
+                let budget = try SubmissionBudget(milliseconds: 10)
+                clock.withLock { $0 += 1_000_000_000 }
+                await SubmissionBudget.$current.withValue(budget) {
+                    do {
+                        _ = try await transport.relayForPost()
+                        XCTFail("a spent budget fails before any choice")
+                    } catch {
+                        XCTAssertEqual((error as? URLError)?.code, .timedOut)
+                    }
+                    do {
+                        _ = try await transport.roundTrip(request: request, timeoutMS: 5000)
+                        XCTFail("a spent budget fails the request")
+                    } catch {}
+                }
+            }
+            XCTAssertEqual(choices.withLock { $0 }, 0, "no relay was chosen for a request that was not sent")
+            XCTAssertEqual(recorder.posts.count, 1, "nothing was posted")
+
+            // With time left, the selector is asked once per post.
+            await roundTrip(transport)
+            XCTAssertEqual(choices.withLock { $0 }, 1)
+        }
+    }
+
+    func testEveryRelayPausedFailsLocallyWithoutAChoice() async throws {
+        let (a, b) = try installRelays("allpaused")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+        await roundTrip(transport)
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(a)/relay")
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(b)/relay")
+        let choices = OSAllocatedUnfairLock(initialState: 0)
+        await OHTTPTransport.$onRelayChoiceForTesting.withValue({ choices.withLock { $0 += 1 } }) {
+            do {
+                _ = try await transport.roundTrip(request: request, timeoutMS: 5000)
+                XCTFail("every relay paused fails locally")
+            } catch OHTTPError.httpStatusError(let status, _) {
+                XCTAssertEqual(status, 429)
+            } catch {
+                XCTFail("expected the local 429, got \(error)")
+            }
+        }
+        XCTAssertEqual(choices.withLock { $0 }, 0, "refused before sending: the selector is not asked")
+        XCTAssertEqual(recorder.posts.count, 1)
+    }
+
+    // MARK: - The pause reaches the core
+
+    func testThePauseReachesTheCore() async throws {
+        let (a, b) = try installRelays("corepause")
+        let transport = try makeTransport(recorder: Recorder()) { _ in 409 }
+        await transport.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(b)/relay")
+
+        // The core's own choice, which knows only what the SDK told it, passes the paused relay over.
+        for _ in 0..<64 {
+            XCTAssertEqual(OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost), "https://\(a)/relay")
+        }
+        // And the choice the transport makes excludes it.
+        for _ in 0..<32 {
+            let post = try await transport.relayForPost()
+            XCTAssertEqual(post.url, "https://\(a)/relay")
+        }
+    }
+
+    func testAnExcludedRelayIsNeverChosen() throws {
+        let (a, b) = try installRelays("excluded")
+        for _ in 0..<64 {
+            XCTAssertEqual(
+                OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(b)/relay"]),
+                "https://\(a)/relay"
+            )
+        }
+        XCTAssertNil(OHTTPNative.chooseRelayURL(for: OHTTPTestSupport.testnetHost, excluding: ["https://\(a)/relay", "https://\(b)/relay"]))
+    }
+
+    func testTheStatusesARelayAnswered() {
+        for status in [400, 409, 413, 415, 422, 426] {
+            XCTAssertTrue(OHTTPNative.relayStatusAnswered(status), "\(status)")
+            XCTAssertFalse(OHTTPNative.relayStatusFailsOver(status), "\(status)")
+        }
+        XCTAssertFalse(OHTTPNative.relayStatusAnswered(503))
+        XCTAssertFalse(OHTTPNative.relayStatusAnswered(70_000))
     }
 }

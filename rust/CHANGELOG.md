@@ -95,7 +95,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with `zcashlc_string_free`); `zcashlc_ohttp_profile_info` returns the profile's request headers and
     key-cache rules as an `OhttpProfileInfo`, freed with `zcashlc_free_ohttp_profile_info`.
 
-- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0 and 2.3.0).
+- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0 to 2.4.0).
   `zcashlc_ohttp_relay_url_for` returns the stable relay, the first of the list, as before; use it for the
   key-configuration cache, the health route and the first key-configuration fetch. Every string below is
   freed with `zcashlc_string_free`, and a host that is not a configured gateway gives NULL with no last error.
@@ -105,6 +105,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
     configuration order, one per line (`\n`-separated), the stable relay first: the order of the
     key-configuration fetch and of the hand-over of a request whose relay is paused.
+  - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len)` chooses as
+    `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the caller
+    cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never takes a
+    probe. NULL, with no last error, when no relay can take the request now: fail it locally, nothing sent.
+  - `zcashlc_ohttp_note_relay_answered_of(relay_url, relay_url_len, sent_at_ns)` reports an outer status for
+    which `zcashlc_ohttp_relay_status_answered(status)` is true (400, 409, 413, 415, 422, 426): neutral, it
+    ends the relay's probe. The request is still refused and never sent again.
   - `zcashlc_ohttp_note_relay_pause(relay_url, relay_url_len, delay_ms)` records a relay's `429` pause, so that
     `zcashlc_ohttp_choose_relay_for` passes it over while another relay of the list is not paused. A choice may
     make its request the probe of a relay whose hold just ended: ask for one only for a request that will be sent.

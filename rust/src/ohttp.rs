@@ -43,8 +43,8 @@ use zodl_ohttp_client::{
     BhttpRequest, BhttpResponse, ChunkedResponseDecoder, ChunkedResponseOpener, ClientProfile,
     KEY_BYTES, KeyConfig, Network, NetworkRule, OhttpNetworks, OuterOutcome, OuterResponse,
     RelayBackoff, RelaySelector, ResponseEvent, check_size, classify_outer_response,
-    encapsulate_chunked_request, encode_bhttp_request, pack_fields, relay_status_fails_over,
-    signed_config_url, unpack_fields, verify_signed_config,
+    encapsulate_chunked_request, encode_bhttp_request, pack_fields, relay_status_answered,
+    relay_status_fails_over, signed_config_url, unpack_fields, verify_signed_config,
 };
 
 use crate::ohttp_config::installed_networks;
@@ -1101,6 +1101,46 @@ pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for(
     unwrap_exc_or_null(res)
 }
 
+/// [`zcashlc_ohttp_choose_relay_for`], passing over the relays listed in `excluded` (relay URLs as
+/// [`zcashlc_ohttp_relays_for`] gives them, one per line, `\n`-separated; empty for none): those
+/// the caller cannot send to now, such as relays it keeps paused itself
+/// (`OhttpNetworks::choose_relay_for_where`). An excluded relay is never returned and never let
+/// through as the probe after its hold, so no probe is spent on a request that is not sent.
+///
+/// Returns null, with no last error, when no relay can take the request now (every relay
+/// excluded, or every one left has its probe out: fail the request locally, nothing sent) and
+/// when the host is not the gateway of a configured network. A relay paused by a `Retry-After`
+/// the core knows of may still be returned: check the pause before sending. The string is freed
+/// with `zcashlc_string_free`.
+///
+/// # Safety
+///
+/// - `gateway_host` must be valid for reads for `gateway_host_len` bytes and `excluded` for
+///   `excluded_len` bytes, each with an alignment of `1`, or null when the length is zero, and
+///   must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for_where(
+    gateway_host: *const u8,
+    gateway_host_len: usize,
+    excluded: *const u8,
+    excluded_len: usize,
+) -> *mut c_char {
+    let res = catch_panic(|| {
+        let gateway_host = unsafe { gateway_host_arg(gateway_host, gateway_host_len)? };
+        let excluded = std::str::from_utf8(unsafe { bytes(excluded, excluded_len)? })
+            .map_err(|_| anyhow!("the excluded relays are not UTF-8"))?;
+        let excluded: Vec<&str> = excluded.split('\n').filter(|url| !url.is_empty()).collect();
+        let networks = installed_networks();
+        match networks
+            .choose_relay_for_where(&lookup_host(gateway_host), |url| !excluded.contains(&url))
+        {
+            Some(relay_url) => Ok(CString::new(relay_url)?.into_raw()),
+            None => Ok(ptr::null_mut()),
+        }
+    });
+    unwrap_exc_or_null(res)
+}
+
 /// Returns every relay the installed configuration has for a gateway host, in configuration order,
 /// one per line (`\n`-separated, no trailing newline; a relay URL holds no control character), or
 /// null if the host is not the gateway of a configured network (not an error: no last error is
@@ -1165,6 +1205,40 @@ fn relay_sent_at(sent_at_ns: u64) -> Instant {
 unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a str> {
     std::str::from_utf8(unsafe { bytes(ptr, len)? })
         .map_err(|_| anyhow!("the relay URL is not UTF-8"))
+}
+
+/// Reports that a post sent through the relay at `relay_url` at `sent_at_ns` (as for
+/// [`zcashlc_ohttp_note_relay_failure_of`]) got an outer status for which
+/// [`zcashlc_ohttp_relay_status_answered`] is true: the relay delivered and the gateway refused.
+/// Neutral (`RelaySelector::note_answered_of`): it ends the relay's probe, neither a success nor a
+/// failure. The request is still refused and never sent again.
+///
+/// Returns false, with the last error set, only for a URL that is not UTF-8.
+///
+/// # Safety
+///
+/// - `relay_url` must be valid for reads for `relay_url_len` bytes, with an alignment of `1`, or
+///   null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_note_relay_answered_of(
+    relay_url: *const u8,
+    relay_url_len: usize,
+    sent_at_ns: u64,
+) -> bool {
+    let res = catch_panic(|| {
+        let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
+        RelaySelector::global().note_answered_of(relay_url, relay_sent_at(sent_at_ns));
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Whether an outer `status` is the gateway's refusal delivered by the relay (`400`, `409`, `413`,
+/// `415`, `422`, `426`, `relay_status_answered`), to be reported with
+/// [`zcashlc_ohttp_note_relay_answered_of`]. The request is not sent again whatever the answer.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_relay_status_answered(status: u16) -> bool {
+    relay_status_answered(status)
 }
 
 /// Reports that a post sent through the relay at `relay_url` at `sent_at_ns` (a reading of
@@ -1886,6 +1960,97 @@ mod tests {
             (0..200).any(|_| choose_relay_for(host).as_deref() == Some(b)),
             "b is back in the choice"
         );
+    }
+
+    fn choose_relay_for_where(host: &str, excluded: &str) -> Option<String> {
+        taken_string(unsafe {
+            zcashlc_ohttp_choose_relay_for_where(
+                host.as_ptr(),
+                host.len(),
+                excluded.as_ptr(),
+                excluded.len(),
+            )
+        })
+    }
+
+    #[test]
+    fn an_excluded_relay_is_never_chosen_and_none_left_is_no_choice() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-where.example/relay";
+        let b = "https://relay-b.list-where.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            seen.insert(choose_relay_for_where(host, "").expect("a relay"));
+        }
+        assert_eq!(seen.len(), 2, "nothing excluded: both relays get a share");
+        for _ in 0..64 {
+            assert_eq!(choose_relay_for_where(host, b).as_deref(), Some(a));
+        }
+        zcashlc_clear_last_error();
+        assert_eq!(choose_relay_for_where(host, &format!("{a}\n{b}")), None);
+        assert_eq!(choose_relay_for_where("unknown.example", ""), None);
+        assert_eq!(
+            zcashlc_last_error_length(),
+            0,
+            "no relay to take it is not an error"
+        );
+        let bad = [0xff_u8];
+        assert!(
+            unsafe {
+                zcashlc_ohttp_choose_relay_for_where(host.as_ptr(), host.len(), bad.as_ptr(), 1)
+            }
+            .is_null()
+        );
+        assert!(zcashlc_last_error_length() > 0);
+        zcashlc_clear_last_error();
+    }
+
+    #[test]
+    fn an_excluded_relay_spends_no_probe_after_its_hold() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-probe.example/relay";
+        let b = "https://relay-b.list-probe.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        choose_relay_for(host).expect("a gateway");
+        // b failed and is held; while it is excluded, choices never take its probe.
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_failure_of(
+                b.as_ptr(),
+                b.len(),
+                zcashlc_ohttp_relay_clock_now(),
+            )
+        });
+        for _ in 0..32 {
+            assert_eq!(choose_relay_for_where(host, b).as_deref(), Some(a));
+        }
+        // An answered refusal is neutral: reported, it changes nothing of the choice.
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_answered_of(
+                a.as_ptr(),
+                a.len(),
+                zcashlc_ohttp_relay_clock_now(),
+            )
+        });
+        assert_eq!(choose_relay_for_where(host, b).as_deref(), Some(a));
+        let bad = [0xff_u8];
+        zcashlc_clear_last_error();
+        assert!(!unsafe { zcashlc_ohttp_note_relay_answered_of(bad.as_ptr(), 1, 0) });
+        assert!(zcashlc_last_error_length() > 0);
+        zcashlc_clear_last_error();
+    }
+
+    #[test]
+    fn the_statuses_a_relay_answered() {
+        for status in [400, 409, 413, 415, 422, 426] {
+            assert!(zcashlc_ohttp_relay_status_answered(status), "{status}");
+            assert!(!zcashlc_ohttp_relay_status_fails_over(status), "{status}");
+        }
+        for status in [200, 401, 404, 429, 500, 503] {
+            assert!(!zcashlc_ohttp_relay_status_answered(status), "{status}");
+        }
     }
 
     #[test]
