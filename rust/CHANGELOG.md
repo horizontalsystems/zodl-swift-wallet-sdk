@@ -84,13 +84,36 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     opener out sets the field to null first.
   - `zcashlc_ohttp_complete(profile, opener, outer_status, content_type, body, body_len, attempt)` classifies the
     relay's answer and opens a sealed one. It takes the opener by value and consumes it in every case, errors
-    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the key configuration must be
-    fetched again (1), the request was refused (2, with the outer status and the start of its body in `detail`)
-    or the success status was not labelled `message/ohttp-chunked-res` (3). Free it with `zcashlc_free_ohttp_outcome`.
+    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the answer was an outer `400` or
+    `422` (1, with the outer status: drop the cached key configuration so that the next request fetches it
+    afresh, and fail this request without posting it again), the request was refused (2, with the outer status
+    and the size of its body, `<N bytes>`, in `detail`, never its text) or the success status was not labelled
+    `message/ohttp-chunked-res` (3, with only a fixed media type or `<not a media type>` in `detail`). Pass
+    `attempt` 0. Free it with `zcashlc_free_ohttp_outcome`.
   - `zcashlc_ohttp_opener_free` releases an opener whose post failed before `zcashlc_ohttp_complete`.
   - `zcashlc_ohttp_signed_config_url` derives the signed-configuration URL from the relay URL (free the string
     with `zcashlc_string_free`); `zcashlc_ohttp_profile_info` returns the profile's request headers and
     key-cache rules as an `OhttpProfileInfo`, freed with `zcashlc_free_ohttp_profile_info`.
+
+- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0).
+  `zcashlc_ohttp_relay_url_for` returns the stable relay, the first of the list, as before; use it for the
+  key-configuration cache, the health route and the first key-configuration fetch. Every string below is
+  freed with `zcashlc_string_free`, and a host that is not a configured gateway gives NULL with no last error.
+  - `zcashlc_ohttp_choose_relay_for(gateway_host, gateway_host_len)` returns the relay for ONE post, a fresh
+    choice on every call (each relay an equal share, a relay held out after a reported failure passed over).
+    Use that one string for the post, its `Retry-After` pause and its report; never key a cache on it.
+  - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
+    configuration order, one per line (`\n`-separated), the stable relay first: the order of the
+    key-configuration fetch and of the hand-over of a request whose relay is paused.
+  - `zcashlc_ohttp_relay_clock_now()` reads the monotonic relay clock (nanoseconds); read it just before a post.
+  - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns)` reports a post that failed
+    through that relay (no connection, a broken exchange, an answer that does not open, a success that is no
+    sealed answer, or an outer status for which `zcashlc_ohttp_relay_status_fails_over(status)` is true);
+    `zcashlc_ohttp_note_relay_success_of(relay_url, relay_url_len, sent_at_ns)` reports a sealed answer that
+    completed. `sent_at_ns` is the clock reading taken before the post, so a late report neither ends nor
+    lengthens a newer hold. Both return false, with a last error, only for a URL that is not UTF-8. Do not
+    report a cancellation, a size-limit failure or a timeout of the caller's own short deadline, and never
+    send a request again because of a report.
 
 - The wallet half of the transparent-address checks, for a host whose server half rides the OHTTP transport
   (the Tor gRPC path keeps doing both inside `zcashlc_tor_lwd_conn_*`):

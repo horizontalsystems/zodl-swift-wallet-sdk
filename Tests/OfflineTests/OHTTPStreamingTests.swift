@@ -147,7 +147,7 @@ final class OHTTPStreamingTests: XCTestCase {
         } catch {}
     }
 
-    func testAnOuter400FetchesTheKeyAgainAndSealsAfresh() async throws {
+    func testAnOuter400IsNotSentAgainAndTheNextCallFetchesTheKey() async throws {
         var keyFetches = 0
         var posts: [Data] = []
         let transport = makeTransport(keyFetches: { keyFetches += 1 }) { [self] request, _ in
@@ -157,11 +157,21 @@ final class OHTTPStreamingTests: XCTestCase {
             }
             return outer(status: 200, chunks: [Data("ok".utf8)])
         }
+        do {
+            _ = try await transport.stream(request: OHTTPTestSupport.simpleRequest, timeoutMS: 5000)
+            XCTFail("an outer 400 must fail")
+        } catch OHTTPError.httpStatusError(let status, let message) {
+            XCTAssertEqual(status, 400)
+            XCTAssertFalse(message.contains("unknown key"), "the relay's text is never quoted")
+        }
+        XCTAssertEqual(posts.count, 1, "the request is never posted again")
+        XCTAssertEqual(keyFetches, 1)
+
         let streamed = try await transport.stream(request: OHTTPTestSupport.simpleRequest, timeoutMS: 5000)
         XCTAssertEqual(streamed.status, 200)
-        XCTAssertEqual(keyFetches, 2)
+        XCTAssertEqual(keyFetches, 2, "the next call fetches the key afresh")
         XCTAssertEqual(posts.count, 2)
-        XCTAssertNotEqual(posts[0], posts[1], "every attempt is sealed afresh")
+        XCTAssertNotEqual(posts[0], posts[1], "every post is sealed afresh")
     }
 
     func testARefusalIsNotRetried() async throws {

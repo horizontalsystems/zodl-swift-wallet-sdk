@@ -104,9 +104,10 @@ public enum OHTTPEndpoints {
         aliasHosts.contains(host.lowercased())
     }
 
-    /// The relay a request to `gatewayHost` is posted to: a configured lightwalletd gateway's own relay, or the
+    /// The relay of the requests to `gatewayHost`: a configured lightwalletd gateway's own relay, or the
     /// mainnet gateway's relay for the hosts that gateway carries (aliases, allowlisted and path-restricted
-    /// hosts). Throws for any other host: while OHTTP is off for a network, that includes its gateway host, and
+    /// hosts). With a relay list it is the stable relay, the first listed: the identity of the route and the first
+    /// source of the signed key configuration; each request is posted to a relay of the list chosen for it. Throws for any other host: while OHTTP is off for a network, that includes its gateway host, and
     /// while it is off for mainnet, the hosts the mainnet gateway carries.
     public static func relayURL(for gatewayHost: String) throws -> String {
         let lowerHost = gatewayHost.lowercased()

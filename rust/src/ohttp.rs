@@ -34,14 +34,17 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::AssertUnwindSafe;
 use std::ptr;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use ffi_helpers::panic::catch_panic;
 use zodl_ohttp_client::{
     BhttpRequest, BhttpResponse, ChunkedResponseDecoder, ChunkedResponseOpener, ClientProfile,
     KEY_BYTES, KeyConfig, Network, NetworkRule, OhttpNetworks, OuterOutcome, OuterResponse,
-    ResponseEvent, check_size, classify_outer_response, encapsulate_chunked_request,
-    encode_bhttp_request, pack_fields, signed_config_url, unpack_fields, verify_signed_config,
+    RelaySelector, ResponseEvent, check_size, classify_outer_response, encapsulate_chunked_request,
+    encode_bhttp_request, pack_fields, relay_status_fails_over, signed_config_url, unpack_fields,
+    verify_signed_config,
 };
 
 use crate::ohttp_config::installed_networks;
@@ -108,7 +111,9 @@ use crate::{
 
 /// The `kind` of an [`OhttpOutcome`]: the sealed answer opened.
 const OUTCOME_RESPONSE: u32 = 0;
-/// The `kind` of an [`OhttpOutcome`]: the gateway does not know the key configuration.
+/// The `kind` of an [`OhttpOutcome`]: an outer `400`/`422`, the gateway may not know the key
+/// configuration. The cached one is dropped so that the next request fetches it afresh; this
+/// request is refused and never sent again.
 const OUTCOME_REFETCH_KEY: u32 = 1;
 /// The `kind` of an [`OhttpOutcome`]: the relay or the gateway refused the request.
 const OUTCOME_REFUSED: u32 = 2;
@@ -156,10 +161,13 @@ pub struct OhttpSealed {
 /// Freed with [`zcashlc_free_ohttp_outcome`].
 ///
 /// `kind` is `0` for an opened response (`status`, `headers`, `trailers` and `body` are the
-/// backend's), `1` when the key configuration must be fetched again and the request sealed
-/// afresh, `2` when the relay or the gateway refused (`status` is the outer status, `detail`
-/// the start of its body) and `3` for a success status not labelled `message/ohttp-chunked-res`
-/// (`detail` is the `Content-Type` received). Fields a kind does not use are null and zero.
+/// backend's), `1` for an outer `400`/`422` (`status` is the outer status): drop the cached key
+/// configuration so that the next request fetches it afresh, and fail this request without
+/// sending it again, since an outer status does not prove that it did not run; `2` when the
+/// relay or the gateway refused (`status` is the outer status, `detail` the size of its body,
+/// `<N bytes>`, or empty, never its text) and `3` for a success status not labelled
+/// `message/ohttp-chunked-res` (`detail` is the media type received, a fixed one or
+/// `<not a media type>`). Fields a kind does not use are null and zero.
 #[repr(C)]
 pub struct OhttpOutcome {
     kind: u32,
@@ -393,8 +401,8 @@ pub unsafe extern "C" fn zcashlc_free_ohttp_sealed(ptr: *mut OhttpSealed) {
 /// one, opens it and decodes the Binary HTTP response.
 ///
 /// `outer_status` and `content_type` (NUL-terminated UTF-8, or null) are those of the relay's
-/// answer and `body` is its whole body. `attempt` is 0 for the first post of a request and 1 for
-/// the post after an outcome of kind `1`.
+/// answer and `body` is its whole body. `attempt` is 0: a request is never posted again after an
+/// outcome of kind `1` (1 classifies a `400`/`422` as refused, for a caller that still did).
 ///
 /// **Consumes `opener` in every case**, errors included: it must not be used or freed again.
 ///
@@ -497,7 +505,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_complete(
             OuterOutcome::RefetchKeyConfig => {
                 let outcome = OhttpOutcome {
                     kind: OUTCOME_REFETCH_KEY,
-                    status: 0,
+                    status: outer_status,
                     headers: ptr::null_mut(),
                     headers_len: 0,
                     trailers: ptr::null_mut(),
@@ -1025,6 +1033,10 @@ pub extern "C" fn zcashlc_ohttp_gateway_host(is_testnet: bool) -> *mut c_char {
 /// Returns the relay URL the installed configuration has for a gateway host, or null if the host
 /// is not the gateway of a configured network. Caller host matching ignores ASCII case.
 ///
+/// This is the stable relay, the first of a relay list, always the same: the identity of the
+/// route (key-configuration cache and health) and the relay the signed key configuration is
+/// fetched through first. A post goes to [`zcashlc_ohttp_choose_relay_for`] instead.
+///
 /// The string is freed with `zcashlc_string_free`.
 ///
 /// # Safety
@@ -1045,6 +1057,178 @@ pub unsafe extern "C" fn zcashlc_ohttp_relay_url_for(
         }
     });
     unwrap_exc_or_null(res)
+}
+
+/// `gateway_host` as UTF-8, or an error naming it as the gateway host.
+///
+/// # Safety
+///
+/// As for [`bytes`].
+unsafe fn gateway_host_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a str> {
+    std::str::from_utf8(unsafe { bytes(ptr, len)? })
+        .map_err(|_| anyhow!("the gateway host is not UTF-8"))
+}
+
+/// Returns the relay to post ONE request to the gateway `gateway_host` through, or null if the
+/// host is not the gateway of a configured network (not an error: no last error is set). Caller
+/// host matching ignores ASCII case.
+///
+/// With a relay list this is a fresh choice on every call (`OhttpNetworks::choose_relay_for`):
+/// each relay gets an equal share, and a relay held out after a failure reported with
+/// [`zcashlc_ohttp_note_relay_failure_of`] is passed over while another is available. Call it
+/// once per post and use the one string it returns for that post, its `Retry-After` pause and its
+/// report. Never key a cache on it: the key configuration, its cache and the health of a route
+/// belong to the stable relay of [`zcashlc_ohttp_relay_url_for`]. With one relay, that relay.
+///
+/// The string is freed with `zcashlc_string_free`.
+///
+/// # Safety
+///
+/// - `gateway_host` must be valid for reads for `gateway_host_len` bytes, with an alignment of `1`,
+///   or null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_choose_relay_for(
+    gateway_host: *const u8,
+    gateway_host_len: usize,
+) -> *mut c_char {
+    let res = catch_panic(|| {
+        let gateway_host = unsafe { gateway_host_arg(gateway_host, gateway_host_len)? };
+        match installed_networks().choose_relay_for(&lookup_host(gateway_host)) {
+            Some(relay_url) => Ok(CString::new(relay_url)?.into_raw()),
+            None => Ok(ptr::null_mut()),
+        }
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Returns every relay the installed configuration has for a gateway host, in configuration order,
+/// one per line (`\n`-separated, no trailing newline; a relay URL holds no control character), or
+/// null if the host is not the gateway of a configured network (not an error: no last error is
+/// set). The first line is the stable relay of [`zcashlc_ohttp_relay_url_for`]; the others follow in
+/// the order a failed key-configuration fetch tries them. Caller host matching ignores ASCII case.
+///
+/// The string is freed with `zcashlc_string_free`.
+///
+/// # Safety
+///
+/// - `gateway_host` must be valid for reads for `gateway_host_len` bytes, with an alignment of `1`,
+///   or null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_relays_for(
+    gateway_host: *const u8,
+    gateway_host_len: usize,
+) -> *mut c_char {
+    let res = catch_panic(|| {
+        let gateway_host = unsafe { gateway_host_arg(gateway_host, gateway_host_len)? };
+        let networks = installed_networks();
+        let Some(config) = networks
+            .network_of_host(&lookup_host(gateway_host))
+            .and_then(|network| networks.get(network))
+        else {
+            return Ok(ptr::null_mut());
+        };
+        let lines: Vec<&str> = config.relays().iter().map(|relay| relay.url()).collect();
+        Ok(CString::new(lines.join("\n"))?.into_raw())
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// The instant the relay clock counts from: the first use of the clock in this process.
+fn relay_clock_origin() -> Instant {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
+
+/// The relay clock now: monotonic nanoseconds since an origin fixed for the process. Take it just
+/// before a post is sent and pass it, as `sent_at_ns`, to [`zcashlc_ohttp_note_relay_failure_of`]
+/// or [`zcashlc_ohttp_note_relay_success_of`] once its outcome is known. Only differences between
+/// two readings of this clock mean anything.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_relay_clock_now() -> u64 {
+    u64::try_from(relay_clock_origin().elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The instant of a reading of [`zcashlc_ohttp_relay_clock_now`]. A reading that lies ahead of the
+/// clock (none the clock gave) is taken as now.
+fn relay_sent_at(sent_at_ns: u64) -> Instant {
+    let now = Instant::now();
+    relay_clock_origin()
+        .checked_add(Duration::from_nanos(sent_at_ns))
+        .map_or(now, |sent_at| sent_at.min(now))
+}
+
+/// The relay URL argument of a report, as UTF-8.
+///
+/// # Safety
+///
+/// As for [`bytes`].
+unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a str> {
+    std::str::from_utf8(unsafe { bytes(ptr, len)? })
+        .map_err(|_| anyhow!("the relay URL is not UTF-8"))
+}
+
+/// Reports that a post sent through the relay at `relay_url` at `sent_at_ns` (a reading of
+/// [`zcashlc_ohttp_relay_clock_now`] taken just before the post) failed in a way another relay may
+/// not: no connection, a TLS failure, a broken exchange, an answer that does not open, a success
+/// that is no sealed answer, or an outer status for which
+/// [`zcashlc_ohttp_relay_status_fails_over`] is true. Where its relay list has another relay, the
+/// relay is then held out of [`zcashlc_ohttp_choose_relay_for`] for a while
+/// (`RelaySelector::note_failure_of`). Nothing is resent.
+///
+/// Not for a timeout that the caller's own short deadline caused, a size-limit failure or a
+/// cancellation: those say nothing about the relay.
+///
+/// Returns false, with the last error set, only for an argument that is not UTF-8.
+///
+/// # Safety
+///
+/// - `relay_url` must be valid for reads for `relay_url_len` bytes, with an alignment of `1`, or
+///   null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_note_relay_failure_of(
+    relay_url: *const u8,
+    relay_url_len: usize,
+    sent_at_ns: u64,
+) -> bool {
+    let res = catch_panic(|| {
+        let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
+        RelaySelector::global().note_failure_of(relay_url, relay_sent_at(sent_at_ns));
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Reports that the sealed answer to a post sent through the relay at `relay_url` at
+/// `sent_at_ns` (as for [`zcashlc_ohttp_note_relay_failure_of`]) completed: the relay's failure hold
+/// ends (`RelaySelector::note_success_of`), unless a request sent later failed meanwhile.
+///
+/// Returns false, with the last error set, only for an argument that is not UTF-8.
+///
+/// # Safety
+///
+/// - `relay_url` must be valid for reads for `relay_url_len` bytes, with an alignment of `1`, or
+///   null when the length is zero, and must not be mutated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_note_relay_success_of(
+    relay_url: *const u8,
+    relay_url_len: usize,
+    sent_at_ns: u64,
+) -> bool {
+    let res = catch_panic(|| {
+        let relay_url = unsafe { relay_url_arg(relay_url, relay_url_len)? };
+        RelaySelector::global().note_success_of(relay_url, relay_sent_at(sent_at_ns));
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Whether an outer `status` from a relay counts as that relay's failure, to be reported with
+/// [`zcashlc_ohttp_note_relay_failure_of`]: `429`, any `5xx`, a redirect, and
+/// `401`/`403`/`404`/`405`/`407`/`421` (`relay_status_fails_over`). The request is not sent again
+/// whatever the answer.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_relay_status_fails_over(status: u16) -> bool {
+    relay_status_fails_over(status)
 }
 
 /// The client's own request headers and key-configuration cache rules under the profile.
@@ -1565,6 +1749,144 @@ mod tests {
             .to_string()
     }
 
+    /// The string a relay lookup returned, freed, or `None` for null.
+    fn taken_string(ptr: *mut c_char) -> Option<String> {
+        if ptr.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+        unsafe { zcashlc_string_free(ptr) };
+        Some(text)
+    }
+
+    fn choose_relay_for(host: &str) -> Option<String> {
+        taken_string(unsafe { zcashlc_ohttp_choose_relay_for(host.as_ptr(), host.len()) })
+    }
+
+    fn relays_for(host: &str) -> Option<String> {
+        taken_string(unsafe { zcashlc_ohttp_relays_for(host.as_ptr(), host.len()) })
+    }
+
+    fn stable_relay_for(host: &str) -> Option<String> {
+        taken_string(unsafe { zcashlc_ohttp_relay_url_for(host.as_ptr(), host.len()) })
+    }
+
+    /// The example configuration with `relay_url` (a list) on testnet.
+    fn install_testnet_relays(relay_url: &str) {
+        install_for_test(
+            OhttpNetworks::new(
+                Some(example::config(example::MAINNET)),
+                Some(example::config(OhttpConfigParams {
+                    relay_url,
+                    ..example::TESTNET
+                })),
+            )
+            .expect("relay list"),
+        );
+    }
+
+    #[test]
+    fn a_relay_list_keeps_the_stable_relay_and_spreads_the_choice() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-spread.example/relay";
+        let b = "https://relay-b.list-spread.example/gateway";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+
+        assert_eq!(stable_relay_for(host).as_deref(), Some(a));
+        assert_eq!(
+            stable_relay_for(&host.to_ascii_uppercase()).as_deref(),
+            Some(a)
+        );
+        assert_eq!(relays_for(host), Some(format!("{a}\n{b}")));
+
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let relay = choose_relay_for(host).expect("a gateway");
+            assert!(relay == a || relay == b, "{relay}");
+            seen.insert(relay);
+        }
+        assert_eq!(seen.len(), 2, "both relays get a share");
+
+        // A single relay is unchanged: the choice, the stable relay and the list are that relay.
+        let mainnet = example::MAINNET.gateway_host;
+        for _ in 0..20 {
+            assert_eq!(
+                choose_relay_for(mainnet).as_deref(),
+                Some(example::MAINNET.relay_url)
+            );
+        }
+        assert_eq!(
+            relays_for(mainnet).as_deref(),
+            Some(example::MAINNET.relay_url)
+        );
+
+        zcashlc_clear_last_error();
+        assert_eq!(choose_relay_for("unknown.example"), None);
+        assert_eq!(relays_for("unknown.example"), None);
+        assert_eq!(zcashlc_last_error_length(), 0, "no gateway is not an error");
+    }
+
+    #[test]
+    fn a_reported_failure_holds_a_relay_out_until_a_later_success() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-hold.example/relay";
+        let b = "https://relay-b.list-hold.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        // The selector learns the list from a choice.
+        choose_relay_for(host).expect("a gateway");
+
+        let sent_at = zcashlc_ohttp_relay_clock_now();
+        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(b.as_ptr(), b.len(), sent_at) });
+        for _ in 0..64 {
+            assert_eq!(choose_relay_for(host).as_deref(), Some(a), "b is held out");
+        }
+
+        // A success of a request sent before the failure does not end the hold.
+        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), 0) });
+        for _ in 0..64 {
+            assert_eq!(
+                choose_relay_for(host).as_deref(),
+                Some(a),
+                "b is still held out"
+            );
+        }
+
+        let later = zcashlc_ohttp_relay_clock_now();
+        assert!(later >= sent_at, "the relay clock is monotonic");
+        assert!(unsafe { zcashlc_ohttp_note_relay_success_of(b.as_ptr(), b.len(), later) });
+        assert!(
+            (0..200).any(|_| choose_relay_for(host).as_deref() == Some(b)),
+            "b is back in the choice"
+        );
+    }
+
+    #[test]
+    fn a_report_refuses_a_relay_url_that_is_not_utf8() {
+        let bad = [0xff_u8, 0xfe];
+        zcashlc_clear_last_error();
+        assert!(!unsafe { zcashlc_ohttp_note_relay_failure_of(bad.as_ptr(), bad.len(), 0) });
+        assert!(zcashlc_last_error_length() > 0);
+        zcashlc_clear_last_error();
+        assert!(!unsafe { zcashlc_ohttp_note_relay_success_of(bad.as_ptr(), bad.len(), 0) });
+        assert!(zcashlc_last_error_length() > 0);
+        zcashlc_clear_last_error();
+        // A reading ahead of the clock is taken as now, not as an instant to come.
+        let ok = "https://relay.list-ahead.example/relay";
+        assert!(unsafe { zcashlc_ohttp_note_relay_failure_of(ok.as_ptr(), ok.len(), u64::MAX) });
+    }
+
+    #[test]
+    fn the_statuses_that_fail_a_relay_over() {
+        for status in [301, 302, 401, 403, 404, 405, 407, 421, 429, 500, 502, 503] {
+            assert!(zcashlc_ohttp_relay_status_fails_over(status), "{status}");
+        }
+        for status in [200, 400, 409, 413, 422, 426] {
+            assert!(!zcashlc_ohttp_relay_status_fails_over(status), "{status}");
+        }
+    }
+
     #[test]
     fn profile_info_is_the_ios_profile() {
         let info = zcashlc_ohttp_profile_info(IOS);
@@ -1733,29 +2055,31 @@ mod tests {
     }
 
     #[test]
-    fn an_outer_400_or_422_is_retried_once_whatever_the_body() {
+    fn an_outer_400_or_422_drops_the_key_whatever_the_body_and_shows_no_body_text() {
         let key = gateway_key();
         for status in [400, 422] {
             let (opener, _) = take_opener(seal(b"/x", &key));
             let outcome = complete(opener, status, b"anything", 0);
             assert!(!outcome.is_null());
-            assert_eq!(unsafe { &*outcome }.kind, OUTCOME_REFETCH_KEY);
+            let outcome_ref = unsafe { &*outcome };
+            assert_eq!(outcome_ref.kind, OUTCOME_REFETCH_KEY);
+            assert_eq!(outcome_ref.status, status, "the refusal carries its status");
             unsafe { zcashlc_free_ohttp_outcome(outcome) };
 
-            // The second one is permanent.
+            // For a caller that still posted once more, the second one is refused.
             let (opener, _) = take_opener(seal(b"/x", &key));
             let outcome = complete(opener, status, b"still no", 1);
             assert!(!outcome.is_null());
             let outcome_ref = unsafe { &*outcome };
             assert_eq!(outcome_ref.kind, OUTCOME_REFUSED);
             assert_eq!(outcome_ref.status, status);
-            assert_eq!(detail(outcome_ref), "still no");
+            assert_eq!(detail(outcome_ref), "<8 bytes>", "the size, never the text");
             unsafe { zcashlc_free_ohttp_outcome(outcome) };
         }
     }
 
     #[test]
-    fn a_409_is_never_retried_and_the_detail_is_cut_to_the_quote_cap() {
+    fn a_409_is_never_retried_and_the_detail_is_the_size_of_the_window() {
         let key = gateway_key();
         let (opener, _) = take_opener(seal(b"/x", &key));
         let body = vec![b'a'; 300];
@@ -1764,7 +2088,16 @@ mod tests {
         let outcome_ref = unsafe { &*outcome };
         assert_eq!(outcome_ref.kind, OUTCOME_REFUSED);
         assert_eq!(outcome_ref.status, 409);
-        assert_eq!(detail(outcome_ref).len(), MAX_REFUSED_DETAIL_CHARS);
+        // The iOS profile reads the first 200 bytes of a refusal and shows only their count.
+        assert_eq!(detail(outcome_ref), "<200 bytes>");
+        assert!(detail(outcome_ref).len() <= MAX_REFUSED_DETAIL_CHARS);
+        unsafe { zcashlc_free_ohttp_outcome(outcome) };
+
+        // An empty refusal has an empty detail.
+        let (opener, _) = take_opener(seal(b"/x", &key));
+        let outcome = complete(opener, 409, b"", 0);
+        assert!(!outcome.is_null());
+        assert_eq!(detail(unsafe { &*outcome }), "");
         unsafe { zcashlc_free_ohttp_outcome(outcome) };
     }
 

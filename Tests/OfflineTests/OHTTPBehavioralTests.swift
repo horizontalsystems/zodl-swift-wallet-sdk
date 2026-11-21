@@ -7,8 +7,8 @@
 //
 //  Tests:
 //  - No retry of a 409 (replay cache) or of any status that is not a key problem
-//  - 400 and 422 trigger a config refetch and exactly one retry, whatever the body says
-//  - Every attempt is sealed afresh
+//  - 400 and 422 are never sent again: the cached key configuration is dropped and the next request fetches it
+//  - Every request is sealed afresh
 //
 //  The signed-config validation tests are in OHTTPSignedConfigTests, against the native verifier.
 //
@@ -115,53 +115,45 @@ final class OHTTPBehavioralTests: XCTestCase {
         }
     }
 
-    // MARK: - 400 / 422 (Config Refetch + Single Retry)
+    // MARK: - 400 / 422 (key dropped, never sent again)
 
-    /// Tests that HTTP 422 triggers config refetch once and retries exactly once with the new config.
-    func test422TriggersConfigRefetchAndSingleRetry() async throws {
+    /// An outer 422 fails the request without sending it again: an outer status does not prove that the request
+    /// did not run. The key configuration is dropped, so the next request fetches it afresh.
+    func test422IsNotSentAgainAndTheNextRequestFetchesTheKey() async throws {
         let counters = Counters()
         let transport = makeTransport(counters: counters) { attempt, _ in
-            switch attempt {
-            case 1:
-                // First attempt: 422 (gateway doesn't recognize key)
-                return (Data("{\"error\":\"ohttp-key\"}".utf8), 422)
-            case 2:
-                // Second attempt after key refresh: a 200 that does not open (there is no gateway here)
-                return (OHTTPTestSupport.unopenableSealedResponse(), 200)
-            default:
-                XCTFail("Unexpected third attempt - should only retry once after 422")
-                return (Data(), 500)
-            }
+            attempt == 1 ? (Data("{\"error\":\"ohttp-key\"}".utf8), 422) : (Data(), 500)
         }
 
-        do {
-            _ = try await transport.roundTrip(request: testRequest, timeoutMS: 5000)
-            XCTFail("The mock answer cannot open")
-        } catch {
-            // Allow the decryption error - we're testing retry logic, not end-to-end HPKE
-        }
+        let failure = await statusError(from: transport)
 
-        XCTAssertEqual(counters.keyFetches, 2, "Config should be fetched twice (initial + refresh after 422)")
-        XCTAssertEqual(counters.posts, 2, "Should attempt round trip exactly twice (initial + single retry after 422)")
+        XCTAssertEqual(failure?.code, 422)
+        XCTAssertEqual(counters.posts, 1, "a 422 is never followed by a second post of the same request")
+        XCTAssertEqual(counters.keyFetches, 1)
+
+        let next = await statusError(from: transport)
+
+        XCTAssertEqual(next?.code, 500)
+        XCTAssertEqual(counters.posts, 2)
+        XCTAssertEqual(counters.keyFetches, 2, "the next request fetches the key configuration afresh")
     }
 
-    /// Tests that 422 without successful retry propagates the error correctly.
-    func test422RetryFailurePropagatesError() async throws {
+    /// The refusal never quotes the relay's text.
+    func test422DoesNotQuoteTheBody() async throws {
         let counters = Counters()
         let transport = makeTransport(counters: counters) { _, _ in
-            // Both attempts return 422 (key still not recognized after refresh)
             (Data("{\"error\":\"ohttp-key\"}".utf8), 422)
         }
 
         let failure = await statusError(from: transport)
 
-        XCTAssertEqual(failure?.code, 422, "Expected 422 after retry failure")
-        XCTAssertTrue(failure?.message.contains("ohttp-key") ?? false, "The relay's reason is quoted")
-        XCTAssertEqual(counters.posts, 2, "Should attempt exactly twice before giving up")
+        XCTAssertEqual(failure?.code, 422)
+        XCTAssertFalse(failure?.message.contains("ohttp-key") ?? true, "The relay's text is never quoted")
+        XCTAssertEqual(counters.posts, 1)
     }
 
-    /// A 400 or a 422 is a key problem whatever its body says: the body no longer has to mention the key.
-    func testEvery400And422IsRetriedOnceWhateverTheBody() async throws {
+    /// A 400 or a 422 is a key problem whatever its body says, and never a reason to send the request again.
+    func testEvery400And422IsSentOnceWhateverTheBody() async throws {
         for status in [400, 422] {
             for body in ["", "Bad Request", "{\"error\":\"something else\"}"] {
                 let counters = Counters()
@@ -170,21 +162,22 @@ final class OHTTPBehavioralTests: XCTestCase {
                 let failure = await statusError(from: transport)
 
                 XCTAssertEqual(failure?.code, status, "status \(status), body \(body)")
-                XCTAssertEqual(counters.posts, 2, "status \(status), body \(body)")
-                XCTAssertEqual(counters.keyFetches, 2, "status \(status), body \(body)")
+                XCTAssertEqual(counters.posts, 1, "status \(status), body \(body)")
+                XCTAssertEqual(counters.keyFetches, 1, "status \(status), body \(body)")
             }
         }
     }
 
-    /// The gateway remembers every nonce it opens, so the retry must not resend the first ciphertext.
-    func testEveryAttemptIsSealedAfresh() async throws {
+    /// The gateway remembers every nonce it opens, so no two posts may carry the same ciphertext.
+    func testEveryRequestIsSealedAfresh() async throws {
         let counters = Counters()
-        let transport = makeTransport(counters: counters) { _, _ in (Data(), 400) }
+        let transport = makeTransport(counters: counters) { _, _ in (Data(), 500) }
 
+        _ = await statusError(from: transport)
         _ = await statusError(from: transport)
 
         XCTAssertEqual(counters.postBodies.count, 2)
-        XCTAssertNotEqual(counters.postBodies[0], counters.postBodies[1], "The retry must be a new sealing")
+        XCTAssertNotEqual(counters.postBodies[0], counters.postBodies[1], "Every post must be a new sealing")
         for body in counters.postBodies {
             // hdr(7) || enc(32) || the sealed request and its tag
             XCTAssertGreaterThan(body.count, 7 + 32 + 16)

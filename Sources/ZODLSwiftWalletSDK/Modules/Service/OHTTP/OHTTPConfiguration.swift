@@ -20,6 +20,12 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
     public let gatewayHost: String
     /// The URL sealed requests are posted to: `https://`, a host (a DNS name or an IP literal), an optional numeric
     /// port and an optional path, without userinfo, query, fragment, backslash, whitespace or control characters.
+    ///
+    /// Or several relays in front of the same gateway, separated by `,` (each entry after the first starting
+    /// `https://`, at most 8, no relay twice), such as `https://relay-a.example/relay,https://relay-b.example/relay`.
+    /// Each request goes to one of them, chosen for it, every relay with an equal share. The first relay is the
+    /// stable one: ``OHTTPEndpoints/relayURL(for:)`` returns it, and the signed key configuration is fetched through
+    /// it first. Keep the order when the list changes otherwise.
     public let relayURL: String
     /// The DNS TXT name of the gateway's signed key configuration, its last-resort source: a lower-case bare DNS
     /// host name.

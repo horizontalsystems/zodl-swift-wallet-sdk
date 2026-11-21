@@ -4,8 +4,8 @@
 //
 //  OHTTP exchanges whose answer is read as it arrives: the relay's sealed answer is decoded chunk by
 //  chunk by the shared core, and the backend's body comes out while the gateway is still sending it
-//  (a server-sent event stream). Key selection, sealing, the classification of the relay's answer and
-//  the retries are those of `roundTrip`.
+//  (a server-sent event stream). Key selection, sealing, the relay chosen for the post, the classification
+//  of the relay's answer and the report of its outcome are those of `roundTrip`.
 //
 
 import Foundation
@@ -122,8 +122,9 @@ extension OHTTPTransport {
     typealias StreamDecoderFactory = (OHTTPPendingResponse) throws -> OHTTPStreamDecoding
 
     /// Performs one OHTTP call whose answer is read as it arrives: the same exchange as ``roundTrip(request:timeoutMS:)``
-    /// (a key refetch after an outer 400 or 422, the relay's `Retry-After`, one more attempt after a freshness
-    /// refusal), returning once the backend's head has been decoded.
+    /// (the relay chosen for the post, the key dropped after an outer 400 or 422 and the request not sent again,
+    /// the relay's `Retry-After`, one more attempt after a freshness refusal), returning once the backend's head
+    /// has been decoded.
     ///
     /// `timeoutMS` bounds each wait for the relay, not the whole answer: a stream lasts as long as the gateway
     /// keeps it open.
@@ -178,69 +179,79 @@ extension OHTTPTransport {
 
     private func streamOnce(request: OHTTPRequest, timeoutMS: Int, health: OHTTPHealthTraffic) async throws -> OHTTPStreamedInner {
         health.advance(.keyConfiguration)
-        var key = try await keyConfig()
-        var attempt: UInt32 = 0
+        let key = try await keyConfig()
 
-        while true {
-            let sealed = try OHTTPNative.encapsulate(key: key, request: request)
-            let post = try relayPost(url: relayURL, body: sealed.body, timeoutMS: timeoutMS)
-            try await checkRelayBackoff()
-            health.advance(.connection)
-            let outer = try await streamSender(post, Self.maxRelayResponseBytes)
-            await noteRelayAnswer(status: outer.status, retryAfter: outer.retryAfter)
+        let sealed = try OHTTPNative.encapsulate(key: key, request: request)
+        let relay = try await relayForPost()
+        let post = try relayPost(url: relay.url, body: sealed.body, timeoutMS: timeoutMS)
+        health.advance(.connection)
+        let sent = OHTTPRelayAttempt(relay: relay, sentAt: OHTTPNative.relayClockNow(), timeout: Self.attemptTimeout(post))
+        let outer: OHTTPOuterStream
+        do {
+            outer = try await streamSender(post, Self.maxRelayResponseBytes)
+        } catch {
+            sent.failed(with: error)
+            throw error
+        }
+        await noteRelayAnswer(status: outer.status, retryAfter: outer.retryAfter, relay: relay.url)
 
-            if try OHTTPNative.answerIsSealed(status: outer.status, contentType: outer.contentType, attempt: attempt) {
-                return try await Self.open(outer.body, with: streamDecoderFactory(sealed.pending))
-            }
+        if try OHTTPNative.answerIsSealed(status: outer.status, contentType: outer.contentType, attempt: 0) {
+            return try await Self.open(outer.body, with: streamDecoderFactory(sealed.pending)) { sent.ended(with: $0) }
+        }
 
+        let completed: OHTTPCompleted
+        do {
             var body = Data()
             for try await chunk in outer.body {
                 body.append(chunk)
             }
-            let completed = try sealed.pending.complete(
+            completed = try sealed.pending.complete(
                 status: outer.status,
                 contentType: outer.contentType,
                 body: body,
-                attempt: attempt
+                attempt: 0
             )
-            switch completed {
-            case .response(let response):
-                return OHTTPStreamedInner(
-                    status: response.status,
-                    headers: response.headers,
-                    body: AsyncThrowingStream { continuation in
-                        continuation.yield(response.body)
-                        continuation.finish()
-                    },
-                    trailers: AsyncThrowingStream { continuation in
-                        continuation.yield(response.trailers)
-                        continuation.finish()
-                    }
-                )
-
-            case .refetchKeyConfig:
-                guard attempt == 0 else {
-                    throw OHTTPError.transportError("OHTTP key configuration was refused twice")
+        } catch {
+            sent.failed(with: error)
+            throw error
+        }
+        sent.report(completed)
+        switch completed {
+        case .response(let response):
+            return OHTTPStreamedInner(
+                status: response.status,
+                headers: response.headers,
+                body: AsyncThrowingStream { continuation in
+                    continuation.yield(response.body)
+                    continuation.finish()
+                },
+                trailers: AsyncThrowingStream { continuation in
+                    continuation.yield(response.trailers)
+                    continuation.finish()
                 }
-                health.advance(.keyConfiguration)
-                key = try await refetchKeyConfig()
-                attempt = 1
+            )
 
-            case .refused(let status, let detail):
-                let message = "Relay/gateway returned HTTP \(status)\(detail.isEmpty ? "" : ": \(detail)")"
-                throw OHTTPError.httpStatusError(statusCode: status, message: message)
+        case .refetchKeyConfig(let status):
+            await dropKeyConfig()
+            throw Self.keyConfigRefusal(status: status)
 
-            case .wrongMediaType(let contentType):
-                throw OHTTPError.transportError("Relay/gateway answered \(contentType), not a sealed response")
-            }
+        case .refused(let status, let detail):
+            let message = "Relay/gateway returned HTTP \(status)\(detail.isEmpty ? "" : ": \(detail)")"
+            throw OHTTPError.httpStatusError(statusCode: status, message: message)
+
+        case .wrongMediaType(let contentType):
+            throw OHTTPError.transportError("Relay/gateway answered \(contentType), not a sealed response")
         }
     }
 
     /// Decodes `outer` with `decoder` and returns once the backend's head is out, the body following as it
     /// is decoded. Iterating the body no longer, or cancelling the caller before the head, stops the read.
+    /// `onEnd` learns how the sealed answer ended: nil once it completed, else the failure (a
+    /// `CancellationError` when the read was stopped).
     static func open(
         _ outer: AsyncThrowingStream<Data, Error>,
-        with decoder: OHTTPStreamDecoding
+        with decoder: OHTTPStreamDecoding,
+        onEnd: @escaping @Sendable (Error?) -> Void = { _ in }
     ) async throws -> OHTTPStreamedInner {
         let (heads, headContinuation) = AsyncThrowingStream.makeStream(of: OHTTPStreamedHead.self, throwing: Error.self)
         let (body, bodyContinuation) = AsyncThrowingStream.makeStream(of: Data.self, throwing: Error.self)
@@ -272,7 +283,10 @@ extension OHTTPTransport {
                 }
                 bodyContinuation.finish()
                 trailersContinuation.finish()
+                onEnd(nil)
             } catch {
+                // A read stopped by the caller says nothing about the relay.
+                onEnd(Task.isCancelled ? CancellationError() : error)
                 if headSent {
                     bodyContinuation.finish(throwing: error)
                     trailersContinuation.finish(throwing: error)

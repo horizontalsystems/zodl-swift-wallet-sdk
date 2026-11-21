@@ -368,43 +368,68 @@ final class OHTTPHealthProbeTests: XCTestCase {
     }
 
     func testProbeUsesOnlyFinalResponseAfterImmediateRecovery() async throws {
-        for refusal in [400, 422, 0] {
-            for finalFails in [false, true] {
-                let route = route()
-                let session = try OHTTPHealthSession(route: route, generation: UUID())
-                defer { session.close() }
-                let frame = try infoFrame()
-                var posts = 0
-                var keyFetches = 0
-                let client = probeClient(
-                    route: route,
-                    decoder: {
-                        if refusal == 0 && posts == 1 {
-                            return PassThroughStreamDecoder(status: 400, headers: [("ohttp-freshness", "rejected")])
-                        }
-                        return PassThroughStreamDecoder(
-                            headers: [("content-type", "application/grpc")],
-                            trailers: [("grpc-status", "0")]
-                        )
-                    },
-                    keyFetch: { keyFetches += 1 },
-                    sender: { _, _ in
-                        posts += 1
-                        if posts == 1 { return self.outer(body: Data(), status: refusal == 0 ? 200 : refusal) }
-                        if finalFails { throw URLError(.networkConnectionLost) }
-                        return self.outer(body: frame)
+        // Only the gateway's freshness refusal is sealed afresh and sent once more.
+        for finalFails in [false, true] {
+            let route = route()
+            let session = try OHTTPHealthSession(route: route, generation: UUID())
+            defer { session.close() }
+            let frame = try infoFrame()
+            var posts = 0
+            var keyFetches = 0
+            let client = probeClient(
+                route: route,
+                decoder: {
+                    if posts == 1 {
+                        return PassThroughStreamDecoder(status: 400, headers: [("ohttp-freshness", "rejected")])
                     }
-                )
-                let result = await OHTTPHealthProbe.run(session: session) { _ in
-                    try await OHTTPHealthProbe.readInfo(client: client, network: .testnet)
+                    return PassThroughStreamDecoder(
+                        headers: [("content-type", "application/grpc")],
+                        trailers: [("grpc-status", "0")]
+                    )
+                },
+                keyFetch: { keyFetches += 1 },
+                sender: { _, _ in
+                    posts += 1
+                    if posts == 1 { return self.outer(body: Data(), status: 200) }
+                    if finalFails { throw URLError(.networkConnectionLost) }
+                    return self.outer(body: frame)
                 }
-                XCTAssertEqual(result.outcome, finalFails ? .transportUnavailable : .usable)
-                XCTAssertEqual(posts, 2, "Immediate recovery retries only once")
-                XCTAssertEqual(keyFetches, 2)
-                XCTAssertFalse(session.snapshot().observations.contains { $0.outcome == .responseRejected })
-                XCTAssertEqual(result.route, route)
-                XCTAssertEqual(result.generation, session.generation)
+            )
+            let result = await OHTTPHealthProbe.run(session: session) { _ in
+                try await OHTTPHealthProbe.readInfo(client: client, network: .testnet)
             }
+            XCTAssertEqual(result.outcome, finalFails ? .transportUnavailable : .usable)
+            XCTAssertEqual(posts, 2, "Immediate recovery retries only once")
+            XCTAssertEqual(keyFetches, 2)
+            XCTAssertFalse(session.snapshot().observations.contains { $0.outcome == .responseRejected })
+            XCTAssertEqual(result.route, route)
+            XCTAssertEqual(result.generation, session.generation)
+        }
+    }
+
+    /// An outer 400 or 422 is never followed by a second post: the probe fails with it.
+    func testProbeDoesNotResendAfterAnOuter400Or422() async throws {
+        for refusal in [400, 422] {
+            let route = route()
+            let session = try OHTTPHealthSession(route: route, generation: UUID())
+            defer { session.close() }
+            var posts = 0
+            var keyFetches = 0
+            let client = probeClient(
+                route: route,
+                decoder: { PassThroughStreamDecoder(headers: [("content-type", "application/grpc")], trailers: [("grpc-status", "0")]) },
+                keyFetch: { keyFetches += 1 },
+                sender: { _, _ in
+                    posts += 1
+                    return self.outer(body: Data(), status: refusal)
+                }
+            )
+            let result = await OHTTPHealthProbe.run(session: session) { _ in
+                try await OHTTPHealthProbe.readInfo(client: client, network: .testnet)
+            }
+            XCTAssertNotEqual(result.outcome, .usable, "status \(refusal)")
+            XCTAssertEqual(posts, 1, "status \(refusal): never sent again")
+            XCTAssertEqual(keyFetches, 1, "status \(refusal)")
         }
     }
 

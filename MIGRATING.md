@@ -51,6 +51,28 @@ Other API changes:
 Compiled OHTTP values used to be observable in the binaries; they no longer are, but the values the
 app passes to `configure` are in the app and subject to its own protection.
 
+## OHTTP: no second post after an outer 400 or 422, and relay lists
+
+An OHTTP request answered with an outer `400` or `422` was sealed afresh and posted once more. It now
+fails with that status, and the next request fetches the key configuration afresh. Code that relied
+on the transport's own second post must retry at the call site, and only for a request that is
+harmless to run twice: never for a transaction submission, since the outer status does not prove
+that the first post did not reach the gateway.
+
+`OHTTPNetworkConfiguration.relayURL` may now list several relays, separated by `,`:
+
+```swift
+OHTTPNetworkConfiguration(
+    gatewayHost: "ohttp-gateway.example",
+    relayURL: "https://relay-a.example/relay,https://relay-b.example/relay",
+    keysDNSName: "ohttp-keys.example",
+    signingPublicKey: signingKeyHex
+)
+```
+
+A single relay URL means what it did. `OHTTPEndpoints.relayURL(for:)` returns the first relay of a
+list; requests are spread over all of them.
+
 ## OHTTP passthrough hosts come from the gateway's third-party host list
 
 The hosts an OHTTP gateway carries for passthrough are now read from the gateway's own list, not
