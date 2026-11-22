@@ -3227,6 +3227,7 @@ dependencies = [
  "cbindgen",
  "cc",
  "cfg-if",
+ "ed25519-dalek",
  "eip681",
  "ff 0.14.0",
  "ffi_helpers",

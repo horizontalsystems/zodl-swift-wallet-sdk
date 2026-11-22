@@ -3020,4 +3020,133 @@ mod tests {
         let _ = classified_decode(zodl_ohttp_client::Error::KeyConfig("invalid".into()));
         assert_eq!(zcashlc_ohttp_last_failure_kind(), 3);
     }
+
+    /// The relay weights test vector of `zodl-ohttp-client` (its
+    /// `docs/relay-weights-test-vector.json`, copied unchanged).
+    fn relay_weights_vector() -> serde_json::Value {
+        serde_json::from_str(include_str!("fixtures/relay-weights-test-vector.json"))
+            .expect("the relay weights test vector")
+    }
+
+    /// A testnet key-configuration envelope carrying [`FIXTURE_ENVELOPE`]'s key document, valid
+    /// for an hour on each side of `now`, signed by [`FIXTURE_SIGNING_KEY`]'s published test seed
+    /// (`0x22` × 32), with `block` (raw JSON) as its `relay_weights` field. The envelope's
+    /// signature does not cover the block.
+    fn testnet_envelope_with_relay_weights(now: u64, block: &str) -> Vec<u8> {
+        use base64::Engine as _;
+        use ed25519_dalek::Signer as _;
+        use sha2::Digest as _;
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[0x22; 32]);
+        let public = signer.verifying_key();
+        assert_eq!(hex::encode(public.as_bytes()), FIXTURE_SIGNING_KEY);
+        let configs = base64
+            .decode("ACkBACDNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzQAEAAEAAQ==")
+            .unwrap();
+        let (not_before, not_after) = (now - 3600, now + 3600);
+        let mut message = b"zodl-ohttp-configs-v1\0testnet\0".to_vec();
+        message.extend_from_slice(&not_before.to_be_bytes());
+        message.extend_from_slice(&not_after.to_be_bytes());
+        message.extend_from_slice(&configs);
+        let key_id = hex::encode(&sha2::Sha256::digest(public.as_bytes())[..4]);
+        format!(
+            r#"{{"v":1,"network":"testnet","configs":"{}","not_before":{not_before},"not_after":{not_after},"key_id":"{key_id}","sig":"{}","relay_weights":{block}}}"#,
+            base64.encode(&configs),
+            base64.encode(signer.sign(&message).to_bytes()),
+        )
+        .into_bytes()
+    }
+
+    /// A signed relay weights block in a real envelope is taken through the FFI the Swift SDK
+    /// uses: the configuration installed by `zcashlc_ohttp_configure_v2` and the envelope checked
+    /// by `zcashlc_ohttp_verify_key_config`, at the vector's `seq`. Without a key the block is not
+    /// taken, and a tampered block is ignored while the envelope still opens.
+    #[test]
+    fn a_signed_relay_weights_block_is_taken_through_the_ffi() {
+        use crate::ohttp_config::{FfiOhttpNetworkConfigV2, zcashlc_ohttp_configure_v2};
+        use zodl_ohttp_client::RelayWeightsStatus;
+
+        let vector = relay_weights_vector();
+        let field = |name: &str| vector[name].as_str().unwrap().to_owned();
+        let now = vector["seq"].as_u64().unwrap();
+        let relays = vector["relay_urls_canonical"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|url| url.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join(",");
+        let block = field("block_json");
+        let weights_key = field("public_key_hex");
+        let _guard = lock_installed_networks();
+
+        let configure = |key: &str| {
+            let testnet = example::TESTNET;
+            let config = FfiOhttpNetworkConfigV2 {
+                gateway_host: testnet.gateway_host.as_ptr(),
+                gateway_host_len: testnet.gateway_host.len(),
+                relay_url: relays.as_ptr(),
+                relay_url_len: relays.len(),
+                keys_dns_name: testnet.keys_dns_name.as_ptr(),
+                keys_dns_name_len: testnet.keys_dns_name.len(),
+                signing_pubkey: FIXTURE_SIGNING_KEY.as_ptr(),
+                signing_pubkey_len: FIXTURE_SIGNING_KEY.len(),
+                relay_weights_pubkey: key.as_ptr(),
+                relay_weights_pubkey_len: key.len(),
+            };
+            zcashlc_clear_last_error();
+            assert!(unsafe { zcashlc_ohttp_configure_v2(std::ptr::null(), &config) });
+        };
+        let opens = |envelope: &[u8]| {
+            let host = example::TESTNET.gateway_host;
+            zcashlc_clear_last_error();
+            let key = unsafe {
+                zcashlc_ohttp_verify_key_config(
+                    IOS,
+                    host.as_ptr(),
+                    host.len(),
+                    envelope.as_ptr(),
+                    envelope.len(),
+                    now,
+                )
+            };
+            let opened = !key.is_null();
+            unsafe { zcashlc_free_ohttp_key(key) };
+            opened
+        };
+        let weights_at_seq = || {
+            installed_networks()
+                .get(Network::Testnet)
+                .unwrap()
+                .relay_weights_at(now)
+        };
+
+        // No relay weights key: the envelope opens and its block is not read.
+        configure("");
+        assert!(opens(&testnet_envelope_with_relay_weights(now, &block)));
+        assert_eq!(weights_at_seq(), RelayWeightsStatus::AppDefaults);
+
+        configure(&weights_key);
+
+        // A tampered block (other weights under the same signature): ignored, and the
+        // envelope still opens.
+        let tampered = block.replace(r#""weights":[70,30]"#, r#""weights":[30,70]"#);
+        assert_ne!(tampered, block);
+        assert!(opens(&testnet_envelope_with_relay_weights(now, &tampered)));
+        assert_eq!(weights_at_seq(), RelayWeightsStatus::AppDefaults);
+
+        // The signed block: taken, with the vector's block id.
+        assert!(opens(&testnet_envelope_with_relay_weights(now, &block)));
+        let RelayWeightsStatus::Block(held) = weights_at_seq() else {
+            panic!("the signed block was not taken");
+        };
+        assert_eq!(held.id(), field("block_id"));
+        assert_eq!(held.weights(), [70, 30]);
+        // The vector's block expired long before the wall clock now: the diagnostic, which reads
+        // the clock, shows the app's own shares.
+        let id = crate::ohttp_config::zcashlc_ohttp_relay_weights_block_id(true);
+        assert!(!id.is_null());
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(id) }.to_bytes(), b"");
+        unsafe { crate::zcashlc_string_free(id) };
+    }
 }

@@ -173,6 +173,9 @@ hex = "0.4"
 zodl-ohttp-client = { version = "2.5.0", default-features = false }
 
 [dev-dependencies]
+# Signs the key-configuration envelopes of the relay weights test (`rust/src/ohttp.rs`): the same
+# release `zodl-ohttp-client` verifies with, one copy in the graph.
+ed25519-dalek = "2"
 # Authenticated response fixtures exercise the real OHTTP decoder.
 aes-gcm = "0.10"
 hkdf = "0.12"
