@@ -201,8 +201,8 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure(
 ///
 /// Returns `true` once the configuration is installed. On `false` the configuration installed
 /// before is kept, and the thread's last error names the network, the field
-/// (`relay_weights_pubkey` for a malformed key, or one that is a signing key) and the rule it
-/// breaks, never the value.
+/// (`relay_weights_pubkey` for a malformed key or the network's own signing key; `signing_pubkey`,
+/// with both networks, for a key of the other network) and the rule it breaks, never the value.
 ///
 /// # Safety
 ///
