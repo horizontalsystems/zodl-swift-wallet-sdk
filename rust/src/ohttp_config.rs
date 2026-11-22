@@ -201,8 +201,8 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure(
 ///
 /// Returns `true` once the configuration is installed. On `false` the configuration installed
 /// before is kept, and the thread's last error names the network, the field
-/// (`relay_weights_pubkey` for a malformed key or the network's own signing key; `signing_pubkey`,
-/// with both networks, for a key of the other network) and the rule it breaks, never the value.
+/// (`relay_weights_pubkey` for a malformed key, the network's own signing key or a key of the
+/// other network) and the rule it breaks, never the value.
 ///
 /// # Safety
 ///
@@ -570,15 +570,24 @@ mod tests {
         let malformed = "zz".repeat(32);
         let cases = [
             // Not 64 hex digits.
-            (Network::Testnet, malformed.as_str()),
+            (Network::Testnet, malformed.as_str(), Network::Testnet),
             // The network's own signing key.
-            (Network::Mainnet, example::MAINNET.signing_pubkey),
+            (
+                Network::Mainnet,
+                example::MAINNET.signing_pubkey,
+                Network::Mainnet,
+            ),
             // The other network's signing key.
-            (Network::Mainnet, example::TESTNET.signing_pubkey),
-            // The other network's relay weights key.
-            (Network::Testnet, MAINNET_WEIGHTS_KEY),
+            (
+                Network::Mainnet,
+                example::TESTNET.signing_pubkey,
+                Network::Mainnet,
+            ),
+            // The other network's relay weights key: both networks' keys are crossed, and the
+            // error names mainnet.
+            (Network::Testnet, MAINNET_WEIGHTS_KEY, Network::Mainnet),
         ];
-        for (network, key) in cases {
+        for (network, key, named) in cases {
             let (mainnet_key, testnet_key) = match network {
                 Network::Mainnet => (key, ""),
                 Network::Testnet => (MAINNET_WEIGHTS_KEY, key),
@@ -593,12 +602,9 @@ mod tests {
                 !message.contains(key),
                 "the error quotes the key: {message}"
             );
-            // A key refused on its own names the network and the field; one shared across the
-            // networks names the pair.
-            if key == malformed || key == example::MAINNET.signing_pubkey {
-                assert!(message.contains("relay_weights_pubkey"), "{message}");
-                assert!(message.contains(network.as_str()), "{message}");
-            }
+            // Every refusal names the network and the relay weights key field.
+            assert!(message.contains("relay_weights_pubkey"), "{message}");
+            assert!(message.contains(named.as_str()), "{message}");
             // The configuration installed before stays.
             assert_eq!(*installed_networks(), example::networks());
         }

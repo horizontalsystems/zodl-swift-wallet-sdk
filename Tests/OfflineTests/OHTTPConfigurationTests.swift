@@ -303,7 +303,13 @@ final class OHTTPConfigurationTests: XCTestCase {
         }
         // A key of the other network is refused too.
         let shared = OHTTPConfiguration(mainnet: replacing(mainnet, relayWeightsPublicKey: testnet.signingPublicKey), testnet: testnet)
-        XCTAssertThrowsError(try OHTTPEndpoints.configure(shared))
+        XCTAssertThrowsError(try OHTTPEndpoints.configure(shared)) { error in
+            guard case let ZcashError.ohttpConfigurationInvalid(message) = error else {
+                return XCTFail("Expected ohttpConfigurationInvalid, got another error")
+            }
+            XCTAssertTrue(message.contains("relay_weights_pubkey"), message)
+            XCTAssertTrue(message.contains("mainnet"), message)
+        }
         XCTAssertEqual(OHTTPEndpoints.configuration, example)
     }
 

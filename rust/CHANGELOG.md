@@ -18,9 +18,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installs the OHTTP configuration as `zcashlc_ohttp_configure` does, each network with an optional relay
   weights key: `FfiOhttpNetworkConfigV2` is `FfiOhttpNetworkConfigV1`'s fields, in its order, then
   `relay_weights_pubkey` / `relay_weights_pubkey_len` (64 hex digits, or length zero for none). A malformed
-  key, or the network's own signing key, is refused with a last error that names `relay_weights_pubkey`; a
-  key of the other network (its signing or relay weights key) is refused as shared between the networks,
-  naming `signing_pubkey`. The error never quotes the value. `zcashlc_ohttp_configure` is unchanged (no key).
+  key, the network's own signing key, or a key of the other network (its signing or relay weights key) is
+  refused with a last error that names the network and `relay_weights_pubkey`, never the value. `zcashlc_ohttp_configure` is unchanged (no key).
 - `zcashlc_ohttp_relay_weights_block_id(bool is_testnet)` returns the id of the relay weights block in force
   for the network, or an empty string for the app's own shares; freed with `zcashlc_string_free`.
 - `zcashlc_ohttp_configure(const FfiOhttpNetworkConfigV1 *mainnet, const FfiOhttpNetworkConfigV1 *testnet)`
