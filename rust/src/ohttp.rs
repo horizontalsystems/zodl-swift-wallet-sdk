@@ -2059,14 +2059,15 @@ mod tests {
     }
 
     #[test]
-    fn an_excluded_relay_spends_no_probe_after_its_hold() {
+    fn an_excluded_held_relay_is_never_chosen_and_an_answer_changes_nothing() {
         let _guard = lock_installed_networks();
         let a = "https://relay-a.list-probe.example/relay";
         let b = "https://relay-b.list-probe.example/relay";
         install_testnet_relays(&format!("{a},{b}"));
         let host = example::TESTNET.gateway_host;
         choose_relay_for(host).expect("a gateway");
-        // b failed and is held; while it is excluded, choices never take its probe.
+        // b failed and is held; while it is excluded, it is never chosen. (That it never takes the
+        // probe after its hold is the crate's to test: it needs the hold to end, simulated time.)
         assert!(unsafe {
             zcashlc_ohttp_note_relay_failure_of(
                 b.as_ptr(),
@@ -2086,6 +2087,74 @@ mod tests {
         assert!(!unsafe { zcashlc_ohttp_note_relay_answered_of(bad.as_ptr(), 1, 0) });
         assert!(zcashlc_last_error_length() > 0);
         zcashlc_clear_last_error();
+    }
+
+    /// Whether `relay` is held out of the core's choice now: never chosen in 64 draws while the
+    /// other relay of its list is available.
+    fn held(host: &str, relay: &str) -> bool {
+        (0..64).all(|_| choose_relay_for(host).as_deref() != Some(relay))
+    }
+
+    #[test]
+    fn the_report_wrappers_pass_the_probe_token_through() {
+        let _guard = lock_installed_networks();
+        let a = "https://relay-a.list-wrapper.example/relay";
+        let b = "https://relay-b.list-wrapper.example/relay";
+        install_testnet_relays(&format!("{a},{b}"));
+        let host = example::TESTNET.gateway_host;
+        choose_relay_for(host).expect("a gateway");
+        let stale: u64 = 0x8000_0000_dead_beef;
+
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_failure_of(
+                b.as_ptr(),
+                b.len(),
+                zcashlc_ohttp_relay_clock_now(),
+                0,
+            )
+        });
+        assert!(held(host, b), "the failure holds b");
+
+        // A success carrying a token that is not b's current probe ends nothing: a wrapper
+        // that dropped the token (reporting NONE) would release b here.
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_success_of(
+                b.as_ptr(),
+                b.len(),
+                zcashlc_ohttp_relay_clock_now(),
+                stale,
+            )
+        });
+        assert!(held(host, b), "a stale token's success leaves the hold");
+
+        // An answer with that token is no report of b's probe either.
+        assert!(unsafe { zcashlc_ohttp_note_relay_answered_of(b.as_ptr(), b.len(), stale) });
+        assert!(held(host, b), "a stale token's answer changes nothing");
+
+        // A failure with a stale token still counts as a failure (the crate's rule): b stays held.
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_failure_of(
+                b.as_ptr(),
+                b.len(),
+                zcashlc_ohttp_relay_clock_now(),
+                stale,
+            )
+        });
+        assert!(held(host, b));
+
+        // The success of a request that was no probe (token 0) releases it.
+        assert!(unsafe {
+            zcashlc_ohttp_note_relay_success_of(
+                b.as_ptr(),
+                b.len(),
+                zcashlc_ohttp_relay_clock_now(),
+                0,
+            )
+        });
+        assert!(
+            (0..200).any(|_| choose_relay_for(host).as_deref() == Some(b)),
+            "the NONE success released b"
+        );
     }
 
     #[test]

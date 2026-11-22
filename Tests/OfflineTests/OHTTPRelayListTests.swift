@@ -647,4 +647,29 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertFalse(reports.all.isEmpty)
         XCTAssertTrue(reports.all.allSatisfy { $0.2 == 0 }, "every report of a NONE choice carries NONE")
     }
+
+    /// A post that succeeds reports a success carrying the token its choice gave.
+    @available(iOS 17, macOS 14, *)
+    func testASuccessCarriesTheProbeTokenOfItsChoice() async throws {
+        let (_, b) = try installRelays("successtoken")
+        let token: UInt64 = 0x8000_0000_dead_beef
+        let privateKey = Curve25519.KeyAgreement.PrivateKey()
+        let key = OHTTPVerifiedKey(bytes: Data([7]) + privateKey.publicKey.rawRepresentation, notAfter: UInt64.max, isTestnet: true)
+        let recorder = Recorder()
+        let reports = Reports()
+        let transport = try makeAnsweringTransport(recorder: recorder, keyVerifier: { _, _ in key }) { request in
+            let body = try OHTTPTestSupport.peerAnswer(to: request.httpBody ?? Data(), privateKey: privateKey, status: "0", trailer: "0", complete: true)
+            return (body, OHTTPTestSupport.response(for: request.url, status: 200, headers: ["Content-Type": "message/ohttp-chunked-res"]))
+        }
+        let response = try await OHTTPTransport.$relayChoiceForTesting.withValue({ _ in ("https://\(b)/relay", token) }) {
+            try await OHTTPTransport.$onRelayReportForTesting.withValue({ reports.add($0, $1, $2) }) {
+                try await transport.roundTrip(request: request, timeoutMS: 5000)
+            }
+        }
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(recorder.posts, [b])
+        XCTAssertEqual(reports.all.map { $0.0 }, [.success])
+        XCTAssertEqual(reports.all.map { $0.1 }, ["https://\(b)/relay"])
+        XCTAssertEqual(reports.all.map { $0.2 }, [token], "the success carries the token as it was given")
+    }
 }

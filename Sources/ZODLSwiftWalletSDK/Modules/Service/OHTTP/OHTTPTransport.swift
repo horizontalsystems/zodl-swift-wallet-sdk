@@ -1185,7 +1185,6 @@ extension OHTTPTransport {
             try await checkRelayBackoff(relay: relayURL)
             return OHTTPRelayPost(url: relayURL, reports: configured)
         }
-        _ = try Self.budgeted(URLRequest(url: URL(fileURLWithPath: "/")))
         var paused: [String] = []
         for relay in relays where await relayPauseRemaining(relay: relay) != nil {
             paused.append(relay)
@@ -1193,6 +1192,11 @@ extension OHTTPTransport {
         if paused.count == relays.count {
             try await checkRelayBackoff(relay: relays[0])
         }
+        // Checked last before the choice, after every wait. What can still fail after the choice without
+        // sending is the relay POST's construction (a valid configured https URL and the core's cached profile,
+        // both used by this request's key fetch already) and a budget spent in between: the probe such a choice
+        // took is then left out until the core's probe window ends.
+        _ = try Self.budgeted(URLRequest(url: URL(fileURLWithPath: "/")))
         Self.onRelayChoiceForTesting?()
         let chosen = Self.relayChoiceForTesting.map { $0(paused) }
             ?? OHTTPNative.chooseRelay(for: gatewayHost, excluding: paused)
