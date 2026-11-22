@@ -32,6 +32,13 @@ public enum OHTTPEndpoints {
         OHTTPNative.gatewayHost(for: network)
     }
 
+    /// For a diagnostics screen: the id of the relay weights block that sets the shares of `network`'s relays now,
+    /// or an empty string for the app's own (equal) shares (no relay weights key configured, no valid block received
+    /// yet, or OHTTP off for the network).
+    public static func relayWeightsBlockID(for network: NetworkType) -> String {
+        OHTTPNative.relayWeightsBlockID(for: network)
+    }
+
     /// Optional client trace ID prefix for debug end-to-end tracking. When set, every outer OHTTP POST
     /// to the relay carries `X-Client-Trace-Id: <prefix>-<uuid>`.
     ///

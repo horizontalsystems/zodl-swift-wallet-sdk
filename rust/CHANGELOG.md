@@ -14,6 +14,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns the 32-byte id as a boxed slice, to free with `zcashlc_free_boxed_slice`. It returns null, with a
   last error, when an argument is not exactly 32 bytes or a root is not a canonical Pallas field element.
 
+- `zcashlc_ohttp_configure_v2(const FfiOhttpNetworkConfigV2 *mainnet, const FfiOhttpNetworkConfigV2 *testnet)`
+  installs the OHTTP configuration as `zcashlc_ohttp_configure` does, each network with an optional relay
+  weights key: `FfiOhttpNetworkConfigV2` is `FfiOhttpNetworkConfigV1`'s fields, in its order, then
+  `relay_weights_pubkey` / `relay_weights_pubkey_len` (64 hex digits, or length zero for none). A malformed
+  key, or one that is a signing key or the other network's key, is refused with a last error that names
+  `relay_weights_pubkey`, never the value. `zcashlc_ohttp_configure` is unchanged (no key).
+- `zcashlc_ohttp_relay_weights_block_id(bool is_testnet)` returns the id of the relay weights block in force
+  for the network, or an empty string for the app's own shares; freed with `zcashlc_string_free`.
 - `zcashlc_ohttp_configure(const FfiOhttpNetworkConfigV1 *mainnet, const FfiOhttpNetworkConfigV1 *testnet)`
   installs the OHTTP configuration of both networks, replacing the one installed before.
   `FfiOhttpNetworkConfigV1` holds a network's gateway host, relay URL, keys DNS name and signing key

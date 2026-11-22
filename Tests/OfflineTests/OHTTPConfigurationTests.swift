@@ -254,19 +254,85 @@ final class OHTTPConfigurationTests: XCTestCase {
         XCTAssertEqual(partial.description, "OHTTPConfiguration(mainnet: \(partlySet), testnet: nil)")
     }
 
+    /// Example relay weights keys: the public keys of RFC 8032 §7.1 TEST 3 and TEST 1024, distinct from the example
+    /// signing keys.
+    private let mainnetWeightsKey = "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
+    private let testnetWeightsKey = "278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e"
+
+    func testWithoutARelayWeightsKeyNothingChanges() throws {
+        XCTAssertEqual(mainnet.relayWeightsPublicKey, "")
+        XCTAssertEqual(replacing(mainnet, relayWeightsPublicKey: ""), mainnet)
+        try OHTTPEndpoints.configure(example)
+        XCTAssertEqual(OHTTPEndpoints.relayWeightsBlockID(for: .mainnet), "")
+        XCTAssertEqual(OHTTPEndpoints.relayWeightsBlockID(for: .testnet), "")
+        try OHTTPEndpoints.configure(nil)
+        XCTAssertEqual(OHTTPEndpoints.relayWeightsBlockID(for: .mainnet), "")
+    }
+
+    func testAValidRelayWeightsKeyIsInstalled() throws {
+        let withKeys = OHTTPConfiguration(
+            mainnet: replacing(mainnet, relayWeightsPublicKey: mainnetWeightsKey),
+            testnet: replacing(testnet, relayWeightsPublicKey: testnetWeightsKey)
+        )
+        try OHTTPEndpoints.configure(withKeys)
+        XCTAssertEqual(OHTTPEndpoints.configuration, withKeys)
+        XCTAssertNotEqual(withKeys, example)
+        XCTAssertEqual(OHTTPEndpoints.gatewayHost(for: .mainnet), mainnet.gatewayHost)
+        XCTAssertEqual(try OHTTPEndpoints.relayURL(for: testnet.gatewayHost), testnet.relayURL)
+        // No block received yet: the app's own shares.
+        XCTAssertEqual(OHTTPEndpoints.relayWeightsBlockID(for: .mainnet), "")
+    }
+
+    func testABadRelayWeightsKeyIsRefusedNamingTheField() throws {
+        let keys = [
+            String(repeating: "zz", count: 32),
+            String(mainnetWeightsKey.dropLast()),
+            mainnet.signingPublicKey
+        ]
+        for key in keys {
+            let configuration = OHTTPConfiguration(mainnet: replacing(mainnet, relayWeightsPublicKey: key), testnet: testnet)
+            XCTAssertThrowsError(try OHTTPEndpoints.configure(configuration)) { error in
+                guard case let ZcashError.ohttpConfigurationInvalid(message) = error else {
+                    return XCTFail("Expected ohttpConfigurationInvalid, got another error")
+                }
+                XCTAssertTrue(message.contains("relay_weights_pubkey"), message)
+                XCTAssertTrue(message.contains("mainnet"), message)
+                XCTAssertFalse(message.lowercased().contains(key.lowercased()), "The error quotes the key")
+            }
+            XCTAssertEqual(OHTTPEndpoints.configuration, example)
+        }
+        // A key of the other network is refused too.
+        let shared = OHTTPConfiguration(mainnet: replacing(mainnet, relayWeightsPublicKey: testnet.signingPublicKey), testnet: testnet)
+        XCTAssertThrowsError(try OHTTPEndpoints.configure(shared))
+        XCTAssertEqual(OHTTPEndpoints.configuration, example)
+    }
+
+    func testDescriptionHidesTheRelayWeightsKey() {
+        let withKey = replacing(mainnet, relayWeightsPublicKey: mainnetWeightsKey)
+        var dumped = ""
+        dump(withKey, to: &dumped)
+        for text in [withKey.description, String(reflecting: withKey), dumped] {
+            XCTAssertFalse(text.contains(mainnetWeightsKey), "A description shows the relay weights key")
+        }
+        XCTAssertTrue(withKey.description.hasSuffix("signingPublicKey: <set>, relayWeightsPublicKey: <set>)"), withKey.description)
+        XCTAssertFalse(mainnet.description.contains("relayWeightsPublicKey"), mainnet.description)
+    }
+
     /// `network` with the values passed in place of its own.
     private func replacing(
         _ network: OHTTPNetworkConfiguration,
         gatewayHost: String? = nil,
         relayURL: String? = nil,
         keysDNSName: String? = nil,
-        signingPublicKey: String? = nil
+        signingPublicKey: String? = nil,
+        relayWeightsPublicKey: String? = nil
     ) -> OHTTPNetworkConfiguration {
         OHTTPNetworkConfiguration(
             gatewayHost: gatewayHost ?? network.gatewayHost,
             relayURL: relayURL ?? network.relayURL,
             keysDNSName: keysDNSName ?? network.keysDNSName,
-            signingPublicKey: signingPublicKey ?? network.signingPublicKey
+            signingPublicKey: signingPublicKey ?? network.signingPublicKey,
+            relayWeightsPublicKey: relayWeightsPublicKey ?? network.relayWeightsPublicKey
         )
     }
 

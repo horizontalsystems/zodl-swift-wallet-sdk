@@ -93,6 +93,8 @@ fn main() {
             // Every OHTTP symbol the Swift transport is built on (`rust/src/ohttp.rs`), and the
             // installation of its configuration (`rust/src/ohttp_config.rs`).
             "zcashlc_ohttp_configure",
+            "zcashlc_ohttp_configure_v2",
+            "zcashlc_ohttp_relay_weights_block_id",
             "zcashlc_ohttp_verify_key_config",
             "zcashlc_free_ohttp_key",
             "zcashlc_ohttp_encapsulate",

@@ -72,7 +72,7 @@ enum OHTTPNative {
     static func configure(mainnet: OHTTPNetworkConfiguration?, testnet: OHTTPNetworkConfiguration?) throws {
         let installed = withNativeConfiguration(of: mainnet) { mainnetConfiguration in
             withNativeConfiguration(of: testnet) { testnetConfiguration in
-                zcashlc_ohttp_configure(mainnetConfiguration, testnetConfiguration)
+                zcashlc_ohttp_configure_v2(mainnetConfiguration, testnetConfiguration)
             }
         }
         guard installed else {
@@ -80,11 +80,11 @@ enum OHTTPNative {
         }
     }
 
-    /// Calls `body` with `network` laid out as `zcashlc_ohttp_configure` takes it, or with null for nil. The
+    /// Calls `body` with `network` laid out as `zcashlc_ohttp_configure_v2` takes it, or with null for nil. The
     /// pointers are valid only during the call.
     private static func withNativeConfiguration<R>(
         of network: OHTTPNetworkConfiguration?,
-        _ body: (UnsafePointer<FfiOhttpNetworkConfigV1>?) -> R
+        _ body: (UnsafePointer<FfiOhttpNetworkConfigV2>?) -> R
     ) -> R {
         guard let network else {
             return body(nil)
@@ -93,25 +93,40 @@ enum OHTTPNative {
         let relayURL = Array(network.relayURL.utf8)
         let keysDNSName = Array(network.keysDNSName.utf8)
         let signingPublicKey = Array(network.signingPublicKey.utf8)
+        let relayWeightsPublicKey = Array(network.relayWeightsPublicKey.utf8)
         return gatewayHost.withUnsafeBufferPointer { gatewayHostBytes in
             relayURL.withUnsafeBufferPointer { relayURLBytes in
                 keysDNSName.withUnsafeBufferPointer { keysDNSNameBytes in
                     signingPublicKey.withUnsafeBufferPointer { signingPublicKeyBytes in
-                        let configuration = FfiOhttpNetworkConfigV1(
-                            gateway_host: gatewayHostBytes.baseAddress,
-                            gateway_host_len: UInt(gatewayHostBytes.count),
-                            relay_url: relayURLBytes.baseAddress,
-                            relay_url_len: UInt(relayURLBytes.count),
-                            keys_dns_name: keysDNSNameBytes.baseAddress,
-                            keys_dns_name_len: UInt(keysDNSNameBytes.count),
-                            signing_pubkey: signingPublicKeyBytes.baseAddress,
-                            signing_pubkey_len: UInt(signingPublicKeyBytes.count)
-                        )
-                        return withUnsafePointer(to: configuration) { body($0) }
+                        relayWeightsPublicKey.withUnsafeBufferPointer { relayWeightsPublicKeyBytes in
+                            let configuration = FfiOhttpNetworkConfigV2(
+                                gateway_host: gatewayHostBytes.baseAddress,
+                                gateway_host_len: UInt(gatewayHostBytes.count),
+                                relay_url: relayURLBytes.baseAddress,
+                                relay_url_len: UInt(relayURLBytes.count),
+                                keys_dns_name: keysDNSNameBytes.baseAddress,
+                                keys_dns_name_len: UInt(keysDNSNameBytes.count),
+                                signing_pubkey: signingPublicKeyBytes.baseAddress,
+                                signing_pubkey_len: UInt(signingPublicKeyBytes.count),
+                                relay_weights_pubkey: relayWeightsPublicKeyBytes.baseAddress,
+                                relay_weights_pubkey_len: UInt(relayWeightsPublicKeyBytes.count)
+                            )
+                            return withUnsafePointer(to: configuration) { body($0) }
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// The id of the relay weights block in force for `network`, or "" for the app's own (equal) shares: no relay
+    /// weights key, no valid block held, or OHTTP off for the network.
+    static func relayWeightsBlockID(for network: NetworkType) -> String {
+        guard let result = zcashlc_ohttp_relay_weights_block_id(network == .testnet) else {
+            return ""
+        }
+        defer { zcashlc_string_free(result) }
+        return String(cString: result)
     }
 
     /// The gateway host the installed configuration has for `network`, or nil when OHTTP is off for it.

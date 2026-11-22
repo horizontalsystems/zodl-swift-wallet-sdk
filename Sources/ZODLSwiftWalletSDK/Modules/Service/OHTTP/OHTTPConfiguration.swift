@@ -3,8 +3,9 @@
 //  ZODLSwiftWalletSDK
 //
 //  The OHTTP configuration the app installs at launch with `OHTTPEndpoints.configure(_:)`: for mainnet and
-//  testnet, the gateway host, the relay URL, the DNS name of the gateway's signed key configuration and the key
-//  that signs it. The SDK carries none of these values, so OHTTP is off until the app installs them.
+//  testnet, the gateway host, the relay URL, the DNS name of the gateway's signed key configuration, the key
+//  that signs it and, optionally, the key that signs the gateway's relay weights block. The SDK carries none of
+//  these values, so OHTTP is off until the app installs them.
 //
 
 import os
@@ -33,12 +34,25 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
     /// The key the gateway's key configuration is signed with: a raw Ed25519 public key as 64 hex digits (either
     /// case), a valid curve point not of small order.
     public let signingPublicKey: String
+    /// The key the gateway's relay weights block (the shares of the relays, carried in the signed key
+    /// configuration) is signed with, in the form of ``signingPublicKey`` and different from it and from the
+    /// other network's keys. Empty (the default): no key, no block is read and every relay keeps an equal share,
+    /// exactly as without it. With a key, a valid block sets the relays' shares while it is valid
+    /// (``OHTTPEndpoints/relayWeightsBlockID(for:)`` names the block in force).
+    public let relayWeightsPublicKey: String
 
-    public init(gatewayHost: String, relayURL: String, keysDNSName: String, signingPublicKey: String) {
+    public init(
+        gatewayHost: String,
+        relayURL: String,
+        keysDNSName: String,
+        signingPublicKey: String,
+        relayWeightsPublicKey: String = ""
+    ) {
         self.gatewayHost = gatewayHost
         self.relayURL = relayURL
         self.keysDNSName = keysDNSName
         self.signingPublicKey = signingPublicKey
+        self.relayWeightsPublicKey = relayWeightsPublicKey
     }
 
     public var description: String {
@@ -46,14 +60,19 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
         return "OHTTPNetworkConfiguration(\(fields.joined(separator: ", ")))"
     }
 
-    /// Each value's name, with `<set>` or `<empty>` in place of the value.
-    private var shownValues: KeyValuePairs<String, Any> {
-        [
-            "gatewayHost": Self.shown(gatewayHost),
-            "relayURL": Self.shown(relayURL),
-            "keysDNSName": Self.shown(keysDNSName),
-            "signingPublicKey": Self.shown(signingPublicKey)
+    /// Each value's name, with `<set>` or `<empty>` in place of the value. The relay weights key is named only when
+    /// set, so that a configuration without one is shown as before.
+    private var shownValues: [(key: String, value: Any)] {
+        var values: [(key: String, value: Any)] = [
+            ("gatewayHost", Self.shown(gatewayHost)),
+            ("relayURL", Self.shown(relayURL)),
+            ("keysDNSName", Self.shown(keysDNSName)),
+            ("signingPublicKey", Self.shown(signingPublicKey))
         ]
+        if !relayWeightsPublicKey.isEmpty {
+            values.append(("relayWeightsPublicKey", Self.shown(relayWeightsPublicKey)))
+        }
+        return values
     }
 
     private static func shown(_ value: String) -> String {
@@ -64,7 +83,7 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
 extension OHTTPNetworkConfiguration: CustomReflectable {
     /// Reflection shows what ``description`` shows: whether each value is set, never the value.
     public var customMirror: Mirror {
-        Mirror(self, children: shownValues, displayStyle: .struct)
+        Mirror(self, children: shownValues.map { (label: $0.key as String?, value: $0.value) }, displayStyle: .struct)
     }
 }
 

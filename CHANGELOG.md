@@ -32,8 +32,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request
   is never sent twice, to the same relay or another.
 
+- OHTTP relay weights (`zodl-ohttp-client` 2.5.0): `OHTTPNetworkConfiguration` takes an optional
+  `relayWeightsPublicKey` (default `""`), the key the gateway's relay weights block (carried in the
+  signed key configuration) is signed with. With a key, a valid block sets the shares of the
+  network's relays while it is valid; without one nothing changes. `OHTTPEndpoints.configure(_:)`
+  throws `ohttpConfigurationInvalid` naming `relay_weights_pubkey` (never the value) for a malformed
+  key, the network's signing key or a key of the other network.
+  `OHTTPEndpoints.relayWeightsBlockID(for:)` returns the id of the block in force, or `""` for the
+  app's own shares, for a diagnostics screen.
+
 ## Changed
 
+- The OHTTP core is `zodl-ohttp-client` 2.5.0 (relay weights, see Added; no other change).
 - The OHTTP core is `zodl-ohttp-client` 2.4.0 (see its changelog, sections "2.0.0" to
   "2.4.0"). Every outer OHTTP request now carries exactly the header list the core gives every
   client. The sealed POST:

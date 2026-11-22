@@ -13,15 +13,19 @@
 //! Until a configuration is installed, and for a network passed as null, OHTTP is off: no host is
 //! that network's gateway, so its servers are plain servers.
 
+use std::ffi::CString;
+use std::os::raw::c_char;
 use std::slice;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use anyhow::anyhow;
 use ffi_helpers::panic::catch_panic;
 use slipstream_core::ohttp::ThirdPartyHostLists;
-use zodl_ohttp_client::{ConfigField, Network, OhttpConfig, OhttpConfigParams, OhttpNetworks};
+use zodl_ohttp_client::{
+    ConfigField, Network, OhttpConfig, OhttpConfigParams, OhttpNetworks, RelayWeightsStatus,
+};
 
-use crate::unwrap_exc_or;
+use crate::{unwrap_exc_or, unwrap_exc_or_null};
 
 /// The installed configuration together with the gateway host lists that belong to it.
 #[derive(Clone)]
@@ -101,7 +105,54 @@ pub struct FfiOhttpNetworkConfigV1 {
     pub(crate) signing_pubkey_len: usize,
 }
 
-/// Installs the OHTTP configuration of mainnet and testnet, replacing the one installed before.
+/// The OHTTP configuration of one network, as [`zcashlc_ohttp_configure_v2`] takes it: the values
+/// of [`FfiOhttpNetworkConfigV1`], in its order, then the relay weights key, each a pointer and a
+/// length in bytes, UTF-8 without a terminating NUL.
+///
+/// Version 2 of the layout: a later layout gets a new name, so a caller built against this one
+/// keeps working.
+#[repr(C)]
+pub struct FfiOhttpNetworkConfigV2 {
+    /// As in [`FfiOhttpNetworkConfigV1`].
+    pub(crate) gateway_host: *const u8,
+    pub(crate) gateway_host_len: usize,
+    /// As in [`FfiOhttpNetworkConfigV1`].
+    pub(crate) relay_url: *const u8,
+    pub(crate) relay_url_len: usize,
+    /// As in [`FfiOhttpNetworkConfigV1`].
+    pub(crate) keys_dns_name: *const u8,
+    pub(crate) keys_dns_name_len: usize,
+    /// As in [`FfiOhttpNetworkConfigV1`].
+    pub(crate) signing_pubkey: *const u8,
+    pub(crate) signing_pubkey_len: usize,
+    /// The key the gateway's relay weights block is signed with: a raw Ed25519 public key as 64
+    /// hex digits, not the signing key of either network nor the other network's relay weights
+    /// key. Empty (length zero): no key, no block is read and the relays keep equal shares.
+    pub(crate) relay_weights_pubkey: *const u8,
+    pub(crate) relay_weights_pubkey_len: usize,
+}
+
+impl FfiOhttpNetworkConfigV1 {
+    /// This configuration in the layout of version 2, without a relay weights key.
+    fn to_v2(&self) -> FfiOhttpNetworkConfigV2 {
+        FfiOhttpNetworkConfigV2 {
+            gateway_host: self.gateway_host,
+            gateway_host_len: self.gateway_host_len,
+            relay_url: self.relay_url,
+            relay_url_len: self.relay_url_len,
+            keys_dns_name: self.keys_dns_name,
+            keys_dns_name_len: self.keys_dns_name_len,
+            signing_pubkey: self.signing_pubkey,
+            signing_pubkey_len: self.signing_pubkey_len,
+            relay_weights_pubkey: std::ptr::null(),
+            relay_weights_pubkey_len: 0,
+        }
+    }
+}
+
+/// Installs the OHTTP configuration of mainnet and testnet, replacing the one installed before,
+/// without relay weights keys: [`zcashlc_ohttp_configure_v2`] with each network's
+/// `relay_weights_pubkey` empty.
 ///
 /// A null `mainnet` or `testnet` turns OHTTP off for that network: its gateway host is then a
 /// plain server. A non-null one must carry all four values, each checked by its rule (see
@@ -128,6 +179,43 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure(
     mainnet: *const FfiOhttpNetworkConfigV1,
     testnet: *const FfiOhttpNetworkConfigV1,
 ) -> bool {
+    let mainnet = unsafe { mainnet.as_ref() }.map(FfiOhttpNetworkConfigV1::to_v2);
+    let testnet = unsafe { testnet.as_ref() }.map(FfiOhttpNetworkConfigV1::to_v2);
+    unsafe {
+        zcashlc_ohttp_configure_v2(
+            mainnet
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
+            testnet
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
+        )
+    }
+}
+
+/// Installs the OHTTP configuration of mainnet and testnet, replacing the one installed before,
+/// as [`zcashlc_ohttp_configure`] does, with each network's optional relay weights key
+/// ([`FfiOhttpNetworkConfigV2::relay_weights_pubkey`]). With a key, a valid relay weights block
+/// in the gateway's signed key configuration sets the shares of the network's relays while it is
+/// valid; without one (empty) the configuration is exactly that of [`zcashlc_ohttp_configure`].
+///
+/// Returns `true` once the configuration is installed. On `false` the configuration installed
+/// before is kept, and the thread's last error names the network, the field
+/// (`relay_weights_pubkey` for a malformed key, or one that is a signing key) and the rule it
+/// breaks, never the value.
+///
+/// # Safety
+///
+/// - `mainnet` and `testnet` must each be null or point to an [`FfiOhttpNetworkConfigV2`] that
+///   is valid for reads for the duration of the call.
+/// - In each of them, every `(pointer, length)` pair must be valid for reads for `length` bytes,
+///   with an alignment of `1`, or have a length of zero, and the memory must not be mutated for
+///   the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_ohttp_configure_v2(
+    mainnet: *const FfiOhttpNetworkConfigV2,
+    testnet: *const FfiOhttpNetworkConfigV2,
+) -> bool {
     let res = catch_panic(|| {
         let mainnet = unsafe { network_config(Network::Mainnet, mainnet) }?;
         let testnet = unsafe { network_config(Network::Testnet, testnet) }?;
@@ -137,14 +225,39 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure(
     unwrap_exc_or(res, false)
 }
 
+/// Returns the id of the relay weights block that sets the shares of mainnet's (`false`) or
+/// testnet's (`true`) relays now, for a diagnostics screen, or an empty string for the app's own
+/// (equal) shares: no relay weights key, no valid block held, or OHTTP off for the network.
+/// Returns null only on an error, with the thread's last error set. The string is freed with
+/// `zcashlc_string_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_relay_weights_block_id(is_testnet: bool) -> *mut c_char {
+    let res = catch_panic(|| {
+        let network = if is_testnet {
+            Network::Testnet
+        } else {
+            Network::Mainnet
+        };
+        let id = match installed_networks()
+            .get(network)
+            .map(OhttpConfig::relay_weights)
+        {
+            Some(RelayWeightsStatus::Block(block)) => block.id(),
+            _ => String::new(),
+        };
+        Ok(CString::new(id)?.into_raw())
+    });
+    unwrap_exc_or_null(res)
+}
+
 /// The configuration of `network` that `config` points to, or `None` (OHTTP off) for null.
 ///
 /// # Safety
 ///
-/// As for [`zcashlc_ohttp_configure`].
+/// As for [`zcashlc_ohttp_configure_v2`].
 unsafe fn network_config(
     network: Network,
-    config: *const FfiOhttpNetworkConfigV1,
+    config: *const FfiOhttpNetworkConfigV2,
 ) -> anyhow::Result<Option<OhttpConfig>> {
     let Some(config) = (unsafe { config.as_ref() }) else {
         return Ok(None);
@@ -177,7 +290,19 @@ unsafe fn network_config(
             )?,
         }
     };
-    OhttpConfig::new(params)
+    let relay_weights_pubkey = unsafe {
+        value_named(
+            network,
+            "relay_weights_pubkey",
+            config.relay_weights_pubkey,
+            config.relay_weights_pubkey_len,
+        )?
+    };
+    let config =
+        OhttpConfig::new(params).map_err(|error| anyhow!("{}: {error}", network.as_str()))?;
+    // An empty key is none: the configuration is exactly as without one.
+    config
+        .with_relay_weights_key(relay_weights_pubkey)
         .map(Some)
         .map_err(|error| anyhow!("{}: {error}", network.as_str()))
 }
@@ -192,6 +317,20 @@ unsafe fn network_config(
 unsafe fn value<'a>(
     network: Network,
     field: ConfigField,
+    ptr: *const u8,
+    len: usize,
+) -> anyhow::Result<&'a str> {
+    unsafe { value_named(network, field, ptr, len) }
+}
+
+/// [`value`] for a field named by `field`'s `Display`, which need not be a [`ConfigField`].
+///
+/// # Safety
+///
+/// As for [`value`].
+unsafe fn value_named<'a>(
+    network: Network,
+    field: impl std::fmt::Display,
     ptr: *const u8,
     len: usize,
 ) -> anyhow::Result<&'a str> {
@@ -338,6 +477,144 @@ mod tests {
             signing_pubkey: params.signing_pubkey.as_ptr(),
             signing_pubkey_len: params.signing_pubkey.len(),
         }
+    }
+
+    /// `params` with the relay weights key `key`, in the layout of version 2.
+    fn ffi_v2(params: &OhttpConfigParams<'_>, key: &str) -> FfiOhttpNetworkConfigV2 {
+        let mut config = ffi(params).to_v2();
+        config.relay_weights_pubkey = key.as_ptr();
+        config.relay_weights_pubkey_len = key.len();
+        config
+    }
+
+    /// [`zcashlc_ohttp_configure_v2`] on `mainnet` and `testnet`, each with its relay weights key.
+    fn configure_v2(
+        mainnet: Option<(OhttpConfigParams<'_>, &str)>,
+        testnet: Option<(OhttpConfigParams<'_>, &str)>,
+    ) -> bool {
+        let mainnet = mainnet.map(|(params, key)| ffi_v2(&params, key));
+        let testnet = testnet.map(|(params, key)| ffi_v2(&params, key));
+        unsafe {
+            zcashlc_ohttp_configure_v2(
+                mainnet.as_ref().map_or(ptr::null(), ptr::from_ref),
+                testnet.as_ref().map_or(ptr::null(), ptr::from_ref),
+            )
+        }
+    }
+
+    /// [`zcashlc_ohttp_relay_weights_block_id`] as a Rust string.
+    fn block_id(is_testnet: bool) -> String {
+        let id = zcashlc_ohttp_relay_weights_block_id(is_testnet);
+        assert!(!id.is_null());
+        let text = unsafe { CStr::from_ptr(id) }.to_str().unwrap().to_owned();
+        unsafe { crate::zcashlc_string_free(id) };
+        text
+    }
+
+    /// Example relay weights keys: the public keys of RFC 8032 §7.1 TEST 3 (mainnet) and
+    /// TEST 1024 (testnet), distinct from the example signing keys.
+    const MAINNET_WEIGHTS_KEY: &str =
+        "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025";
+    const TESTNET_WEIGHTS_KEY: &str =
+        "278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e";
+
+    #[test]
+    fn configure_v2_without_a_relay_weights_key_is_configure() {
+        let _guard = lock_installed_networks();
+        install_for_test(OhttpNetworks::default());
+        assert!(configure_v2(
+            Some((example::MAINNET, "")),
+            Some((example::TESTNET, ""))
+        ));
+        let installed = installed_networks();
+        assert_eq!(*installed, example::networks());
+        for network in [Network::Mainnet, Network::Testnet] {
+            let config = installed.get(network).unwrap();
+            assert!(config.relay_weights_key().is_none());
+            assert_eq!(config.relay_weights(), RelayWeightsStatus::AppDefaults);
+        }
+        assert_eq!(block_id(false), "");
+        assert_eq!(block_id(true), "");
+        // OHTTP off: no block either.
+        install_for_test(OhttpNetworks::default());
+        assert_eq!(block_id(false), "");
+    }
+
+    #[test]
+    fn configure_v2_sets_a_valid_relay_weights_key() {
+        let _guard = lock_installed_networks();
+        install_for_test(OhttpNetworks::default());
+        assert!(configure_v2(
+            Some((example::MAINNET, MAINNET_WEIGHTS_KEY)),
+            Some((example::TESTNET, TESTNET_WEIGHTS_KEY))
+        ));
+        let installed = installed_networks();
+        assert_ne!(*installed, example::networks());
+        for network in [Network::Mainnet, Network::Testnet] {
+            let config = installed.get(network).unwrap();
+            assert!(config.relay_weights_key().is_some());
+            // No block held yet: the app's shares.
+            assert_eq!(config.relay_weights(), RelayWeightsStatus::AppDefaults);
+        }
+        assert_eq!(block_id(false), "");
+        assert_eq!(
+            installed.relay_for(example::MAINNET.gateway_host),
+            Some(example::MAINNET.relay_url)
+        );
+    }
+
+    #[test]
+    fn configure_v2_refuses_a_bad_relay_weights_key_naming_the_field() {
+        let _guard = lock_installed_networks();
+        install_for_test(example::networks());
+        let malformed = "zz".repeat(32);
+        let cases = [
+            // Not 64 hex digits.
+            (Network::Testnet, malformed.as_str()),
+            // The network's own signing key.
+            (Network::Mainnet, example::MAINNET.signing_pubkey),
+            // The other network's signing key.
+            (Network::Mainnet, example::TESTNET.signing_pubkey),
+            // The other network's relay weights key.
+            (Network::Testnet, MAINNET_WEIGHTS_KEY),
+        ];
+        for (network, key) in cases {
+            let (mainnet_key, testnet_key) = match network {
+                Network::Mainnet => (key, ""),
+                Network::Testnet => (MAINNET_WEIGHTS_KEY, key),
+            };
+            zcashlc_clear_last_error();
+            assert!(!configure_v2(
+                Some((example::MAINNET, mainnet_key)),
+                Some((example::TESTNET, testnet_key))
+            ));
+            let message = last_error_message();
+            assert!(
+                !message.contains(key),
+                "the error quotes the key: {message}"
+            );
+            // A key refused on its own names the network and the field; one shared across the
+            // networks names the pair.
+            if key == malformed || key == example::MAINNET.signing_pubkey {
+                assert!(message.contains("relay_weights_pubkey"), "{message}");
+                assert!(message.contains(network.as_str()), "{message}");
+            }
+            // The configuration installed before stays.
+            assert_eq!(*installed_networks(), example::networks());
+        }
+
+        // Bytes that are not UTF-8 are refused naming the field.
+        let not_utf8 = [0xff, 0xfe];
+        let mut config = ffi(&example::TESTNET).to_v2();
+        config.relay_weights_pubkey = not_utf8.as_ptr();
+        config.relay_weights_pubkey_len = not_utf8.len();
+        zcashlc_clear_last_error();
+        assert!(!unsafe { zcashlc_ohttp_configure_v2(ptr::null(), &config) });
+        let message = last_error_message();
+        assert!(message.contains("testnet"), "{message}");
+        assert!(message.contains("relay_weights_pubkey"), "{message}");
+
+        zcashlc_clear_last_error();
     }
 
     /// [`zcashlc_ohttp_configure`] on the C structures of `mainnet` and `testnet`, `None` passed
