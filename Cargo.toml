@@ -272,9 +272,10 @@ zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a
 zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zip321 = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-# zodl-slipstream 0.6.0 with zodl-ohttp-client 2.1.0 and the gateway's third-party host lists, from the
-# private repository until those commits are on the public one. It stays on the librustzcash and Arti of the pins above.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal.git", rev = "2d23dd1fabcd4a0183fad171a46813934968df09" }
+# zodl-slipstream 0.6.0 with zodl-ohttp-client 2.1.0, the gateway's third-party host lists and the
+# catch-up progress reading (MOB-2651), from the private repository until those commits are on the
+# public one. It stays on the librustzcash and Arti of the pins above.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal.git", rev = "4e7e5156aba3dca4b56ec33ed6a0c3b9771c0c01" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes
