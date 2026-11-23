@@ -736,11 +736,12 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         if let request { try torTransition.check(request) }
         // [v2.1 E-3] Warm start emission straight off the truthful snapshot: the engine
         // seeded the permille floor / recovery flag / persisted tip at open(), so this
-        // state needs no summary math. A wallet that was synced when it was last closed
-        // reads 100% here; a catch-up of more than 100 blocks drops to its own low reading
-        // at the pass's first scheduling round. Balances, and the mask flag describing
-        // them, carry over from
-        // prepare()'s emission — read from `latestState` rather than `currentlySpendableMasked`,
+        // state needs no summary math. A wallet that was synced when its last pass stopped
+        // reads 100% here, on a launch or a return from the background; a catch-up of more
+        // than 100 blocks drops to its own low reading at the pass's first scheduling round.
+        // A wallet opened mid-catch-up reads 0 here; one resumed on the same handle reads its
+        // catch-up's earlier position. Balances, and the mask flag describing them, carry
+        // over from prepare()'s emission — read from `latestState` rather than `currentlySpendableMasked`,
         // which the reentrant actor may have already moved past this snapshot's balances (e.g. a
         // concurrent `getAccountsBalances()` call between the `await` above and here).
         let snap = await engine.snapshot()
@@ -1079,8 +1080,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             // Syncing. [Engine API v2 / Phase E + v2.1 E-3/E-5] `progressPermille` is the ONE
             // blessed progress source: the pass-counter ratio, Done→100%, the session floor
             // (seeded truthful-from-open, E-3), the scope-expansion re-baseline (E-5 — an
-            // import/rewind re-scan reads as a genuine climb with no host-side floor bypass),
-            // AND a catch-up's own 0→100% reading when more than 100 blocks are queued.
+            // import, or a rewind below the recovery height, re-scans as a genuine climb with
+            // no host-side floor bypass), AND a catch-up's own 0→100% reading when more than
+            // 100 blocks are queued (a rewind above the recovery height counts as a catch-up).
             let surfacedProgress = Float(snap.progressPermille) / 1000
             let spendable = snap.spendableHint != 0
 

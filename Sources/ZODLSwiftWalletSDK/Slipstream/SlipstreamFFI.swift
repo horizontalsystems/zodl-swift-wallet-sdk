@@ -44,9 +44,12 @@ public struct SlipstreamSnapshot {
     /// fail-safe latch built in: terminal Done/Error force 0.
     public let isRecovering: UInt8
     /// Blessed progress, 0...1000. During a catch-up of more than 100 blocks (queued scan work
-    /// while the wallet is not recovering) it is the catch-up's own progress: it starts at 0,
-    /// climbs to 1000 and never regresses within that catch-up. Otherwise it is the session
-    /// floor, as before. Done forces 1000. Replaces host-side progress math.
+    /// while the wallet is not recovering) it is the catch-up's own progress: it starts at 0
+    /// and climbs to 1000. It never regresses within the catch-up while the engine handle
+    /// lives, across stop and start. A new handle, or a resume that finds more than 100 blocks
+    /// beyond the work the catch-up began with, starts again from 0 for the work that is left.
+    /// Otherwise it is the session floor, as before. Done forces 1000. Replaces host-side
+    /// progress math.
     public let progressPermille: UInt16
     /// Seconds since last forward progress while syncing; 0 otherwise.
     public let stalledSeconds: UInt32

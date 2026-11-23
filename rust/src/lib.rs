@@ -9115,9 +9115,12 @@ pub struct FfiSlipstreamSnapshot {
     /// with the fail-safe latch built in (terminal Done/Error force 0).
     pub is_recovering: u8,
     /// Blessed progress, 0..=1000. During a catch-up of more than 100 blocks (queued scan work
-    /// while the wallet is not recovering) it is the catch-up's own progress: it starts at 0,
-    /// climbs to 1000 and never regresses within that catch-up. Otherwise it is the session
-    /// floor, as before. Done forces 1000. Replaces host-side progress math.
+    /// while the wallet is not recovering) it is the catch-up's own progress: it starts at 0
+    /// and climbs to 1000. It never regresses within the catch-up while the engine handle
+    /// lives, across stop and start. A new handle, or a resume that finds more than 100 blocks
+    /// beyond the work the catch-up began with, starts again from 0 for the work that is left.
+    /// Otherwise it is the session floor, as before. Done forces 1000. Replaces host-side
+    /// progress math.
     pub progress_permille: u16,
     /// Seconds since last forward progress while syncing; 0 otherwise.
     pub stalled_seconds: u32,
@@ -9336,8 +9339,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_open(
         // [API v2.1 E-3] Truthful-from-open snapshot: seed the progress atomics from the
         // persisted wallet DB (the same inputs the first suggest round would use), so a
         // pre-pass snapshot never lies — `is_recovering` is correct on a mid-restore
-        // relaunch, the permille floor holds a 99%-synced wallet's real position, and
-        // `chain_tip` reports the last persisted tip. Hosts must NOT compensate.
+        // relaunch, the permille floor holds a 99%-synced wallet's real position (a wallet
+        // opened more than 100 blocks behind and not recovering reads its catch-up run's 0
+        // instead), and `chain_tip` reports the last persisted tip. Hosts must NOT compensate.
         // Failures degrade to the zero snapshot (truthful for a fresh wallet) — the seed
         // is presentation state and must never fail `open()`. NOTE: the Swift host always
         // runs `Initializer.initialize` (DB create + migrations) before `open()`, so this

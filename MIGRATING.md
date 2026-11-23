@@ -174,13 +174,16 @@ synced when it was last closed reported 1.0 for the whole catch-up.
 
 Two things follow for a client:
 
-- After launch the value can be 1.0 for a moment and then drop to a low number, once the engine
-  has learnt how far behind the wallet is. Do not treat a drop as an error, and do not show
-  100% while the status is still `.syncing`.
-- The value still never goes down within one catch-up, but it is not monotonic from one
-  catch-up to the next.
+- After a start (a launch, or a return from the background) the value can be 1.0 for a moment
+  and then drop to a low number, once the engine has learnt how far behind the wallet is. Do not
+  treat a drop as an error, and do not show 100% while the status is still `.syncing`.
+- Within one catch-up the value never goes down while the synchronizer keeps its engine handle.
+  It starts again from 0 for the work that is left when the SDK opens a new handle (a launch, a
+  stall recovery, `switchTo(endpoint:)`), and when a resume after a long stop finds more than
+  100 blocks beyond the catch-up's work. It is not monotonic from one catch-up to the next.
 
 A restore, an account import, a catch-up of 100 blocks or fewer and `.upToDate` are unchanged.
+A rewind above the restore's recovery height counts as a catch-up.
 No call site needs to change to compile.
 
 ## `TorClient` methods await cold startup
