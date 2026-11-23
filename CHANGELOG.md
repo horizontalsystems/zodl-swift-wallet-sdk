@@ -54,11 +54,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole catch-up. The value can read 1.0 right after a start (a launch or a return from the
   background) and then drop once the engine knows how far behind the wallet is. It starts again
   from 0 for the work that is left when the SDK opens a new engine handle (a launch, a stall
-  recovery, a server switch) or when a resume finds more than 100 blocks beyond the catch-up's
-  work, and it is no longer monotonic from one catch-up to the next. A restore, an account
-  import and a shorter catch-up report what they did before; a rewind above the recovery
-  height counts as a catch-up. Code that assumes the value never drops must be updated. See
-  MIGRATING.md.
+  recovery, a server switch) or when a resume follows a stop during which more than 100 new
+  blocks arrived (about two hours), and it is no longer monotonic from one catch-up to the
+  next. A restore, an account import and a shorter catch-up report what they did before; a
+  rewind above the recovery height counts as a catch-up. Code that assumes the value never
+  drops must be updated. See MIGRATING.md.
 
 ## Removed
 

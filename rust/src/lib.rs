@@ -9117,8 +9117,8 @@ pub struct FfiSlipstreamSnapshot {
     /// Blessed progress, 0..=1000. During a catch-up of more than 100 blocks (queued scan work
     /// while the wallet is not recovering) it is the catch-up's own progress: it starts at 0
     /// and climbs to 1000. It never regresses within the catch-up while the engine handle
-    /// lives, across stop and start. A new handle, or a resume that finds more than 100 blocks
-    /// beyond the work the catch-up began with, starts again from 0 for the work that is left.
+    /// lives, across stop and start. A new handle, or a resume after a stop during which more
+    /// than 100 new blocks arrived, starts again from 0 for the work that is left.
     /// Otherwise it is the session floor, as before. Done forces 1000. Replaces host-side
     /// progress math.
     pub progress_permille: u16,

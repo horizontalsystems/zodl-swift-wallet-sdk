@@ -179,8 +179,9 @@ Two things follow for a client:
   treat a drop as an error, and do not show 100% while the status is still `.syncing`.
 - Within one catch-up the value never goes down while the synchronizer keeps its engine handle.
   It starts again from 0 for the work that is left when the SDK opens a new handle (a launch, a
-  stall recovery, `switchTo(endpoint:)`), and when a resume after a long stop finds more than
-  100 blocks beyond the catch-up's work. It is not monotonic from one catch-up to the next.
+  stall recovery, `switchTo(endpoint:)`), and when a resume follows a stop during which more
+  than 100 new blocks arrived (about two hours). It is not monotonic from one catch-up to the
+  next.
 
 A restore, an account import, a catch-up of 100 blocks or fewer and `.upToDate` are unchanged.
 A rewind above the restore's recovery height counts as a catch-up.

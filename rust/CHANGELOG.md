@@ -643,8 +643,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
   a wallet that was synced when it was last closed. It can read 1000 right after
   `zcashlc_slipstream_open` or `zcashlc_slipstream_start` and then drop. It never regresses
-  within a catch-up on one handle; a new handle, or a resume that finds more than 100 blocks
-  beyond the catch-up's work, starts again from 0 for the work that is left, and it is not
+  within a catch-up on one handle; a new handle, or a resume after a stop during which more
+  than 100 new blocks arrived, starts again from 0 for the work that is left, and it is not
   monotonic from one catch-up to the next. The struct layout and every function signature are
   unchanged.
 
