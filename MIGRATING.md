@@ -157,6 +157,32 @@ let progress = snapshot()
 let progress = await snapshot()
 ```
 
+## Slipstream sync progress climbs from 0 during a catch-up
+
+`SynchronizerState.syncStatus` on `SlipstreamSynchronizer` reports `.syncing(progress, _)`.
+During a catch-up of more than 100 blocks (queued scan work while `isRecovering` is false),
+`progress` now starts at 0 and climbs to 1 as the catch-up runs. Before, a wallet that was
+synced when it was last closed reported 1.0 for the whole catch-up.
+
+```swift
+// Before, a week-long catch-up:
+// .syncing(1.0, false) … .syncing(1.0, true), .upToDate
+
+// After:
+// .syncing(1.0, false), .syncing(0.02, false) … .syncing(0.97, true), .upToDate
+```
+
+Two things follow for a client:
+
+- After launch the value can be 1.0 for a moment and then drop to a low number, once the engine
+  has learnt how far behind the wallet is. Do not treat a drop as an error, and do not show
+  100% while the status is still `.syncing`.
+- The value still never goes down within one catch-up, but it is not monotonic from one
+  catch-up to the next.
+
+A restore, an account import, a catch-up of 100 blocks or fewer and `.upToDate` are unchanged.
+No call site needs to change to compile.
+
 ## `TorClient` methods await cold startup
 
 `TorClient.isolatedClient`, `httpRequest`, `getExchangeRateUSD`, `connectToLightwalletd`,

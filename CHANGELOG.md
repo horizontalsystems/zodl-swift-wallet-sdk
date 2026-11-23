@@ -49,6 +49,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and is refused only when none of a kind is left. A voting server on a port other than 443, or
   with an `http://` URL, is refused through OHTTP. See MIGRATING.md.
 
+- `SynchronizerState.syncStatus` on `SlipstreamSynchronizer`: the progress in
+  `.syncing(progress, _)` now starts at 0 and climbs to 1 during a catch-up of more than 100
+  blocks, where a wallet that was synced when it was last closed used to report 1.0 for the
+  whole catch-up. The value can read 1.0 right after launch and then drop once the engine knows
+  how far behind the wallet is, and it is no longer monotonic from one catch-up to the next. A
+  restore, an account import and a shorter catch-up report what they did before. Code that
+  assumes the value never drops must be updated. See MIGRATING.md.
+
 ## Removed
 
 - `OHTTPEndpoints.proxyAllowedHosts` is removed. Ask

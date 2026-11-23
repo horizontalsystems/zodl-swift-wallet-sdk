@@ -638,6 +638,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
+  catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
+  queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
+  a wallet that was synced when it was last closed. It can read 1000 right after
+  `zcashlc_slipstream_open` and then drop, and it is not monotonic from one catch-up to the
+  next. The struct layout and every function signature are unchanged.
+
 - The shared OHTTP core is `zodl-ohttp-client` 2.1.0 (was 1.0.1; see its changelog, sections
   "2.0.0" to "2.1.0"), and the Slipstream engine comes from a revision on `zodl-ohttp-client` 2.1.0.
   - `zcashlc_ohttp_profile_info` returns the uniform 2.0 header lists. Post: `Content-Type:
