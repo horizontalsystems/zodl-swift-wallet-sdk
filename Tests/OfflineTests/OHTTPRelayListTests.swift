@@ -439,12 +439,43 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(URLError(.cannotConnectToHost), timeout: 1))
     }
 
-    /// The caller's own exchange deadline says nothing about the relay, whatever the wait it was given.
+    /// The caller's own exchange deadline says nothing about the relay, whatever the wait it was given; a
+    /// `transportError` of the same text from any other path is the relay's failure.
     func testTheCallersExchangeDeadlineIsNotTheRelaysFailure() {
-        let deadline = OHTTPError.transportError("\(OHTTPRelayAttempt.exchangeDeadlineMessage) (3s)")
-        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 1))
-        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 100))
+        let error = OHTTPError.transportError("Exchange deadline exceeded (3s)")
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(error, timeout: 1, callerDeadline: true))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(error, timeout: 100, callerDeadline: true))
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(error, timeout: 100), "the same text from another path counts")
         XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(OHTTPError.transportError("closed"), timeout: 100))
+    }
+
+    /// The deadline of `boundedDataWithDeadline` marks the post in progress, which then reports nothing, while
+    /// the sender's error is the `transportError` it always was.
+    func testAPostCutOffByTheCallersDeadlineReportsNothingAndKeepsItsError() async throws {
+        _ = try installRelays("caller-deadline")
+        let relay = OHTTPRelayPost(url: "https://relay-a.caller-deadline.example/relay", reports: true)
+        let attempt = OHTTPRelayAttempt(relay: relay, sentAt: OHTTPNative.relayClockNow(), timeout: 100)
+        let reports = Reports()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HangingURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var thrown: Error?
+        await OHTTPTransport.$onRelayReportForTesting.withValue({ reports.add($0, $1, $2) }) {
+            do {
+                _ = try await attempt.post(URLRequest(url: URL(string: relay.url)!), maxBytes: 1024) { request, maxBytes in
+                    let (data, response) = try await OHTTPTransport.boundedDataWithDeadline(
+                        for: request, maxBytes: maxBytes, session: session, deadlineSeconds: 0.05
+                    )
+                    return (data, response as! HTTPURLResponse)
+                }
+                XCTFail("the deadline must end the post")
+            } catch {
+                thrown = error
+            }
+        }
+        guard case .transportError = thrown as? OHTTPError else { return XCTFail("the transportError remains: \(String(describing: thrown))") }
+        XCTAssertTrue(reports.all.isEmpty, "the caller's deadline is not reported against the relay")
     }
 
     /// A 429 seen over Tor pauses the relay for Tor only: the core keys its pause by the bare relay URL, which
@@ -696,5 +727,12 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertEqual(reports.all.map { $0.0 }, [.success])
         XCTAssertEqual(reports.all.map { $0.1 }, ["https://\(b)/relay"])
         XCTAssertEqual(reports.all.map { $0.2 }, [token], "the success carries the token as it was given")
+    }
+
+    private final class HangingURLProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {}
+        override func stopLoading() {}
     }
 }

@@ -947,7 +947,7 @@ extension OHTTPTransport {
     ///   - maxBytes: Maximum allowed response size in bytes
     ///   - session: An injected URLSession, or nil to lease the rotating relay session
     /// - Returns: The response data and URLResponse
-    /// - Throws: `OHTTPError.responseTooLarge` if a 2xx response exceeds maxBytes, `OHTTPError.transportError` (``OHTTPRelayAttempt/exchangeDeadlineMessage``) if deadline exceeded, or other transport errors
+    /// - Throws: `OHTTPError.responseTooLarge` if a 2xx response exceeds maxBytes, `OHTTPError.transportError` if deadline exceeded, or other transport errors
     static func boundedDataWithDeadline(
         for request: URLRequest,
         maxBytes: Int,
@@ -964,7 +964,8 @@ extension OHTTPTransport {
                 if OHTTPHealthTraffic.current?.failure == nil {
                     OHTTPHealthTraffic.current?.classify(.transportUnavailable)
                 }
-                throw OHTTPError.transportError("\(OHTTPRelayAttempt.exchangeDeadlineMessage) (\(Int(deadlineSeconds))s)")
+                OHTTPCallerDeadline.current?.expire()
+                throw OHTTPError.transportError("Exchange deadline exceeded (\(Int(deadlineSeconds))s)")
             }
 
             let result = try await group.next()!
@@ -1117,13 +1118,7 @@ extension OHTTPTransport {
     /// returns the answer, whose outcome the caller reports once it is classified. A failure of the send is
     /// reported here.
     private func httpPost(_ request: URLRequest, sent: OHTTPRelayAttempt) async throws -> (Data, HTTPURLResponse) {
-        let answer: (Data, HTTPURLResponse)
-        do {
-            answer = try await httpSender(request, Self.maxRelayResponseBytes)
-        } catch {
-            sent.failed(with: error)
-            throw error
-        }
+        let answer = try await sent.post(request, maxBytes: Self.maxRelayResponseBytes, using: httpSender)
         let response = answer.1
         await noteRelayAnswer(status: response.statusCode, retryAfter: response.value(forHTTPHeaderField: "Retry-After"), relay: sent.relay.url)
         return answer
@@ -1259,8 +1254,8 @@ struct OHTTPRelayAttempt: Sendable {
     }
 
     /// The post, or the read or the opening of its answer, failed with `error`.
-    func failed(with error: Error) {
-        if Self.isRelayFailure(error, timeout: timeout) { failed() }
+    func failed(with error: Error, callerDeadline: Bool = false) {
+        if Self.isRelayFailure(error, timeout: timeout, callerDeadline: callerDeadline) { failed() }
     }
 
     /// Reports what the relay's whole answer came to.
@@ -1285,15 +1280,29 @@ struct OHTTPRelayAttempt: Sendable {
         failed(with: error)
     }
 
-    /// The message of the `transportError` that ends an exchange at its caller's own deadline, which says nothing
-    /// about the relay. The error type stays `transportError`, as callers see it.
-    static let exchangeDeadlineMessage = "Exchange deadline exceeded"
+    /// Sends `request` with `sender` and reports a failure of the send. Whether the caller's own exchange deadline
+    /// ended it is known from ``OHTTPCallerDeadline``, not from the error, which stays what the sender threw.
+    func post(
+        _ request: URLRequest,
+        maxBytes: Int,
+        using sender: OHTTPTransport.HTTPSender
+    ) async throws -> (Data, HTTPURLResponse) {
+        let deadline = OHTTPCallerDeadline()
+        do {
+            return try await OHTTPCallerDeadline.$current.withValue(deadline) {
+                try await sender(request, maxBytes)
+            }
+        } catch {
+            failed(with: error, callerDeadline: deadline.expired)
+            throw error
+        }
+    }
 
     /// Whether `error` counts against the relay: not a cancellation, a size limit, a local configuration
-    /// failure, the caller's own exchange deadline (``exchangeDeadlineMessage``), or a timeout of
+    /// failure, the caller's own exchange deadline (`callerDeadline`, see ``OHTTPCallerDeadline``), or a timeout of
     /// a wait shorter than ``minimumRelayTimeout`` (the caller's deadline, not the relay's).
     /// A timeout is the URL loading system's, or the deadline of the native sender over Tor.
-    static func isRelayFailure(_ error: Error, timeout: TimeInterval) -> Bool {
+    static func isRelayFailure(_ error: Error, timeout: TimeInterval, callerDeadline: Bool = false) -> Bool {
         if error is CancellationError { return false }
         if let error = error as? OHTTPNativeHTTPFailure {
             switch error.kind {
@@ -1312,7 +1321,7 @@ struct OHTTPRelayAttempt: Sendable {
         if let error = error as? OHTTPError {
             switch error {
             case .responseTooLarge, .requestTooLarge: return false
-            case .transportError(let message) where message.hasPrefix(exchangeDeadlineMessage): return false
+            case .transportError where callerDeadline: return false
             case .httpStatusError(let status, _): return OHTTPNative.relayStatusFailsOver(status)
             default: return true
             }
@@ -1325,4 +1334,15 @@ private extension OHTTPTransport {
     func send(_ request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
         try await httpSender(try Self.budgeted(request), maxBytes)
     }
+}
+
+/// Whether the caller's own deadline for one exchange has run out: `boundedDataWithDeadline` sets it, on the
+/// instance the post in progress put in ``current``, when its deadline ends the exchange. The error it throws is
+/// the same `transportError` as ever; this is what tells the relay's own failure from the caller's deadline.
+final class OHTTPCallerDeadline: Sendable {
+    @TaskLocal static var current: OHTTPCallerDeadline?
+    private let flag = OSAllocatedUnfairLock(initialState: false)
+
+    func expire() { flag.withLock { $0 = true } }
+    var expired: Bool { flag.withLock { $0 } }
 }
