@@ -441,7 +441,7 @@ final class OHTTPRelayListTests: XCTestCase {
 
     /// The caller's own exchange deadline says nothing about the relay, whatever the wait it was given.
     func testTheCallersExchangeDeadlineIsNotTheRelaysFailure() {
-        let deadline = OHTTPError.exchangeDeadlineExceeded("Exchange deadline exceeded (3s)")
+        let deadline = OHTTPError.transportError("\(OHTTPRelayAttempt.exchangeDeadlineMessage) (3s)")
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 1))
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 100))
         XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(OHTTPError.transportError("closed"), timeout: 100))

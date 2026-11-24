@@ -164,7 +164,7 @@ final class OHTTPHealthTraffic: Sendable {
         case .httpStatusError(let status, _): return status >= 500 ? .transportUnavailable : statusOutcome(status)
         case .keyConfigError, .hpkeError: return .configurationFailure
         case .binaryHttpError, .requestTooLarge, .responseTooLarge: return .responseRejected
-        case .transportError, .exchangeDeadlineExceeded: return .inconclusive
+        case .transportError: return .inconclusive
         }
     }
 
