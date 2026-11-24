@@ -259,7 +259,8 @@ actor OHTTPGRPCClient {
             return LightWalletServiceError.failed(statusCode: OHTTPGRPCStatus.resourceExhausted, message: message)
         case .binaryHttpError(let message), .hpkeError(let message), .responseTooLarge(let message):
             return LightWalletServiceError.failed(statusCode: OHTTPGRPCStatus.internalError, message: message)
-        case .httpStatusError(_, let message), .transportError(let message), .keyConfigError(let message):
+        case .httpStatusError(_, let message), .transportError(let message), .keyConfigError(let message),
+             .exchangeDeadlineExceeded(let message):
             return LightWalletServiceError.failed(statusCode: OHTTPGRPCStatus.unavailable, message: message)
         }
     }

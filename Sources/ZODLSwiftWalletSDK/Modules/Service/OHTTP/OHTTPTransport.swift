@@ -781,7 +781,8 @@ actor OHTTPTransport {
         let pausedRelay = relay ?? relayURL
         // The core's choice passes the paused relay over, so that the relay it picks is one a post goes to. Told
         // first, synchronously: while this actor waits on the cache below, another request may already choose.
-        if relayList().configured {
+        // Not over Tor: the core's pause is keyed by the bare relay URL, which the direct paths share.
+        if !viaTor, relayList().configured {
             OHTTPNative.noteRelayPause(pausedRelay, delay: delay)
         }
         await keyCache.setBackoff(until: Date().addingTimeInterval(delay), for: backoffKey(for: pausedRelay))
@@ -946,7 +947,7 @@ extension OHTTPTransport {
     ///   - maxBytes: Maximum allowed response size in bytes
     ///   - session: An injected URLSession, or nil to lease the rotating relay session
     /// - Returns: The response data and URLResponse
-    /// - Throws: `OHTTPError.responseTooLarge` if a 2xx response exceeds maxBytes, `OHTTPError.transportError` if deadline exceeded, or other transport errors
+    /// - Throws: `OHTTPError.responseTooLarge` if a 2xx response exceeds maxBytes, `OHTTPError.exchangeDeadlineExceeded` if deadline exceeded, or other transport errors
     static func boundedDataWithDeadline(
         for request: URLRequest,
         maxBytes: Int,
@@ -963,7 +964,7 @@ extension OHTTPTransport {
                 if OHTTPHealthTraffic.current?.failure == nil {
                     OHTTPHealthTraffic.current?.classify(.transportUnavailable)
                 }
-                throw OHTTPError.transportError("Exchange deadline exceeded (100s)")
+                throw OHTTPError.exchangeDeadlineExceeded("Exchange deadline exceeded (\(Int(deadlineSeconds))s)")
             }
 
             let result = try await group.next()!
@@ -1285,8 +1286,9 @@ struct OHTTPRelayAttempt: Sendable {
     }
 
     /// Whether `error` counts against the relay: not a cancellation, a size limit, a local configuration
-    /// failure, or a timeout of a wait shorter than ``minimumRelayTimeout`` (the caller's deadline, not the
-    /// relay's). A timeout is the URL loading system's, or the deadline of the native sender over Tor.
+    /// failure, the caller's own exchange deadline (``OHTTPError/exchangeDeadlineExceeded(_:)``), or a timeout of
+    /// a wait shorter than ``minimumRelayTimeout`` (the caller's deadline, not the relay's).
+    /// A timeout is the URL loading system's, or the deadline of the native sender over Tor.
     static func isRelayFailure(_ error: Error, timeout: TimeInterval) -> Bool {
         if error is CancellationError { return false }
         if let error = error as? OHTTPNativeHTTPFailure {
@@ -1305,7 +1307,7 @@ struct OHTTPRelayAttempt: Sendable {
         }
         if let error = error as? OHTTPError {
             switch error {
-            case .responseTooLarge, .requestTooLarge: return false
+            case .responseTooLarge, .requestTooLarge, .exchangeDeadlineExceeded: return false
             case .httpStatusError(let status, _): return OHTTPNative.relayStatusFailsOver(status)
             default: return true
             }

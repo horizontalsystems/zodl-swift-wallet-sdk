@@ -112,7 +112,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Use that one string for the post, its `Retry-After` pause and its report; never key a cache on it.
   - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
     configuration order, one per line (`\n`-separated), the stable relay first: the order of the
-    key-configuration fetch and of the hand-over of a request whose relay is paused.
+    key-configuration fetch.
   - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len, probe_out)`
     chooses as `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the
     caller cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never

@@ -58,10 +58,11 @@ final class OHTTPRelayListTests: XCTestCase {
     private func makeTransport(
         recorder: Recorder,
         keyCache: OHTTPKeyCache = OHTTPKeyCache(),
+        viaTor: Bool = false,
         get: @escaping (String) throws -> Int = { _ in 200 },
         post: @escaping (String) throws -> Int
     ) throws -> OHTTPTransport {
-        try makeAnsweringTransport(recorder: recorder, keyCache: keyCache, get: get) { request in
+        try makeAnsweringTransport(recorder: recorder, keyCache: keyCache, viaTor: viaTor, get: get) { request in
             let host = request.url?.host ?? ""
             return (Data(), OHTTPTestSupport.response(for: request.url, status: try post(host)))
         }
@@ -72,6 +73,7 @@ final class OHTTPRelayListTests: XCTestCase {
         recorder: Recorder,
         keyCache: OHTTPKeyCache = OHTTPKeyCache(),
         keyVerifier: OHTTPTransport.KeyVerifier? = nil,
+        viaTor: Bool = false,
         get: @escaping (String) throws -> Int = { _ in 200 },
         decoder: @escaping () -> OHTTPStreamDecoding = { PassThroughStreamDecoder() },
         stream: @escaping (String) throws -> OHTTPOuterStream = { _ in throw URLError(.badServerResponse) },
@@ -81,6 +83,7 @@ final class OHTTPRelayListTests: XCTestCase {
             gatewayHost: OHTTPTestSupport.testnetHost,
             relayURL: try OHTTPEndpoints.relayURL(for: OHTTPTestSupport.testnetHost),
             testKeyVerifier: keyVerifier ?? OHTTPTestSupport.makeKeyVerifier(),
+            viaTor: viaTor,
             keyCache: keyCache,
             streamSender: { request, _ in
                 let host = request.url?.host ?? ""
@@ -434,6 +437,28 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(CancellationError(), timeout: 30))
         XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(OHTTPError.responseTooLarge("x"), timeout: 30))
         XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(URLError(.cannotConnectToHost), timeout: 1))
+    }
+
+    /// The caller's own exchange deadline says nothing about the relay, whatever the wait it was given.
+    func testTheCallersExchangeDeadlineIsNotTheRelaysFailure() {
+        let deadline = OHTTPError.exchangeDeadlineExceeded("Exchange deadline exceeded (3s)")
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 1))
+        XCTAssertFalse(OHTTPRelayAttempt.isRelayFailure(deadline, timeout: 100))
+        XCTAssertTrue(OHTTPRelayAttempt.isRelayFailure(OHTTPError.transportError("closed"), timeout: 100))
+    }
+
+    /// A 429 seen over Tor pauses the relay for Tor only: the core keys its pause by the bare relay URL, which
+    /// the clearnet paths share.
+    func testARateLimitOverTorDoesNotPauseTheRelayForClearnet() async throws {
+        let (a, b) = try installRelays("tor-pause")
+        let recorder = Recorder()
+        let tor = try makeTransport(recorder: recorder, viaTor: true) { _ in 409 }
+        await tor.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(a)/relay")
+        await tor.noteRelayAnswer(status: 429, retryAfter: "60", relay: "https://\(b)/relay")
+
+        let clearnet = try makeTransport(recorder: recorder) { _ in 409 }
+        let posts = await share(of: a, in: 60, clearnet, recorder: recorder)
+        XCTAssertGreaterThan(posts, 0, "the pause seen over Tor does not reach the clearnet choice")
     }
 
     /// The native sender over Tor reports its deadline, a size limit and a local configuration failure by kind.

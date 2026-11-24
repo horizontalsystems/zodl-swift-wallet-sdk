@@ -17,6 +17,8 @@ enum OHTTPError: Error {
     case responseTooLarge(String)
     /// The sealed request is larger than the relay and the gateway accept; it was not sent.
     case requestTooLarge(String)
+    /// The caller's own deadline for the whole exchange ran out. It says nothing about the relay.
+    case exchangeDeadlineExceeded(String)
 }
 
 extension OHTTPError {

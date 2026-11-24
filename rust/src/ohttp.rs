@@ -3022,7 +3022,7 @@ mod tests {
     }
 
     /// The relay weights test vector of `zodl-ohttp-client` (its
-    /// `docs/relay-weights-test-vector.json`, copied unchanged).
+    /// `docs/relay-weights-test-vector.json` at 2.6.0, copied unchanged).
     fn relay_weights_vector() -> serde_json::Value {
         serde_json::from_str(include_str!("fixtures/relay-weights-test-vector.json"))
             .expect("the relay weights test vector")
