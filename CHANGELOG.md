@@ -84,6 +84,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compares it with the round id a vote server reported, so a server cannot show different ballot content under a
   signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
 
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3570000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3615000.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4620000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4670000.json
+````
+
 # 8.1.1 - 2026-11-19
 
 ## Fixed
