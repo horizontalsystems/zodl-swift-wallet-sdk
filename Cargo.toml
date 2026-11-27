@@ -153,8 +153,9 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
 # drives, published to crates.io as `zodl-slipstream` from zodl-inc/slipstream.
-# 0.6.0 sends the fixed OHTTP User-Agent that every Zodl client sends.
-slipstream-core = { version = "0.6", package = "zodl-slipstream" }
+# 0.7.0 reports a catch-up's own progress (MOB-2651); since 0.6.0 it sends the fixed OHTTP
+# User-Agent that every Zodl client sends.
+slipstream-core = { version = "0.7", package = "zodl-slipstream" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 base64 = "0.22"
 hex = "0.4"
@@ -252,12 +253,11 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Tor hotfix: librustzcash 0.25.0 (branch michal/zcb-0.25.0-arti-0.44) and zodl-slipstream 0.6.0
-# (branch michal/slipstream-0.6.0-arti-0.44), each moved to Arti 0.44. Arti 0.43's guard sampler
-# returns no guards while the Tor consensus omits its bandwidth-weights line, so Tor never builds a
-# circuit. Every librustzcash crate in the graph is pinned to the same revision, because they
-# depend on each other by path. Remove these pins once releases of librustzcash and zodl-slipstream
-# ship Arti 0.44 or later.
+# Tor hotfix: librustzcash 0.25.0 (branch michal/zcb-0.25.0-arti-0.44), moved to Arti 0.44, the
+# Arti that zodl-slipstream 0.7.0 uses. Arti 0.43's guard sampler returns no guards while the Tor
+# consensus omits its bandwidth-weights line, so Tor never builds a circuit. Every librustzcash
+# crate in the graph is pinned to the same revision, because they depend on each other by path.
+# Remove these pins once a librustzcash release ships Arti 0.44 or later.
 equihash = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 pczt = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
@@ -272,9 +272,6 @@ zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a
 zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
 zip321 = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-# zodl-slipstream 0.6.0 with zodl-ohttp-client 2.1.0 and the gateway's third-party host lists, from the
-# private repository until those commits are on the public one. It stays on the librustzcash and Arti of the pins above.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal.git", rev = "2d23dd1fabcd4a0183fad171a46813934968df09" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes
