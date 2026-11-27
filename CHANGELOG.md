@@ -12,6 +12,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `OHTTPEndpoints.isProxyAllowlisted(host:network:)` tells whether a host is passed through OHTTP
   on a network, according to the gateway's host list.
+- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
+  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
+  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
+  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
+  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
 
 ## Changed
 
@@ -75,14 +80,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over the app-wide Tor setting, so with migration Tor on and app-wide Tor off it went directly to
   the lightwalletd server, which could link the user's IP to that pool crossing. No caller changes
   are required.
-
-## Added
-
-- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
-  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
-  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
-  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
-  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
 
 ## Checkpoints
 
