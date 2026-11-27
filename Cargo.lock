@@ -9063,7 +9063,8 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream"
 version = "0.7.0"
-source = "git+https://github.com/zodl-inc/slipstream-internal.git?rev=f89dfc70b79c9a41a7cd291c90efb516aa3d5001#f89dfc70b79c9a41a7cd291c90efb516aa3d5001"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0f6099b372517ca2d2021ddb51ab708b174207023333b52e6fbfc139ce2909c"
 dependencies = [
  "arti-client",
  "bytes",
@@ -9119,7 +9120,8 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/zodl-inc/slipstream-internal.git?rev=f89dfc70b79c9a41a7cd291c90efb516aa3d5001#f89dfc70b79c9a41a7cd291c90efb516aa3d5001"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63bcac7954dcad1500be8464182edc6ed1b4a64a1b6dd630bb34bd32e0bdd18e"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",
