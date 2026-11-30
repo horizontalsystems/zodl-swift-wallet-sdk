@@ -6,6 +6,99 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 8.2.0 - 2026-11-27
+
+## Added
+
+- `OHTTPEndpoints.isProxyAllowlisted(host:network:)` tells whether a host is passed through OHTTP
+  on a network, according to the gateway's host list.
+- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
+  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
+  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
+  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
+  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
+
+## Changed
+
+- The OHTTP core is `zodl-ohttp-client` 2.1.0 (see its changelog, sections "2.0.0" to
+  "2.1.0"). Every outer OHTTP request now carries exactly the header list the core gives every
+  client. The sealed POST:
+  `Content-Type: message/ohttp-chunked-req`, `Accept: message/ohttp-chunked-res`,
+  `Accept-Encoding: identity`, `Accept-Language: en`, `User-Agent: zodl-ohttp/1` (and, in a debug
+  build with a trace prefix set, `X-Client-Trace-Id`). The key configuration fetch: `Accept:
+  application/json` (was `application/ohttp-keys`), `Accept-Encoding: identity`, `Accept-Language:
+  en`, `User-Agent: zodl-ohttp/1`, and no longer a trace id. The iOS client then sends the relay
+  the same headers as the Android and Slipstream clients. The Slipstream engine comes from a revision
+  on `zodl-ohttp-client` 2.1.0. Its relay requests carry `User-Agent: zodl-ohttp/1` (was
+  `zodl-slipstream-ohttp/0.1`) and `Accept-Language: en` too.
+- `OHTTPEndpoints.configure(_:)` refuses more relay URLs with `ohttpConfigurationInvalid`
+  (`ZTSRV0009`): a relay on a gateway host, non-ASCII text (write a host in its `xn--` form), an
+  encoded `/` or `\`, an empty path segment (`//`), a `%` not followed by two hex digits, and the
+  same relay spelled two ways for both networks. A gateway host written as a numeric alias of an
+  IPv4 address, and a relay whose host is an IPv6 literal embedding the gateway's IPv4 address, are
+  refused too. Check the shipped configuration. Sealed requests
+  go to the relay URL in its canonical form (one trailing `/` removed, the host in lower case, no
+  `:443`, dot segments resolved).
+- OHTTP error messages no longer quote what a relay or resolver sent: a signed key configuration
+  for the wrong network or key is reported without its network or key id, JSON and DNS TXT parse
+  errors give only their kind and position, and the detail of a relay refusal is at most 120
+  characters of printable ASCII (it was the first 200 bytes). Code matching on those messages must
+  be updated.
+- The passthrough hosts an OHTTP gateway carries (vote and PIR servers reached under their own
+  name) are taken from the gateway's own third-party host list (`zodl-ohttp-client` 2.1.0),
+  starting from one compiled list. The list is fetched only through OHTTP, on the route of the
+  request that needs it (over Tor in Tor mode), is kept in memory, and is forgotten when another
+  configuration is installed. A failed fetch keeps the list held. A host that is not carried is
+  refused with `ohttpUnsupportedHost`, after at most one refresh, and is never reached directly.
+  `makeVotingRoundSession`, `httpRequestOverOHTTP` and `httpStreamOverOHTTP` may first wait for one
+  host-list refresh.
+  A voting session with Tor off leaves out the chain and PIR endpoints the gateway does not carry
+  and is refused only when none of a kind is left. A voting server on a port other than 443, or
+  with an `http://` URL, is refused through OHTTP. See MIGRATING.md.
+- `SynchronizerState.syncStatus` on `SlipstreamSynchronizer`: the progress in
+  `.syncing(progress, _)` now starts at 0 and climbs to 1 during a catch-up of more than 100
+  blocks, where a wallet that was synced when it was last closed used to report 1.0 for the
+  whole catch-up. The value can read 1.0 right after a start (a launch or a return from the
+  background) and then drop once the engine knows how far behind the wallet is. It starts again
+  from 0 for the work that is left when the SDK opens a new engine handle (a launch, a stall
+  recovery, a server switch) or when a resume follows a stop during which more than 100 new
+  blocks arrived (about two hours), and it is no longer monotonic from one catch-up to the
+  next. A restore, an account import and a shorter catch-up report what they did before; a
+  rewind above the recovery height counts as a catch-up. Code that assumes the value never
+  drops must be updated. See MIGRATING.md.
+
+## Removed
+
+- `OHTTPEndpoints.proxyAllowedHosts` is removed. Ask
+  `OHTTPEndpoints.isProxyAllowlisted(host:network:)` instead.
+
+## Fixed
+
+- Transaction resubmission no longer resends ZIP 318 migration transactions (preparations and
+  transfers into the wallet's own account). Only the migration broadcaster sends them, over the
+  migration's own Tor choice. Before, a migration transaction that stayed unmined could be resent
+  over the app-wide Tor setting, so with migration Tor on and app-wide Tor off it went directly to
+  the lightwalletd server, which could link the user's IP to that pool crossing. No caller changes
+  are required.
+
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3570000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3615000.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4620000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4670000.json
+````
+
 # 8.1.1 - 2026-11-19
 
 ## Fixed

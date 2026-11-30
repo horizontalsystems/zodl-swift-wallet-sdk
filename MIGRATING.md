@@ -51,6 +51,20 @@ Other API changes:
 Compiled OHTTP values used to be observable in the binaries; they no longer are, but the values the
 app passes to `configure` are in the app and subject to its own protection.
 
+## OHTTP passthrough hosts come from the gateway's third-party host list
+
+The hosts an OHTTP gateway carries for passthrough are now read from the gateway's own list, not
+from a list compiled into the SDK. Three points change how an app uses them:
+
+- `OHTTPEndpoints.proxyAllowedHosts` is gone. Ask `OHTTPEndpoints.isProxyAllowlisted(host:network:)`
+  instead, which says whether a host is passed through OHTTP on a network.
+- `isProxyAllowlisted(host:)` is false while OHTTP is off for both networks. Otherwise it is true
+  when the gateway of either configured network carries the host. `isProxyAllowlisted(host:network:)`
+  answers for that network's gateway only, and is false while OHTTP is off for it.
+- Pass a predefined server's request to `httpRequestOverOHTTP` even when `proxyURL(for:)` returns
+  nil for it. Treat `ZcashError.ohttpUnsupportedHost` as "this server is not available through
+  OHTTP, try another", never as a reason to connect directly.
+
 ## OHTTP HTTP requirements
 
 Before, custom `Synchronizer` implementations could omit these members. After upgrading,
@@ -142,6 +156,36 @@ let progress = snapshot()
 // After:
 let progress = await snapshot()
 ```
+
+## Slipstream sync progress climbs from 0 during a catch-up
+
+`SynchronizerState.syncStatus` on `SlipstreamSynchronizer` reports `.syncing(progress, _)`.
+During a catch-up of more than 100 blocks (queued scan work while `isRecovering` is false),
+`progress` now starts at 0 and climbs to 1 as the catch-up runs. Before, a wallet that was
+synced when it was last closed reported 1.0 for the whole catch-up.
+
+```swift
+// Before, a week-long catch-up:
+// .syncing(1.0, false) … .syncing(1.0, true), .upToDate
+
+// After:
+// .syncing(1.0, false), .syncing(0.02, false) … .syncing(0.97, true), .upToDate
+```
+
+Two things follow for a client:
+
+- After a start (a launch, or a return from the background) the value can be 1.0 for a moment
+  and then drop to a low number, once the engine has learnt how far behind the wallet is. Do not
+  treat a drop as an error, and do not show 100% while the status is still `.syncing`.
+- Within one catch-up the value never goes down while the synchronizer keeps its engine handle.
+  It starts again from 0 for the work that is left when the SDK opens a new handle (a launch, a
+  stall recovery, `switchTo(endpoint:)`), and when a resume follows a stop during which more
+  than 100 new blocks arrived (about two hours). It is not monotonic from one catch-up to the
+  next.
+
+A restore, an account import, a catch-up of 100 blocks or fewer and `.upToDate` are unchanged.
+A rewind above the restore's recovery height counts as a catch-up.
+No call site needs to change to compile.
 
 ## `TorClient` methods await cold startup
 

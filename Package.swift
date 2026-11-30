@@ -26,12 +26,12 @@ if useLocalFFI {
     sdkDependencies.append(.product(name: "libzcashlc", package: "libzcashlc"))
 } else {
     // Binary target for the Rust FFI library
-    // Updated by Scripts/release.sh during the release process
+    // Updated during release preparation by the SDK release skill
     targets.append(
         .binaryTarget(
             name: "libzcashlc",
-            url: "https://github.com/zodl-inc/zodl-swift-wallet-sdk/releases/download/8.1.1/libzcashlc.xcframework.zip",
-            checksum: "abc0eaa88f30594c0f9683d2d59ee8a111258fbc984883df5887f64fcbcfbc97"
+            url: "https://github.com/zodl-inc/zodl-swift-wallet-sdk/releases/download/8.2.0/libzcashlc.xcframework.zip",
+            checksum: "d7cc68ec5202636368fd9426088cc15b69c1359259a21a839226fdf7b184b02a"
         )
     )
     sdkDependencies.append("libzcashlc")
