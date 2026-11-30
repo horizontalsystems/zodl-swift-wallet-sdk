@@ -6,10 +6,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 8.2.0 - 2026-11-27
+
 ## Added
 
 - `OHTTPEndpoints.isProxyAllowlisted(host:network:)` tells whether a host is passed through OHTTP
   on a network, according to the gateway's host list.
+- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
+  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
+  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
+  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
+  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
 
 ## Changed
 
@@ -74,13 +81,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the lightwalletd server, which could link the user's IP to that pool crossing. No caller changes
   are required.
 
-## Added
+## Checkpoints
 
-- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
-  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
-  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
-  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
-  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3570000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3615000.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4620000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4670000.json
+````
 
 # 8.1.1 - 2026-11-19
 
