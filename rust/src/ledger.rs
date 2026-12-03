@@ -46,6 +46,7 @@ use pczt_ledger::{
     framing::{self, BleFrameSize, Deframer, FramingError},
     limits::{DeviceBounds, DeviceCaps, LimitViolation},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
+    plan::PlanError,
     session::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
         Stage,
@@ -113,6 +114,15 @@ pub enum LedgerErrorKind {
     /// The device SDK refused the frame before the app saw it (`0x6901`). Not a failure: resend the
     /// identical command after the backoff.
     CmdNotAccepted = 11,
+    /// An output records an address as the one the user entered (its ZIP 374 `user_address`), and
+    /// that address is not a Zcash address on the transaction's network or does not contain the
+    /// receiver the output pays. Refused before anything is sent.
+    UserAddressRefused = 12,
+    /// An output cannot be reviewed on the connected app version: it pays another account of the
+    /// seed in a way only a newer app can show, carries an output extension the app does not read,
+    /// or the transaction declares more other accounts than the app accepts. Refused before
+    /// anything is sent.
+    OutputNotReviewable = 13,
 }
 
 /// A classified Ledger failure whose `reason` carries no secret.
@@ -219,29 +229,57 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
+/// The kind of a pre-flight refusal, from the most actionable of its violations: an app too old to
+/// sign at all, then a refused user address, then an output the app version cannot review.
+fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
+    let any = |matches: fn(&LedgerViolation) -> bool| violations.iter().any(matches);
+    if any(|v| {
+        matches!(
+            v,
+            LedgerViolation::Limit(
+                LimitViolation::PcztUnsupported { .. } | LimitViolation::IronwoodUnsupported { .. }
+            )
+        )
+    }) {
+        LedgerErrorKind::AppTooOld
+    } else if any(|v| {
+        matches!(
+            v,
+            LedgerViolation::Plan(PlanError::UserAddressRefused { .. })
+        )
+    }) {
+        LedgerErrorKind::UserAddressRefused
+    } else if any(|v| {
+        matches!(
+            v,
+            LedgerViolation::Limit(
+                LimitViolation::OutputExtensionUnsupported { .. }
+                    | LimitViolation::DeclaredOutputUnreadable { .. }
+                    | LimitViolation::TooManyDeclaredAccounts { .. }
+            )
+        )
+    }) {
+        LedgerErrorKind::OutputNotReviewable
+    } else if any(|v| {
+        matches!(
+            v,
+            LedgerViolation::Plan(PlanError::DeclaredAccountIsSpent { .. })
+        )
+    }) {
+        // The spent account was passed as one of its own siblings.
+        LedgerErrorKind::InvalidInput
+    } else {
+        LedgerErrorKind::TransactionNotSignable
+    }
+}
+
 /// Classifies a signing-session failure. `is_restartable` is the session's own verdict.
 fn session_error(e: &SessionError, is_restartable: bool) -> LedgerError {
     use LedgerErrorKind::*;
     let error = match e {
         SessionError::Parse(_) => LedgerError::invalid_input("the PCZT could not be parsed"),
         SessionError::Validation(violations) => {
-            let too_old = violations.iter().any(|v| {
-                matches!(
-                    v,
-                    LedgerViolation::Limit(
-                        LimitViolation::PcztUnsupported { .. }
-                            | LimitViolation::IronwoodUnsupported { .. }
-                    )
-                )
-            });
-            LedgerError::new(
-                if too_old {
-                    AppTooOld
-                } else {
-                    TransactionNotSignable
-                },
-                e.to_string(),
-            )
+            LedgerError::new(validation_kind(violations), e.to_string())
         }
         SessionError::Shape(_)
         | SessionError::AccountMismatch { .. }
@@ -449,6 +487,10 @@ pub struct FfiLedgerAppVersion {
     pub patch: u8,
     /// Whether this version has the PCZT instructions, and so can sign.
     pub supports_pczt: bool,
+    /// Whether this version reads the user address output extension, and so can show the whole
+    /// unified address a payment was sent to. A version that can sign but does not read it shows
+    /// only the receiver that is paid.
+    pub supports_user_address_extension: bool,
 }
 
 /// Returns the `GET_FIRMWARE_VERSION` command.
@@ -483,6 +525,7 @@ pub unsafe extern "C" fn zcashlc_ledger_parse_app_version(
             minor: version.minor(),
             patch: version.patch(),
             supports_pczt: caps.pczt(),
+            supports_user_address_extension: caps.user_address_extension(),
         })))
     });
     crate::unwrap_exc_or_null(res)

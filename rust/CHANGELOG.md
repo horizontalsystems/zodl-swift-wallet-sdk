@@ -8,6 +8,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LedgerErrorKind` (the `kind` of `FfiLedgerError`) has two new values. `12`
+  (`UserAddressRefused`): an output's recorded user address is not a Zcash address on the
+  transaction's network or does not contain the receiver the output pays. `13`
+  (`OutputNotReviewable`): the connected app version cannot review an output, such as one paying
+  another account of the device that only a newer app can show. `zcashlc_ledger_sign_session_new`
+  reports both before anything is sent.
+
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
   recomputes a vote round id the way the vote chain derives it (Poseidon P128Pow5T3, ConstantLength<8>) and
@@ -637,6 +644,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_ohttp_third_party_free_refresh`: frees a refresh handle that was not ended.
 
 ### Changed
+
+- `FfiLedgerAppVersion` (from `zcashlc_ledger_parse_app_version`) has a new trailing field,
+  `supports_user_address_extension`: whether the app shows the whole unified address a payment was
+  sent to (Zcash app 3.11.0 and later). A caller that reads the struct must be rebuilt against the
+  new header.
 
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are

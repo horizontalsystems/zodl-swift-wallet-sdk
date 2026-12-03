@@ -6,7 +6,21 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- `LedgerAppVersion.supportsUserAddressExtension` tells whether the connected Zcash app shows the whole
+  unified address a payment was sent to (3.11.0 and later), for example to suggest updating the app.
+
 ## Changed
+
+- `ZcashError` and `ZcashErrorCode` have two new cases, both thrown by `Synchronizer.signPCZTWithLedger`
+  before anything is sent to the device and neither restartable: `ledgerUserAddressRefused(_:)`
+  (`ZLEDG0025`) when an output's recorded user address does not contain the receiver it pays, and
+  `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the connected app version cannot review an
+  output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
+  type stops compiling until the new cases are handled. See MIGRATING.md.
+- `LedgerAppVersion` has a new stored property, `supportsUserAddressExtension`. A value encoded by an
+  earlier version decodes it as `false`.
 
 - Ledger signing knows Zcash app 3.10.0 through 3.11.2 and holds each to its own limits: an app from
   3.10.0 accepts change split across several notes. An app newer than 3.11.2 is still held to the
@@ -14,7 +28,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Zcash app from 3.11.0 shows, for each payment, the whole unified address the user entered, which
   the SDK records in the PCZT. `Synchronizer.signPCZTWithLedger` now checks that address first: when
   it is not a Zcash address on the transaction's network, or does not contain the receiver the output
-  pays, the ceremony throws `ZcashError.ledgerTransactionNotSignable` before anything is sent.
+  pays, the ceremony throws `ZcashError.ledgerUserAddressRefused` before anything is sent.
 
 ## Fixed
 

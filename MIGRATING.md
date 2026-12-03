@@ -1,5 +1,22 @@
 # Migrating from previous versions to _Unreleased_
 
+## Ledger signing refusals
+
+`Synchronizer.signPCZTWithLedger` reports two refusals that were `ledgerTransactionNotSignable` or
+unknown before. Handle them where you switch over `ZcashError`:
+
+```swift
+switch error {
+case .ledgerUserAddressRefused:
+    // The address recorded for a payment does not contain the receiver it pays: rebuild the
+    // transaction. Retrying the same PCZT fails the same way.
+case .ledgerOutputNotReviewable:
+    // The Zcash app on the device cannot review an output: suggest updating the app.
+default:
+    ...
+}
+```
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now

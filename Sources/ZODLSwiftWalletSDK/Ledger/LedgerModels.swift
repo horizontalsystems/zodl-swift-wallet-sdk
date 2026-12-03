@@ -67,8 +67,36 @@ public struct LedgerAppVersion: Equatable, Hashable, Codable, Sendable, CustomSt
     /// needs 3.9.0. The signing session applies both rules.
     public let supportsPczt: Bool
 
+    /// Whether this version shows the whole unified address a payment was sent to when it reviews a
+    /// transaction (Zcash app 3.11.0 and later). A version that can sign but returns `false` here shows
+    /// only the receiver that is paid; updating the Zcash app on the device lets it show the address
+    /// the user entered.
+    public let supportsUserAddressExtension: Bool
+
     public var description: String {
         "\(major).\(minor).\(patch)"
+    }
+}
+
+extension LedgerAppVersion {
+    private enum CodingKeys: String, CodingKey {
+        case major
+        case minor
+        case patch
+        case supportsPczt
+        case supportsUserAddressExtension
+    }
+
+    /// Decodes a version. A value encoded without ``supportsUserAddressExtension`` decodes it as
+    /// `false`; read the version from the device again for an accurate answer.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.major = try container.decode(UInt8.self, forKey: .major)
+        self.minor = try container.decode(UInt8.self, forKey: .minor)
+        self.patch = try container.decode(UInt8.self, forKey: .patch)
+        self.supportsPczt = try container.decode(Bool.self, forKey: .supportsPczt)
+        self.supportsUserAddressExtension =
+            try container.decodeIfPresent(Bool.self, forKey: .supportsUserAddressExtension) ?? false
     }
 }
 

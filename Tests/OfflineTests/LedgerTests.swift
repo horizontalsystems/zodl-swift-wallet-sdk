@@ -840,6 +840,42 @@ final class LedgerErrorMappingTests: XCTestCase {
         XCTAssertEqual(budgetExhausted.ledgerIsRestartable, true)
     }
 
+    func testOutputExtensionRefusalsHaveTheirOwnErrorsAndAreNotRestartable() {
+        XCTAssertEqual(LedgerFFIError.Kind(rawValue: 12), .userAddressRefused)
+        XCTAssertEqual(LedgerFFIError.Kind(rawValue: 13), .outputNotReviewable)
+
+        let userAddress = LedgerFFIError(kind: .userAddressRefused, statusWord: nil, isTransient: false, isRestartable: false, reason: "mismatch")
+            .zcashError
+        guard case let .ledgerUserAddressRefused(reason) = userAddress else {
+            return XCTFail("Unexpected error \(userAddress.code)")
+        }
+        XCTAssertEqual(reason, "mismatch")
+        XCTAssertEqual(userAddress.code, .ledgerUserAddressRefused)
+        XCTAssertEqual(userAddress.ledgerIsRestartable, false)
+
+        let notReviewable = LedgerFFIError(kind: .outputNotReviewable, statusWord: nil, isTransient: false, isRestartable: false, reason: "old app")
+            .zcashError
+        guard case let .ledgerOutputNotReviewable(notReviewableReason) = notReviewable else {
+            return XCTFail("Unexpected error \(notReviewable.code)")
+        }
+        XCTAssertEqual(notReviewableReason, "old app")
+        XCTAssertEqual(notReviewable.code, .ledgerOutputNotReviewable)
+        XCTAssertEqual(notReviewable.ledgerIsRestartable, false)
+    }
+
+    func testAnAppVersionEncodedWithoutTheUserAddressFlagDecodesItAsFalse() throws {
+        let legacy = Data(#"{"major":3,"minor":11,"patch":2,"supportsPczt":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(LedgerAppVersion.self, from: legacy)
+        XCTAssertEqual(decoded.description, "3.11.2")
+        XCTAssertTrue(decoded.supportsPczt)
+        XCTAssertFalse(decoded.supportsUserAddressExtension)
+
+        let parsed = try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(3, 11, 0))
+        XCTAssertTrue(parsed.supportsUserAddressExtension)
+        XCTAssertEqual(try JSONDecoder().decode(LedgerAppVersion.self, from: JSONEncoder().encode(parsed)), parsed)
+        XCTAssertFalse(try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(3, 10, 0)).supportsUserAddressExtension)
+    }
+
     /// `connect(to:)` displacing a live connection with this error cannot be exercised here: it
     /// needs a real `CBPeripheral`, which only CoreBluetooth can hand out. This covers the error
     /// value itself instead.

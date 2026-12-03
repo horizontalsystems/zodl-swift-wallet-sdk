@@ -1194,3 +1194,110 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt() {
         &Some(signature)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Output extensions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_app_version_reports_whether_the_app_reads_the_user_address_extension() {
+    let reads = |major, minor, patch| {
+        let reply = firmware_version_reply(major, minor, patch);
+        let version = unsafe { zcashlc_ledger_parse_app_version(reply.as_ptr(), reply.len()) };
+        assert!(!version.is_null());
+        let reads = unsafe { (*version).supports_user_address_extension };
+        unsafe { zcashlc_ledger_free_app_version(version) };
+        reads
+    };
+    assert!(!reads(3, 9, 4));
+    assert!(!reads(3, 10, 0));
+    assert!(reads(3, 11, 0));
+    assert!(reads(3, 11, 2));
+}
+
+#[test]
+fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
+    use pczt_ledger::{limits::Section, plan::UserAddressRefusal};
+
+    let kind = |violations: Vec<LedgerViolation>| {
+        session_error(&SessionError::Validation(violations), false).kind()
+    };
+
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::Orchard,
+            index: 0,
+            reason: UserAddressRefusal::MissingPaidReceiver,
+        })]),
+        LedgerErrorKind::UserAddressRefused
+    );
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::TransparentOutput,
+            index: 1,
+            reason: UserAddressRefusal::NotAnAddress,
+        })]),
+        LedgerErrorKind::UserAddressRefused
+    );
+
+    for violation in [
+        LimitViolation::OutputExtensionUnsupported {
+            section: Section::Orchard,
+            index: 0,
+            tag: pczt_ledger::apdu::encode::OUTPUT_EXTENSION_USER_ADDRESS,
+            version: (3, 10, 0),
+        },
+        LimitViolation::DeclaredOutputUnreadable {
+            section: Section::Orchard,
+            index: 0,
+        },
+        LimitViolation::TooManyDeclaredAccounts { got: 5, max: 4 },
+    ] {
+        assert_eq!(
+            kind(vec![LedgerViolation::Limit(violation)]),
+            LedgerErrorKind::OutputNotReviewable
+        );
+    }
+
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(
+            PlanError::DeclaredAccountIsSpent {
+                section: Section::Orchard,
+                index: 0,
+                account: 0,
+            }
+        )]),
+        LedgerErrorKind::InvalidInput
+    );
+
+    // An app too old to sign at all outranks an output it could not review.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::DeclaredOutputUnreadable {
+                section: Section::Orchard,
+                index: 0,
+            }),
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+        ]),
+        LedgerErrorKind::AppTooOld
+    );
+
+    assert_eq!(
+        kind(vec![LedgerViolation::SaplingPresent]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+
+    // The reason names the output and the rule, never the address.
+    let error = session_error(
+        &SessionError::Validation(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::Orchard,
+            index: 2,
+            reason: UserAddressRefusal::MissingPaidReceiver,
+        })]),
+        false,
+    );
+    assert!(error.to_string().contains("does not contain the receiver"));
+}
