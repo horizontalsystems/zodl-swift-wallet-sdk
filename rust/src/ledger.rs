@@ -230,18 +230,42 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
-/// The kind of a pre-flight refusal, from the most actionable of its violations: an app too old to
-/// sign at all, then a refused user address, then an output the app version cannot review.
+/// Whether a violation goes away on a newer app: the PCZT instructions, the Ironwood pool, or an
+/// app that hashes memos (before v3.9.4).
+fn is_app_age(violation: &LedgerViolation) -> bool {
+    matches!(
+        violation,
+        LedgerViolation::Limit(
+            LimitViolation::PcztUnsupported { .. }
+                | LimitViolation::IronwoodUnsupported { .. }
+                | LimitViolation::HashedMemoUnsupported { .. }
+        )
+    )
+}
+
+/// Whether a violation is an output the connected app version cannot review.
+fn is_output_not_reviewable(violation: &LedgerViolation) -> bool {
+    matches!(
+        violation,
+        LedgerViolation::Limit(
+            LimitViolation::OutputExtensionUnsupported { .. }
+                | LimitViolation::DeclaredOutputUnreadable { .. }
+                | LimitViolation::TooManyDeclaredAccounts { .. }
+        )
+    )
+}
+
+/// The kind of a pre-flight refusal. An app too old to sign only when updating the app would clear
+/// every violation (each is an age or an unreviewable-output violation, and one is an age
+/// violation); otherwise a refused user address, then an output the app version cannot review, then
+/// the spent account declared as its own sibling, and finally a transaction no app can sign.
 fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
     let any = |matches: fn(&LedgerViolation) -> bool| violations.iter().any(matches);
-    if any(|v| {
-        matches!(
-            v,
-            LedgerViolation::Limit(
-                LimitViolation::PcztUnsupported { .. } | LimitViolation::IronwoodUnsupported { .. }
-            )
-        )
-    }) {
+    if any(is_app_age)
+        && violations
+            .iter()
+            .all(|violation| is_app_age(violation) || is_output_not_reviewable(violation))
+    {
         LedgerErrorKind::AppTooOld
     } else if any(|v| {
         matches!(
@@ -250,16 +274,7 @@ fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
         )
     }) {
         LedgerErrorKind::UserAddressRefused
-    } else if any(|v| {
-        matches!(
-            v,
-            LedgerViolation::Limit(
-                LimitViolation::OutputExtensionUnsupported { .. }
-                    | LimitViolation::DeclaredOutputUnreadable { .. }
-                    | LimitViolation::TooManyDeclaredAccounts { .. }
-            )
-        )
-    }) {
+    } else if any(is_output_not_reviewable) {
         LedgerErrorKind::OutputNotReviewable
     } else if any(|v| {
         matches!(

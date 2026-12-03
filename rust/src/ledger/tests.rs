@@ -1532,7 +1532,8 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
         LedgerErrorKind::InvalidInput
     );
 
-    // An app too old to sign at all outranks an output it could not review.
+    // An app too old to sign at all outranks an output it could not review: updating the app
+    // clears both.
     assert_eq!(
         kind(vec![
             LedgerViolation::Limit(LimitViolation::DeclaredOutputUnreadable {
@@ -1545,6 +1546,45 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
             }),
         ]),
         LedgerErrorKind::AppTooOld
+    );
+
+    // An app that hashes memos is too old as well.
+    assert_eq!(
+        kind(vec![LedgerViolation::Limit(
+            LimitViolation::HashedMemoUnsupported {
+                section: Section::Orchard,
+                index: 0,
+            }
+        )]),
+        LedgerErrorKind::AppTooOld
+    );
+
+    // A refused user address is not hidden behind an update: a newer app refuses it too.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+            LedgerViolation::Plan(PlanError::UserAddressRefused {
+                section: Section::Orchard,
+                index: 0,
+                reason: UserAddressRefusal::MissingPaidReceiver,
+            }),
+        ]),
+        LedgerErrorKind::UserAddressRefused
+    );
+
+    // Neither is a violation no update clears.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+            LedgerViolation::SaplingPresent,
+        ]),
+        LedgerErrorKind::TransactionNotSignable
     );
 
     assert_eq!(

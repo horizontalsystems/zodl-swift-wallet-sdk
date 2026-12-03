@@ -27,6 +27,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the connected app version cannot review an
   output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
   type stops compiling until the new cases are handled. See MIGRATING.md.
+- `Synchronizer.signPCZTWithLedger` throws `ZcashError.ledgerAppTooOld` only when updating the Zcash
+  app would clear every reason the transaction is refused. That now includes a memo an app before
+  3.9.4 would review as a wrong digest, which was `ledgerTransactionNotSignable`. A transaction also
+  refused for a reason a newer app keeps, such as a refused user address, throws that reason's error
+  instead.
 - The `Synchronizer` protocol requirement is now
   `signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`. The old signature is
   a protocol extension method that forwards with no sibling accounts. A conformer that implements the
