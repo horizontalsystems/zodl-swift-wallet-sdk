@@ -6,6 +6,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Fixed
+
+- Ledger devices running Zcash app 3.10.0 or newer can sign again. A signing session for an app newer
+  than the Ledger engine knows is held to the strictest limits every known app honours, instead of being refused.
+
 # 8.2.0 - 2026-11-27
 
 ## Added

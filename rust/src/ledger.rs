@@ -44,7 +44,7 @@ use pczt::{Pczt, roles::updater::Updater};
 use pczt_ledger::{
     apdu::{Deadline, StatusWord},
     framing::{self, BleFrameSize, Deframer, FramingError},
-    limits::{DeviceCaps, LimitViolation},
+    limits::{DeviceBounds, DeviceCaps, LimitViolation},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
     session::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
@@ -1372,7 +1372,10 @@ pub(crate) fn build_session(
         zcash_client_backend::data_api::wallet::redact_pczt_for_signer(&pczt, SignerView::Full);
     let change = transparent_change(&pczt, &inputs, lookup)?;
 
+    // An app newer than the engine's firmware pin is held to the strictest bounds every known app
+    // honours, so it is never sent more than any known app accepts.
     let params = SessionParams::new(inputs.network, inputs.device, inputs.zip32_account)
+        .with_unknown_version_bounds(Some(DeviceBounds::MOST_RESTRICTIVE))
         .with_seed_fingerprint(inputs.seed_fingerprint)
         .with_change(change)
         .with_viewing_keys(Some(AccountViewingKeys::from_orchard_fvk(orchard_fvk)))

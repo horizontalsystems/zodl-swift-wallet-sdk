@@ -982,6 +982,26 @@ fn a_session_is_refused_for_an_app_that_predates_pczt_signing() {
     );
 }
 
+/// Ledger apps newer than the engine's firmware pin (3.10.0 to 3.11.2 shipped after it) still get a
+/// session: they are held to the strictest bounds every known app honours instead of being refused
+/// as an unknown version.
+#[test]
+fn a_session_is_built_for_an_app_newer_than_the_engines_firmware_pin() {
+    let wallet = Wallet::new();
+    for version in [(3, 10, 0), (3, 11, 0), (3, 11, 1), (3, 11, 2)] {
+        let result = build_session(
+            transparent_only_pczt(&wallet),
+            wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
+            &|address| wallet.lookup(address),
+        );
+        assert!(
+            result.is_ok(),
+            "app {version:?} is refused: {:?}",
+            result.err().map(|e| e.kind())
+        );
+    }
+}
+
 #[test]
 fn a_session_is_refused_for_a_transaction_the_device_cannot_sign() {
     // Without the wallet's address metadata the input gets no derivation, and the device would
