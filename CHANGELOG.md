@@ -6,17 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
-# 8.2.0 - 2026-11-27
-
 ## Added
 
-- `OHTTPEndpoints.isProxyAllowlisted(host:network:)` tells whether a host is passed through OHTTP
-  on a network, according to the gateway's host list.
-- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
-  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
-  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
-  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
-  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
 - Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
   URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
   each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
@@ -31,7 +22,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list order, and only then from DNS. The relays of a list share the key-fetch time: the first gets
   half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request
   is never sent twice, to the same relay or another.
-
 - OHTTP relay weights (`zodl-ohttp-client` 2.5.0 and later): `OHTTPNetworkConfiguration` takes an optional
   `relayWeightsPublicKey` (default `""`), the key the gateway's relay weights block (carried in the
   signed key configuration) is signed with. With a key, a valid block sets the shares of the
@@ -44,10 +34,34 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
-- The OHTTP core is `zodl-ohttp-client` 2.6.0 (relay weights, see Added; a relay weights key of the
-  other network is refused naming `relay_weights_pubkey`; no other change).
-- The OHTTP core is `zodl-ohttp-client` 2.4.0 (see its changelog, sections "2.0.0" to
-  "2.4.0"). Every outer OHTTP request now carries exactly the header list the core gives every
+- The OHTTP core is `zodl-ohttp-client` 2.6.0 (was 2.1.0; see its changelog, sections "2.2.0"
+  to "2.6.0"): relay lists and relay weights (see Added), and a relay weights key of the other
+  network is refused naming `relay_weights_pubkey`.
+- The detail of an OHTTP relay refusal in an error message is the size of its body
+  (`<N bytes>`), never its text (it was at most 120 characters of printable ASCII). Code matching
+  on those messages must be updated.
+- An OHTTP request answered with an outer `400` or `422` is no longer sealed afresh and sent once
+  more: it fails with that status (`httpStatusError`), and the cached key configuration is dropped so
+  that the next request fetches it afresh. An outer status does not prove that the request did not
+  run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
+  the old key may fail once; retry it at the call site only where sending it twice is harmless.
+
+# 8.2.0 - 2026-11-27
+
+## Added
+
+- `OHTTPEndpoints.isProxyAllowlisted(host:network:)` tells whether a host is passed through OHTTP
+  on a network, according to the gateway's host list.
+- `VotingRustBackend.deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`
+  recomputes a vote round id the way the vote chain derives it (Poseidon over the round's creation height,
+  snapshot blockhash, proposals hash, vote end time and the two tree roots) and returns the 32-byte id. A wallet
+  compares it with the round id a vote server reported, so a server cannot show different ballot content under a
+  signed round id. Throws when an argument is not 32 bytes or a root is not a canonical Pallas field element.
+
+## Changed
+
+- The OHTTP core is `zodl-ohttp-client` 2.1.0 (see its changelog, sections "2.0.0" to
+  "2.1.0"). Every outer OHTTP request now carries exactly the header list the core gives every
   client. The sealed POST:
   `Content-Type: message/ohttp-chunked-req`, `Accept: message/ohttp-chunked-res`,
   `Accept-Encoding: identity`, `Accept-Language: en`, `User-Agent: zodl-ohttp/1` (and, in a debug
@@ -67,14 +81,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `:443`, dot segments resolved).
 - OHTTP error messages no longer quote what a relay or resolver sent: a signed key configuration
   for the wrong network or key is reported without its network or key id, JSON and DNS TXT parse
-  errors give only their kind and position, and the detail of a relay refusal is the size of its
-  body (`<N bytes>`), never its text (it was the first 200 bytes). Code matching on those messages
-  must be updated.
-- An OHTTP request answered with an outer `400` or `422` is no longer sealed afresh and sent once
-  more: it fails with that status (`httpStatusError`), and the cached key configuration is dropped so
-  that the next request fetches it afresh. An outer status does not prove that the request did not
-  run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
-  the old key may fail once; retry it at the call site only where sending it twice is harmless.
+  errors give only their kind and position, and the detail of a relay refusal is at most 120
+  characters of printable ASCII (it was the first 200 bytes). Code matching on those messages must
+  be updated.
 - The passthrough hosts an OHTTP gateway carries (vote and PIR servers reached under their own
   name) are taken from the gateway's own third-party host list (`zodl-ohttp-client` 2.1.0),
   starting from one compiled list. The list is fetched only through OHTTP, on the route of the
