@@ -6,6 +6,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Changed
+
+- Ledger signing knows Zcash app 3.10.0 through 3.11.2 and holds each to its own limits: an app from
+  3.10.0 accepts change split across several notes. An app newer than 3.11.2 is still held to the
+  strictest limits every known app honours.
+- A Zcash app from 3.11.0 shows, for each payment, the whole unified address the user entered, which
+  the SDK records in the PCZT. `Synchronizer.signPCZTWithLedger` now checks that address first: when
+  it is not a Zcash address on the transaction's network, or does not contain the receiver the output
+  pays, the ceremony throws `ZcashError.ledgerTransactionNotSignable` before anything is sent.
+
 ## Fixed
 
 - Ledger devices running Zcash app 3.10.0 or newer can sign again. A signing session for an app newer

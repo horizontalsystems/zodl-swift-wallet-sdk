@@ -4035,8 +4035,7 @@ dependencies = [
 [[package]]
 name = "pczt_ledger"
 version = "0.1.0-pre.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5adc409f38b5c0d20cf0e16d8b573ecc42c49323149fc7c9840c102109d0a23a"
+source = "git+https://github.com/zodl-inc/pczt-ledger?rev=ed44d28d5170b6a866a8e48da453253385de8f76#ed44d28d5170b6a866a8e48da453253385de8f76"
 dependencies = [
  "blake2b_simd",
  "ff 0.14.0",
