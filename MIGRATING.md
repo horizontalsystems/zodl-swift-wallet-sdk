@@ -1,5 +1,38 @@
 # Migrating from previous versions to _Unreleased_
 
+## Ledger signing with sibling accounts
+
+`Synchronizer`'s Ledger signing requirement gained a `siblingAccounts` parameter. Callers need no
+change. A type conforming to `Synchronizer` (a mock, a wrapper) implements the new signature:
+
+```swift
+// Before
+func signPCZTWithLedger(
+    pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding,
+    transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?
+) async throws -> Pczt
+
+// After
+func signPCZTWithLedger(
+    pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding,
+    siblingAccounts: [LedgerSiblingAccount],
+    transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?
+) async throws -> Pczt
+```
+
+To have the device show payments between accounts of one Ledger as accounts, pass the wallet's other
+accounts paired with the same device:
+
+```swift
+let siblings = ledgerAccounts
+    .filter { $0.binding.deviceIdentity == binding.deviceIdentity }
+    .map { LedgerSiblingAccount(accountUUID: $0.uuid, binding: $0.binding) }
+let signed = try await synchronizer.signPCZTWithLedger(
+    pczt: pczt, accountUUID: account, binding: binding,
+    siblingAccounts: siblings, transport: transport, progress: nil
+)
+```
+
 ## Ledger signing refusals
 
 `Synchronizer.signPCZTWithLedger` reports two refusals that were `ledgerTransactionNotSignable` or

@@ -52,7 +52,7 @@ use pczt_ledger::{
         Stage,
     },
     shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, TRANSPARENT_INTERNAL_SCOPE},
-    viewing::{AccountViewingKeys, TransparentAccountKey},
+    viewing::{AccountViewingKeys, OtherAccount, TransparentAccountKey},
 };
 use tracing::debug;
 use transparent::{
@@ -61,6 +61,7 @@ use transparent::{
 };
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{Account as _, WalletRead, wallet::SignerView};
+use zcash_client_sqlite::AccountUuid;
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::Zeroize;
@@ -1231,6 +1232,108 @@ pub(crate) struct SessionInputs {
     pub(crate) orchard_fvk: Option<orchard::keys::FullViewingKey>,
     pub(crate) transparent_key: Option<AccountPubKey>,
     pub(crate) caps: DeviceCaps,
+    /// The device's other accounts an output may pay, declared to an app that reads the
+    /// destination-account extension so that it shows such an output as the account.
+    pub(crate) other_accounts: Vec<OtherAccount>,
+}
+
+/// Another account of the signing account's Ledger, which an output of the transaction may pay.
+#[repr(C)]
+pub struct FfiLedgerSiblingAccount {
+    /// The 16-byte uuid of the account in the wallet.
+    pub account_uuid: [u8; 16],
+    /// The ZIP 32 account index stored when the account was paired.
+    pub zip32_account_index: u32,
+}
+
+/// What the wallet holds for a sibling account.
+pub(crate) struct SiblingKeys {
+    pub(crate) ufvk: Option<UnifiedFullViewingKey>,
+    /// The account's ZIP 32 index, when the wallet knows its derivation. A Ledger account imported
+    /// by viewing key has none.
+    pub(crate) derivation_index: Option<AccountId>,
+}
+
+/// The wallet's knowledge of an account by its uuid: `None` when the wallet has no such account.
+pub(crate) type SiblingLookup<'a> =
+    dyn Fn(AccountUuid) -> Result<Option<SiblingKeys>, LedgerError> + 'a;
+
+/// The other accounts of the signing account's device, as the session declares them.
+///
+/// `siblings` lists `(uuid, paired ZIP 32 index)` pairs. The signing account itself is skipped when
+/// listed. Every other entry must be an account of the wallet, at an index other than the signing
+/// account's, whose viewing key has an Orchard item, at an index the device accepts as a
+/// destination; anything else is refused rather than left out, so that the caller learns its list
+/// is wrong. No error repeats a key or a uuid; an entry is named by its position in `siblings`.
+pub(crate) fn other_accounts(
+    signing_account: AccountUuid,
+    signing_index: AccountId,
+    siblings: &[(AccountUuid, u32)],
+    lookup: &SiblingLookup<'_>,
+) -> Result<Vec<OtherAccount>, LedgerError> {
+    let mut accounts = Vec::with_capacity(siblings.len());
+    for (position, &(uuid, index)) in siblings.iter().enumerate() {
+        if uuid == signing_account {
+            continue;
+        }
+        let refused =
+            |what: &str| LedgerError::invalid_input(format!("sibling account {position} {what}"));
+        let index = AccountId::try_from(index)
+            .map_err(|_| refused("has a ZIP 32 account index that is not below 2^31"))?;
+        if index == signing_index {
+            return Err(refused(
+                "has the ZIP 32 account index of the account being spent",
+            ));
+        }
+        let keys = lookup(uuid)?.ok_or_else(|| refused("is not in this wallet"))?;
+        if let Some(derivation_index) = keys.derivation_index
+            && derivation_index != index
+        {
+            return Err(refused(
+                "was paired at another ZIP 32 index than the account's own",
+            ));
+        }
+        let ufvk = keys
+            .ufvk
+            .ok_or_else(|| refused("has no unified full viewing key"))?;
+        let fvk = ufvk
+            .orchard()
+            .cloned()
+            .ok_or_else(|| refused("has a viewing key with no Orchard component"))?;
+        let account = OtherAccount::new(index, fvk)
+            .map_err(|e| refused(&format!("cannot be declared to the device: {e}")))?;
+        accounts.push(account);
+    }
+    Ok(accounts)
+}
+
+/// The `(uuid, index)` pairs a sibling array passed across the FFI names.
+///
+/// # Safety
+///
+/// When `len > 0`, `ptr` must be non-null and valid for reads of `len` consecutive
+/// [`FfiLedgerSiblingAccount`] values for the duration of the call.
+unsafe fn sibling_pairs(
+    ptr: *const FfiLedgerSiblingAccount,
+    len: usize,
+) -> Result<Vec<(AccountUuid, u32)>, LedgerError> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    if ptr.is_null() {
+        return Err(LedgerError::internal(
+            "a null sibling account array was passed with a nonzero length",
+        ));
+    }
+    Ok(unsafe { slice::from_raw_parts(ptr, len) }
+        .iter()
+        .map(|sibling| {
+            (
+                AccountUuid::from_uuid(uuid::Uuid::from_bytes(sibling.account_uuid)),
+                sibling.zip32_account_index,
+            )
+        })
+        .collect())
 }
 
 /// The wallet's knowledge of one transparent address of the account: `Some((scope, index))` when
@@ -1421,7 +1524,10 @@ pub(crate) fn build_session(
         .with_unknown_version_bounds(Some(DeviceBounds::MOST_RESTRICTIVE))
         .with_seed_fingerprint(inputs.seed_fingerprint)
         .with_change(change)
-        .with_viewing_keys(Some(AccountViewingKeys::from_orchard_fvk(orchard_fvk)))
+        .with_viewing_keys(Some(
+            AccountViewingKeys::from_orchard_fvk(orchard_fvk)
+                .with_other_accounts(inputs.other_accounts.clone()),
+        ))
         .with_transparent_account_key(
             inputs
                 .transparent_key
@@ -1458,6 +1564,12 @@ pub(crate) fn build_session(
 /// - `firmware_reply`/`firmware_reply_len`: the connected device's `GET_FIRMWARE_VERSION` reply.
 ///   The session re-reads the version before streaming and refuses a device that answers
 ///   differently.
+/// - `siblings`/`siblings_len`: the wallet's other accounts of the same device, each by uuid and
+///   the ZIP 32 index stored when it was paired. An output paying one of them is shown on an app
+///   from v3.10.0 as that account rather than as an address. The signing account is skipped when
+///   listed. An entry that is not an account of the wallet, has the signing account's index, has
+///   no Orchard viewing key, or has an index above 100 is refused with
+///   [`LedgerErrorKind::InvalidInput`].
 ///
 /// Returns null with the last error set when the account cannot be used or the transaction cannot
 /// be signed by the device; nothing is sent in that case.
@@ -1470,6 +1582,8 @@ pub(crate) fn build_session(
 /// - `device_identity` must be a non-null pointer to a null-terminated string.
 /// - `firmware_reply` must be valid for reads for `firmware_reply_len` bytes (or
 ///   `firmware_reply_len` must be zero).
+/// - `siblings` must be valid for reads of `siblings_len` consecutive [`FfiLedgerSiblingAccount`]
+///   values (or `siblings_len` must be zero).
 /// - None of the memory may be mutated for the duration of the call.
 /// - Call [`zcashlc_ledger_free_sign_session`] to free the returned handle.
 #[unsafe(no_mangle)]
@@ -1485,6 +1599,8 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
     zip32_account_index: u32,
     firmware_reply: *const u8,
     firmware_reply_len: usize,
+    siblings: *const FfiLedgerSiblingAccount,
+    siblings_len: usize,
 ) -> *mut FfiLedgerSignSession {
     let res = catch_panic(|| {
         let network_params = parse_network(network_id)?;
@@ -1513,6 +1629,19 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             .into());
         }
 
+        let siblings = unsafe { sibling_pairs(siblings, siblings_len)? };
+        let sibling_lookup = |uuid: AccountUuid| {
+            let account = db_data.get_account(uuid).map_err(|_| {
+                LedgerError::internal("the wallet database could not load a sibling account")
+            })?;
+            Ok(account.map(|account| SiblingKeys {
+                ufvk: account.ufvk().cloned(),
+                derivation_index: account.source().key_derivation().map(|d| d.account_index()),
+            }))
+        };
+        let other_accounts =
+            other_accounts(account_uuid, zip32_account, &siblings, &sibling_lookup)?;
+
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
         let pczt = Pczt::parse(pczt_bytes)
             .map_err(|_| LedgerError::invalid_input("the PCZT could not be parsed"))?;
@@ -1525,6 +1654,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             orchard_fvk: ufvk.orchard().cloned(),
             transparent_key: ufvk.transparent().cloned(),
             caps,
+            other_accounts,
         };
         let lookup = |address: &TransparentAddress| {
             db_data

@@ -8,6 +8,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FfiLedgerSiblingAccount { uint8_t account_uuid[16]; uint32_t zip32_account_index; }` names another
+  account of the wallet paired with the same Ledger device, for `zcashlc_ledger_sign_session_new`.
+
 - `LedgerErrorKind` (the `kind` of `FfiLedgerError`) has two new values. `12`
   (`UserAddressRefused`): an output's recorded user address is not a Zcash address on the
   transaction's network or does not contain the receiver the output pays. `13`
@@ -644,6 +647,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_ohttp_third_party_free_refresh`: frees a refresh handle that was not ended.
 
 ### Changed
+
+- `zcashlc_ledger_sign_session_new` takes two more trailing arguments, `const FfiLedgerSiblingAccount
+  *siblings, uintptr_t siblings_len`: the wallet's other accounts of the same device, by uuid and paired
+  ZIP 32 index. An output paying one of them is shown by a Zcash app from 3.10.0 as that account. Pass
+  `NULL, 0` for none. The signing account is skipped when listed; an entry that is not an account of
+  the wallet, has the signing account's index, has no Orchard viewing key, or has an index above 100
+  fails the call with `InvalidInput`. Existing callers must pass the two new arguments.
 
 - `FfiLedgerAppVersion` (from `zcashlc_ledger_parse_app_version`) has a new trailing field,
   `supports_user_address_extension`: whether the app shows the whole unified address a payment was

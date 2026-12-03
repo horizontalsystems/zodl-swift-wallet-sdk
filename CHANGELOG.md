@@ -8,6 +8,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `LedgerSiblingAccount`, and a `siblingAccounts: [LedgerSiblingAccount]` parameter on
+  `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`: the
+  wallet's other accounts paired with the same Ledger device. A Zcash app from 3.10.0 shows an output
+  paying one of them as that account rather than as an address. The signing account is skipped when
+  listed. A sibling paired with another device, not in the wallet, without an Orchard viewing key, or
+  at a ZIP 32 index above 100 makes the call throw `ZcashError.ledgerInvalidInput` before anything is
+  sent. `signPCZTWithLedger(pczt:accountUUID:binding:transport:progress:)` still compiles and passes no
+  sibling accounts.
 - `LedgerAppVersion.supportsUserAddressExtension` tells whether the connected Zcash app shows the whole
   unified address a payment was sent to (3.11.0 and later), for example to suggest updating the app.
 
@@ -19,9 +27,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the connected app version cannot review an
   output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
   type stops compiling until the new cases are handled. See MIGRATING.md.
+- The `Synchronizer` protocol requirement is now
+  `signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`. The old signature is
+  a protocol extension method that forwards with no sibling accounts. A conformer that implements the
+  old signature must implement the new one instead, or calls through the protocol reach the default,
+  which throws. See MIGRATING.md.
 - `LedgerAppVersion` has a new stored property, `supportsUserAddressExtension`. A value encoded by an
   earlier version decodes it as `false`.
-
 - Ledger signing knows Zcash app 3.10.0 through 3.11.2 and holds each to its own limits: an app from
   3.10.0 accepts change split across several notes. An app newer than 3.11.2 is still held to the
   strictest limits every known app honours.

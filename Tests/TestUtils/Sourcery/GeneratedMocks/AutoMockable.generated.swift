@@ -695,6 +695,26 @@ class BroadcasterMock: Broadcaster {
         await releaseForResubmissionTransactionsToClosure!(transactions, endpoints)
     }
 
+    // MARK: - resubmitUnacceptedTransactions
+
+    var resubmitUnacceptedTransactionsThroughTimingCallsCount = 0
+    var resubmitUnacceptedTransactionsThroughTimingCalled: Bool {
+        return resubmitUnacceptedTransactionsThroughTimingCallsCount > 0
+    }
+    var resubmitUnacceptedTransactionsThroughTimingReceivedArguments: (endpoint: LightWalletEndpoint, timing: SubmissionTiming)?
+    var resubmitUnacceptedTransactionsThroughTimingReturnValue: [TransactionSubmissionReport]!
+    var resubmitUnacceptedTransactionsThroughTimingClosure: ((LightWalletEndpoint, SubmissionTiming) async -> [TransactionSubmissionReport])?
+
+    func resubmitUnacceptedTransactions(through endpoint: LightWalletEndpoint, timing: SubmissionTiming) async -> [TransactionSubmissionReport] {
+        resubmitUnacceptedTransactionsThroughTimingCallsCount += 1
+        resubmitUnacceptedTransactionsThroughTimingReceivedArguments = (endpoint: endpoint, timing: timing)
+        if let closure = resubmitUnacceptedTransactionsThroughTimingClosure {
+            return await closure(endpoint, timing)
+        } else {
+            return resubmitUnacceptedTransactionsThroughTimingReturnValue
+        }
+    }
+
 }
 class CompactBlockRepositoryMock: CompactBlockRepository {
 
@@ -2211,25 +2231,25 @@ class SynchronizerMock: Synchronizer {
 
     // MARK: - signPCZTWithLedger
 
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError: Error?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount = 0
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCalled: Bool {
-        return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount > 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError: Error?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount = 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCalled: Bool {
+        return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount > 0
     }
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue: Pczt!
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue: Pczt!
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, [LedgerSiblingAccount], LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
 
-    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
-        if let error = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError {
+    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
+        if let error = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError {
             throw error
         }
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount += 1
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, transport: transport, progress: progress)
-        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure {
-            return try await closure(pczt, accountUUID, binding, transport, progress)
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount += 1
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, siblingAccounts: siblingAccounts, transport: transport, progress: progress)
+        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure {
+            return try await closure(pczt, accountUUID, binding, siblingAccounts, transport, progress)
         } else {
-            return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue
+            return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue
         }
     }
 
@@ -2859,54 +2879,6 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
-    // MARK: - httpRequestOverOHTTP
-
-    var httpRequestOverOHTTPForThrowableError: Error?
-    var httpRequestOverOHTTPForCallsCount = 0
-    var httpRequestOverOHTTPForCalled: Bool {
-        return httpRequestOverOHTTPForCallsCount > 0
-    }
-    var httpRequestOverOHTTPForReceivedArguments: (request: URLRequest, viaTor: Bool)?
-    var httpRequestOverOHTTPForReturnValue: (data: Data, response: HTTPURLResponse)!
-    var httpRequestOverOHTTPForClosure: ((URLRequest, Bool) async throws -> (data: Data, response: HTTPURLResponse))?
-
-    func httpRequestOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> (data: Data, response: HTTPURLResponse) {
-        if let error = httpRequestOverOHTTPForThrowableError {
-            throw error
-        }
-        httpRequestOverOHTTPForCallsCount += 1
-        httpRequestOverOHTTPForReceivedArguments = (request: request, viaTor: viaTor)
-        if let closure = httpRequestOverOHTTPForClosure {
-            return try await closure(request, viaTor)
-        } else {
-            return httpRequestOverOHTTPForReturnValue
-        }
-    }
-
-    // MARK: - httpStreamOverOHTTP
-
-    var httpStreamOverOHTTPForThrowableError: Error?
-    var httpStreamOverOHTTPForCallsCount = 0
-    var httpStreamOverOHTTPForCalled: Bool {
-        return httpStreamOverOHTTPForCallsCount > 0
-    }
-    var httpStreamOverOHTTPForReceivedArguments: (request: URLRequest, viaTor: Bool)?
-    var httpStreamOverOHTTPForReturnValue: OHTTPStreamedResponse!
-    var httpStreamOverOHTTPForClosure: ((URLRequest, Bool) async throws -> OHTTPStreamedResponse)?
-
-    func httpStreamOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> OHTTPStreamedResponse {
-        if let error = httpStreamOverOHTTPForThrowableError {
-            throw error
-        }
-        httpStreamOverOHTTPForCallsCount += 1
-        httpStreamOverOHTTPForReceivedArguments = (request: request, viaTor: viaTor)
-        if let closure = httpStreamOverOHTTPForClosure {
-            return try await closure(request, viaTor)
-        } else {
-            return httpStreamOverOHTTPForReturnValue
-        }
-    }
-
     // MARK: - httpRequestOverTor
 
     var httpRequestOverTorForRetryLimitThrowableError: Error?
@@ -2952,6 +2924,54 @@ class SynchronizerMock: Synchronizer {
             return try await closure(request, retryLimit, timeoutMilliseconds)
         } else {
             return httpGetOverTorForRetryLimitTimeoutMillisecondsReturnValue
+        }
+    }
+
+    // MARK: - httpRequestOverOHTTP
+
+    var httpRequestOverOHTTPForViaTorThrowableError: Error?
+    var httpRequestOverOHTTPForViaTorCallsCount = 0
+    var httpRequestOverOHTTPForViaTorCalled: Bool {
+        return httpRequestOverOHTTPForViaTorCallsCount > 0
+    }
+    var httpRequestOverOHTTPForViaTorReceivedArguments: (request: URLRequest, viaTor: Bool)?
+    var httpRequestOverOHTTPForViaTorReturnValue: (data: Data, response: HTTPURLResponse)!
+    var httpRequestOverOHTTPForViaTorClosure: ((URLRequest, Bool) async throws -> (data: Data, response: HTTPURLResponse))?
+
+    func httpRequestOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> (data: Data, response: HTTPURLResponse) {
+        if let error = httpRequestOverOHTTPForViaTorThrowableError {
+            throw error
+        }
+        httpRequestOverOHTTPForViaTorCallsCount += 1
+        httpRequestOverOHTTPForViaTorReceivedArguments = (request: request, viaTor: viaTor)
+        if let closure = httpRequestOverOHTTPForViaTorClosure {
+            return try await closure(request, viaTor)
+        } else {
+            return httpRequestOverOHTTPForViaTorReturnValue
+        }
+    }
+
+    // MARK: - httpStreamOverOHTTP
+
+    var httpStreamOverOHTTPForViaTorThrowableError: Error?
+    var httpStreamOverOHTTPForViaTorCallsCount = 0
+    var httpStreamOverOHTTPForViaTorCalled: Bool {
+        return httpStreamOverOHTTPForViaTorCallsCount > 0
+    }
+    var httpStreamOverOHTTPForViaTorReceivedArguments: (request: URLRequest, viaTor: Bool)?
+    var httpStreamOverOHTTPForViaTorReturnValue: OHTTPStreamedResponse!
+    var httpStreamOverOHTTPForViaTorClosure: ((URLRequest, Bool) async throws -> OHTTPStreamedResponse)?
+
+    func httpStreamOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> OHTTPStreamedResponse {
+        if let error = httpStreamOverOHTTPForViaTorThrowableError {
+            throw error
+        }
+        httpStreamOverOHTTPForViaTorCallsCount += 1
+        httpStreamOverOHTTPForViaTorReceivedArguments = (request: request, viaTor: viaTor)
+        if let closure = httpStreamOverOHTTPForViaTorClosure {
+            return try await closure(request, viaTor)
+        } else {
+            return httpStreamOverOHTTPForViaTorReturnValue
         }
     }
 
@@ -5579,25 +5599,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createLedgerSignSession
 
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError: Error?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount = 0
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCalled: Bool {
-        return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount > 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError: Error?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount = 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCalled: Bool {
+        return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount > 0
     }
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data)?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue: LedgerSigningSession!
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, Data) async throws -> LedgerSigningSession)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue: LedgerSigningSession!
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, [LedgerSiblingAccount], Data) async throws -> LedgerSigningSession)?
 
-    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data) async throws -> LedgerSigningSession {
-        if let error = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError {
+    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data) async throws -> LedgerSigningSession {
+        if let error = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError {
             throw error
         }
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount += 1
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, firmwareReply: firmwareReply)
-        if let closure = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure {
-            return try await closure(accountUUID, pczt, binding, firmwareReply)
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount += 1
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, siblingAccounts: siblingAccounts, firmwareReply: firmwareReply)
+        if let closure = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure {
+            return try await closure(accountUUID, pczt, binding, siblingAccounts, firmwareReply)
         } else {
-            return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue
+            return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue
         }
     }
 

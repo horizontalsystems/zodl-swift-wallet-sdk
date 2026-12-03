@@ -115,6 +115,24 @@ public struct LedgerAccountBinding: Equatable, Hashable, Codable, Sendable {
     }
 }
 
+/// Another account of the wallet paired with the same Ledger device as the account that signs.
+///
+/// Passed to `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`:
+/// a Zcash app from 3.10.0 shows an output that pays one of these accounts as that account, rather than as
+/// an address.
+public struct LedgerSiblingAccount: Equatable, Hashable {
+    /// The account in the wallet.
+    public let accountUUID: AccountUUID
+
+    /// The binding stored when the account was paired.
+    public let binding: LedgerAccountBinding
+
+    public init(accountUUID: AccountUUID, binding: LedgerAccountBinding) {
+        self.accountUUID = accountUUID
+        self.binding = binding
+    }
+}
+
 /// The result of pairing an account on a Ledger device.
 ///
 /// Import ``ufvk`` with `Synchronizer.importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)`,
