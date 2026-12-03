@@ -49,9 +49,11 @@ struct OHTTPProfileInfo {
 enum OHTTPCompleted {
     /// The sealed answer opened: the backend's response.
     case response(OHTTPResponse)
-    /// The gateway does not know the key configuration: fetch it again, seal the request afresh and post
-    /// once more.
-    case refetchKeyConfig
+    /// An outer 400 or 422: the gateway may not know the key configuration. The cached one is dropped so that
+    /// the next request fetches it afresh; this request fails with `status` and is never posted again, since
+    /// an outer status, which anything between the client and the gateway can write, does not prove that it
+    /// did not run.
+    case refetchKeyConfig(status: Int)
     /// The relay or the gateway refused the request.
     case refused(status: Int, detail: String)
     /// A success status not labelled `message/ohttp-chunked-res`.
@@ -70,7 +72,7 @@ enum OHTTPNative {
     static func configure(mainnet: OHTTPNetworkConfiguration?, testnet: OHTTPNetworkConfiguration?) throws {
         let installed = withNativeConfiguration(of: mainnet) { mainnetConfiguration in
             withNativeConfiguration(of: testnet) { testnetConfiguration in
-                zcashlc_ohttp_configure(mainnetConfiguration, testnetConfiguration)
+                zcashlc_ohttp_configure_v2(mainnetConfiguration, testnetConfiguration)
             }
         }
         guard installed else {
@@ -78,11 +80,11 @@ enum OHTTPNative {
         }
     }
 
-    /// Calls `body` with `network` laid out as `zcashlc_ohttp_configure` takes it, or with null for nil. The
+    /// Calls `body` with `network` laid out as `zcashlc_ohttp_configure_v2` takes it, or with null for nil. The
     /// pointers are valid only during the call.
     private static func withNativeConfiguration<R>(
         of network: OHTTPNetworkConfiguration?,
-        _ body: (UnsafePointer<FfiOhttpNetworkConfigV1>?) -> R
+        _ body: (UnsafePointer<FfiOhttpNetworkConfigV2>?) -> R
     ) -> R {
         guard let network else {
             return body(nil)
@@ -91,25 +93,40 @@ enum OHTTPNative {
         let relayURL = Array(network.relayURL.utf8)
         let keysDNSName = Array(network.keysDNSName.utf8)
         let signingPublicKey = Array(network.signingPublicKey.utf8)
+        let relayWeightsPublicKey = Array(network.relayWeightsPublicKey.utf8)
         return gatewayHost.withUnsafeBufferPointer { gatewayHostBytes in
             relayURL.withUnsafeBufferPointer { relayURLBytes in
                 keysDNSName.withUnsafeBufferPointer { keysDNSNameBytes in
                     signingPublicKey.withUnsafeBufferPointer { signingPublicKeyBytes in
-                        let configuration = FfiOhttpNetworkConfigV1(
-                            gateway_host: gatewayHostBytes.baseAddress,
-                            gateway_host_len: UInt(gatewayHostBytes.count),
-                            relay_url: relayURLBytes.baseAddress,
-                            relay_url_len: UInt(relayURLBytes.count),
-                            keys_dns_name: keysDNSNameBytes.baseAddress,
-                            keys_dns_name_len: UInt(keysDNSNameBytes.count),
-                            signing_pubkey: signingPublicKeyBytes.baseAddress,
-                            signing_pubkey_len: UInt(signingPublicKeyBytes.count)
-                        )
-                        return withUnsafePointer(to: configuration) { body($0) }
+                        relayWeightsPublicKey.withUnsafeBufferPointer { relayWeightsPublicKeyBytes in
+                            let configuration = FfiOhttpNetworkConfigV2(
+                                gateway_host: gatewayHostBytes.baseAddress,
+                                gateway_host_len: UInt(gatewayHostBytes.count),
+                                relay_url: relayURLBytes.baseAddress,
+                                relay_url_len: UInt(relayURLBytes.count),
+                                keys_dns_name: keysDNSNameBytes.baseAddress,
+                                keys_dns_name_len: UInt(keysDNSNameBytes.count),
+                                signing_pubkey: signingPublicKeyBytes.baseAddress,
+                                signing_pubkey_len: UInt(signingPublicKeyBytes.count),
+                                relay_weights_pubkey: relayWeightsPublicKeyBytes.baseAddress,
+                                relay_weights_pubkey_len: UInt(relayWeightsPublicKeyBytes.count)
+                            )
+                            return withUnsafePointer(to: configuration) { body($0) }
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// The id of the relay weights block in force for `network`, or "" for the app's own (equal) shares: no relay
+    /// weights key, no valid block held, or OHTTP off for the network.
+    static func relayWeightsBlockID(for network: NetworkType) -> String {
+        guard let result = zcashlc_ohttp_relay_weights_block_id(network == .testnet) else {
+            return ""
+        }
+        defer { zcashlc_string_free(result) }
+        return String(cString: result)
     }
 
     /// The gateway host the installed configuration has for `network`, or nil when OHTTP is off for it.
@@ -295,6 +312,109 @@ enum OHTTPNative {
         return String(cString: result)
     }
 
+    /// The relay to post ONE request to `gatewayHost` through, or nil if the host is not the gateway of a
+    /// configured network. With a relay list this is a fresh choice on every call, each relay an equal share,
+    /// a relay held out after a reported failure passed over; with one relay, that relay. Use it for one post,
+    /// its `Retry-After` pause and its report only: the key configuration, its cache and the route's health
+    /// belong to the stable ``relayURL(for:)``.
+    static func chooseRelayURL(for gatewayHost: String) -> String? {
+        let host = Array(gatewayHost.utf8)
+        let result: UnsafeMutablePointer<CChar>? = host.withUnsafeBufferPointer { hostBuffer in
+            zcashlc_ohttp_choose_relay_for(hostBuffer.baseAddress, UInt(hostBuffer.count))
+        }
+        guard let result else { return nil }
+        defer { zcashlc_string_free(result) }
+        return String(cString: result)
+    }
+
+    /// The relay for ONE post to `gatewayHost`, as ``chooseRelayURL(for:)``, passing over the relays in `excluded`
+    /// (those the SDK cannot send to now): one of them is never returned, and never takes a probe. With it, the
+    /// choice's probe token (0 for a post that is no probe): keep it with the post and pass it back, unchanged,
+    /// with its report. nil when no relay can take the request now (all excluded, or every one left has its probe
+    /// out): fail it locally, nothing sent.
+    static func chooseRelay(for gatewayHost: String, excluding excluded: [String]) -> (url: String, probe: UInt64)? {
+        let host = Array(gatewayHost.utf8)
+        let list = Array(excluded.joined(separator: "\n").utf8)
+        var probe: UInt64 = 0
+        let result: UnsafeMutablePointer<CChar>? = host.withUnsafeBufferPointer { hostBuffer in
+            list.withUnsafeBufferPointer { listBuffer in
+                zcashlc_ohttp_choose_relay_for_where(
+                    hostBuffer.baseAddress,
+                    UInt(hostBuffer.count),
+                    listBuffer.baseAddress,
+                    UInt(listBuffer.count),
+                    &probe
+                )
+            }
+        }
+        guard let result else { return nil }
+        defer { zcashlc_string_free(result) }
+        return (String(cString: result), probe)
+    }
+
+    /// Every relay the installed configuration has for `gatewayHost`, in configuration order, the stable
+    /// ``relayURL(for:)`` first; empty if the host is not the gateway of a configured network.
+    static func relayURLs(for gatewayHost: String) -> [String] {
+        let host = Array(gatewayHost.utf8)
+        let result: UnsafeMutablePointer<CChar>? = host.withUnsafeBufferPointer { hostBuffer in
+            zcashlc_ohttp_relays_for(hostBuffer.baseAddress, UInt(hostBuffer.count))
+        }
+        guard let result else { return [] }
+        defer { zcashlc_string_free(result) }
+        return String(cString: result).split(separator: "\n").map(String.init)
+    }
+
+    /// The core's relay clock: monotonic nanoseconds, read just before a post is sent and handed back with
+    /// its report (``noteRelayFailure(_:sentAt:probe:)``, ``noteRelaySuccess(_:sentAt:probe:)``).
+    static func relayClockNow() -> UInt64 {
+        zcashlc_ohttp_relay_clock_now()
+    }
+
+    /// Reports that the post sent through `relayURL` at `sentAt` (a ``relayClockNow()`` reading) failed in a
+    /// way another relay may not; the relay is then held out of ``chooseRelayURL(for:)`` for a while where its
+    /// list has another relay. Nothing is resent.
+    static func noteRelayFailure(_ relayURL: String, sentAt: UInt64, probe: UInt64 = 0) {
+        let bytes = Array(relayURL.utf8)
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_failure_of($0.baseAddress, UInt($0.count), sentAt, probe) }
+    }
+
+    /// Reports that the post sent through `relayURL` with the probe token `probe` got the gateway's refusal, delivered
+    /// (``relayStatusAnswered(_:)``): neutral, it ends the relay's probe. Nothing is resent.
+    static func noteRelayAnswered(_ relayURL: String, probe: UInt64) {
+        let bytes = Array(relayURL.utf8)
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_answered_of($0.baseAddress, UInt($0.count), probe) }
+    }
+
+    /// Whether an outer `status` is the gateway's refusal delivered by the relay (400, 409, 413, 415, 422, 426).
+    static func relayStatusAnswered(_ status: Int) -> Bool {
+        guard let status16 = UInt16(exactly: status) else { return false }
+        return zcashlc_ohttp_relay_status_answered(status16)
+    }
+
+    /// Reports that the sealed answer to the post sent through `relayURL` at `sentAt` completed.
+    static func noteRelaySuccess(_ relayURL: String, sentAt: UInt64, probe: UInt64 = 0) {
+        let bytes = Array(relayURL.utf8)
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_success_of($0.baseAddress, UInt($0.count), sentAt, probe) }
+    }
+
+    /// Tells the core's relay selector that `relayURL` asked for a pause of `delay` (a 429's `Retry-After`), so
+    /// that ``chooseRelayURL(for:)`` passes it over while another relay of its list is not paused.
+    static func noteRelayPause(_ relayURL: String, delay: TimeInterval) {
+        let bytes = Array(relayURL.utf8)
+        // NaN, negative and huge delays are clamped before the conversion, which would trap on them; the core caps
+        // a pause at its own maximum anyway.
+        let seconds = delay.isNaN ? 0 : min(max(0, delay), 86_400)
+        let milliseconds = UInt64(seconds * 1000)
+        _ = bytes.withUnsafeBufferPointer { zcashlc_ohttp_note_relay_pause($0.baseAddress, UInt($0.count), milliseconds) }
+    }
+
+    /// Whether an outer `status` counts as the relay's failure (429, 5xx, a redirect, 401, 403, 404, 405, 407,
+    /// 421). The request is not sent again whatever the answer.
+    static func relayStatusFailsOver(_ status: Int) -> Bool {
+        guard let status16 = UInt16(exactly: status) else { return false }
+        return zcashlc_ohttp_relay_status_fails_over(status16)
+    }
+
     static func copyBytes(_ pointer: UnsafeMutablePointer<UInt8>?, _ count: UInt) -> Data {
         guard let pointer, count > 0 else { return Data() }
         return Data(bytes: pointer, count: Int(count))
@@ -364,7 +484,7 @@ final class OHTTPPendingResponse: @unchecked Sendable {
     ///   - status: The outer HTTP status.
     ///   - contentType: The outer `Content-Type`, if any.
     ///   - body: The whole outer body.
-    ///   - attempt: 0 for the first post of a request, 1 for the post after ``OHTTPCompleted/refetchKeyConfig``.
+    ///   - attempt: 0: a request is never posted again after ``OHTTPCompleted/refetchKeyConfig(status:)``.
     func complete(status: Int, contentType: String?, body: Data, attempt: UInt32) throws -> OHTTPCompleted {
         // Nothing has been consumed yet: a throw here leaves the handle to be released by `deinit`.
         guard let status16 = UInt16(exactly: status) else {
@@ -410,7 +530,7 @@ final class OHTTPPendingResponse: @unchecked Sendable {
                 )
             )
         case 1:
-            return .refetchKeyConfig
+            return .refetchKeyConfig(status: Int(outcome.status))
         case 2:
             return .refused(status: Int(outcome.status), detail: Self.detail(outcome.detail))
         case 3:

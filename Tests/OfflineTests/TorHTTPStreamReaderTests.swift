@@ -257,7 +257,7 @@ final class TorCappedErrorBodyClassificationTests: XCTestCase {
         }
     }
 
-    func testA400Or422BodyOfExactly64KiBFetchesTheKeyAgain() async throws {
+    func testA400Or422BodyOfExactly64KiBIsNotSentAgainAndTheNextCallFetchesTheKey() async throws {
         for status in [400, 422] {
             var keyFetches = 0
             var posts = 0
@@ -276,9 +276,18 @@ final class TorCappedErrorBodyClassificationTests: XCTestCase {
                     }
                 )
             }
+            do {
+                _ = try await transport.stream(request: OHTTPTestSupport.simpleRequest, timeoutMS: 5000)
+                XCTFail("status \(status) must fail")
+            } catch OHTTPError.httpStatusError(let code, _) {
+                XCTAssertEqual(code, status)
+            }
+            XCTAssertEqual(posts, 1, "status \(status): the request is never posted again")
+            XCTAssertEqual(keyFetches, 1, "status \(status)")
+
             let streamed = try await transport.stream(request: OHTTPTestSupport.simpleRequest, timeoutMS: 5000)
             XCTAssertEqual(streamed.status, 200, "status \(status)")
-            XCTAssertEqual(keyFetches, 2, "status \(status): the key is fetched again")
+            XCTAssertEqual(keyFetches, 2, "status \(status): the next call fetches the key afresh")
             XCTAssertEqual(posts, 2, "status \(status)")
         }
     }

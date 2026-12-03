@@ -251,7 +251,7 @@ final class OHTTPNativeTests: XCTestCase {
             return XCTFail("Expected refused, got \(first)")
         }
         XCTAssertEqual(status, 409)
-        XCTAssertEqual(detail, "dup")
+        XCTAssertEqual(detail, "<3 bytes>", "The size of the body, never its text")
 
         XCTAssertThrowsError(try sealed.pending.complete(status: 409, contentType: nil, body: Data(), attempt: 0)) { error in
             guard case OHTTPError.transportError(let message) = error else {
@@ -293,15 +293,21 @@ final class OHTTPNativeTests: XCTestCase {
         XCTAssertEqual(status, 503)
     }
 
-    func testA400OrA422IsRetriedOnceWhateverTheBody() throws {
+    func testA400OrA422DropsTheKeyWhateverTheBody() throws {
         for status in [400, 422] {
             for body in [Data(), Data("Bad Request".utf8), Data("{\"error\":\"ohttp-key\"}".utf8)] {
                 let first = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
-                guard case .refetchKeyConfig = try first.pending.complete(status: status, contentType: nil, body: body, attempt: 0) else {
-                    return XCTFail("\(status) on the first attempt must refetch the key")
+                guard case .refetchKeyConfig(let refetchStatus) = try first.pending.complete(
+                    status: status,
+                    contentType: nil,
+                    body: body,
+                    attempt: 0
+                ) else {
+                    return XCTFail("\(status) must drop the key")
                 }
+                XCTAssertEqual(refetchStatus, status)
 
-                // The sealing of the retry is a new one; a second 400 or 422 is final.
+                // The core still classifies a second post as refused, for a caller that made one.
                 let second = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
                 guard case .refused(let refusedStatus, _) = try second.pending.complete(
                     status: status,
@@ -316,7 +322,7 @@ final class OHTTPNativeTests: XCTestCase {
         }
     }
 
-    func testTheRefusalDetailIsCutAtOneHundredTwentyCharacters() throws {
+    func testTheRefusalDetailIsTheSizeOfTheReadWindowNeverTheText() throws {
         let sealed = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
 
         let completed = try sealed.pending.complete(status: 500, contentType: nil, body: Data(repeating: 0x61, count: 500), attempt: 0)
@@ -324,7 +330,8 @@ final class OHTTPNativeTests: XCTestCase {
         guard case .refused(_, let detail) = completed else {
             return XCTFail("Expected refused, got \(completed)")
         }
-        XCTAssertEqual(detail.utf8.count, 120)
+        // The iOS profile reads the first 200 bytes of a refusal.
+        XCTAssertEqual(detail, "<200 bytes>")
     }
 
     func testAnUnusedHandleIsReleasedWithoutCompleting() throws {

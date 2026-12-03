@@ -6,6 +6,46 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
+  URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
+  each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
+  every value accepted before keeps its meaning. Every relay of a list gets an equal share of the
+  requests, chosen afresh for each request; a relay whose request failed (no connection, a broken
+  exchange, an answer that does not open, an outer `429`, `5xx`, redirect, `401`, `403`, `404`,
+  `405`, `407` or `421`) is held out of the choice for a while (once the hold ends, one request at a
+  time probes it), and so is one that answers some requests and hangs others. A relay paused by a
+  `429` is left out of the choice; with every relay paused a request fails locally, nothing sent. The first relay of the list is the stable one:
+  `OHTTPEndpoints.relayURL(for:)` returns it, the route's health and key-configuration cache belong
+  to it, and the signed key configuration is fetched through it first, then through the others in
+  list order, and only then from DNS. The relays of a list share the key-fetch time: the first gets
+  half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request
+  is never sent twice, to the same relay or another.
+- OHTTP relay weights (`zodl-ohttp-client` 2.5.0 and later): `OHTTPNetworkConfiguration` takes an optional
+  `relayWeightsPublicKey` (default `""`), the key the gateway's relay weights block (carried in the
+  signed key configuration) is signed with. With a key, a valid block sets the shares of the
+  network's relays while it is valid; without one nothing changes. `OHTTPEndpoints.configure(_:)`
+  throws `ohttpConfigurationInvalid` naming the network and `relay_weights_pubkey` (never the value)
+  for a malformed key, the network's own signing key, or a key of the other network (its signing or
+  relay weights key).
+  `OHTTPEndpoints.relayWeightsBlockID(for:)` returns the id of the block in force, or `""` for the
+  app's own shares, for a diagnostics screen.
+
+## Changed
+
+- The OHTTP core is `zodl-ohttp-client` 2.6.0 (was 2.1.0; see its changelog, sections "2.2.0"
+  to "2.6.0"): relay lists and relay weights (see Added), and a relay weights key of the other
+  network is refused naming `relay_weights_pubkey`.
+- The detail of an OHTTP relay refusal in an error message is the size of its body
+  (`<N bytes>`), never its text (it was at most 120 characters of printable ASCII). Code matching
+  on those messages must be updated.
+- An OHTTP request answered with an outer `400` or `422` is no longer sealed afresh and sent once
+  more: it fails with that status (`httpStatusError`), and the cached key configuration is dropped so
+  that the next request fetches it afresh. An outer status does not prove that the request did not
+  run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
+  the old key may fail once; retry it at the call site only where sending it twice is harmless.
+
 # 8.2.0 - 2026-11-27
 
 ## Added
