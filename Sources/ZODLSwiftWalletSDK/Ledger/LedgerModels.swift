@@ -120,7 +120,7 @@ public struct LedgerAccountBinding: Equatable, Hashable, Codable, Sendable {
 /// Passed to `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`:
 /// a Zcash app from 3.10.0 shows an output that pays one of these accounts as that account, rather than as
 /// an address.
-public struct LedgerSiblingAccount: Equatable, Hashable {
+public struct LedgerSiblingAccount: Equatable, Hashable, Sendable {
     /// The account in the wallet.
     public let accountUUID: AccountUUID
 

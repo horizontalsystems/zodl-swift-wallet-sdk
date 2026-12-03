@@ -15,7 +15,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed. A sibling paired with another device, not in the wallet, without an Orchard viewing key, or
   at a ZIP 32 index above 100 makes the call throw `ZcashError.ledgerInvalidInput` before anything is
   sent. `signPCZTWithLedger(pczt:accountUUID:binding:transport:progress:)` still compiles and passes no
-  sibling accounts.
+  sibling accounts. `LedgerSiblingAccount` is `Sendable`.
+- `AccountUUID` conforms to `Sendable`.
 - `LedgerAppVersion.supportsUserAddressExtension` tells whether the connected Zcash app shows the whole
   unified address a payment was sent to (3.11.0 and later), for example to suggest updating the app.
 
