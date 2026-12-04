@@ -52,7 +52,7 @@ final class OHTTPAuditFixTests: XCTestCase {
             // Verify we got an httpStatusError with status 500, not 400
             if case .httpStatusError(statusCode: let code, message: let msg) = error {
                 XCTAssertEqual(code, 500, "Expected status code 500")
-                XCTAssertTrue(msg.contains("HTTP 400"), "Body should contain 'HTTP 400' (attack scenario)")
+                XCTAssertFalse(msg.contains("HTTP 400"), "The relay's text is never quoted, only its size")
             } else {
                 XCTFail("Expected httpStatusError, got \(error)")
             }
@@ -63,12 +63,12 @@ final class OHTTPAuditFixTests: XCTestCase {
         XCTAssertEqual(roundTripAttempts, 1, "Should attempt round trip only once (no retry on non-400)")
     }
 
-    /// Tests that a legitimate HTTP 400 from relay DOES trigger retry with key refresh.
-    func testRetryTriggersOnRealHTTP400() async throws {
+    /// Tests that a legitimate HTTP 400 from the relay drops the key configuration without sending the request
+    /// again: the next request fetches the key afresh.
+    func testARealHTTP400DropsTheKeyWithoutARetry() async throws {
         var keyConfigFetchCount = 0
         var roundTripAttempts = 0
 
-        // Mock HTTP sender that returns HTTP 400 on first attempt, then 200
         let transport = OHTTPTestSupport.makeTransport { request, _ in
             let url = request.url?.absoluteString ?? ""
             if url.hasSuffix("/ohttp-configs/signed") {
@@ -76,12 +76,7 @@ final class OHTTPAuditFixTests: XCTestCase {
                 return (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: 200))
             }
             roundTripAttempts += 1
-            if roundTripAttempts == 1 {
-                // First attempt: return HTTP 400 (gateway key rotation)
-                return (Data(), OHTTPTestSupport.response(for: request.url, status: 400))
-            }
-            // Second attempt: success status (the body cannot open without a gateway)
-            return (OHTTPTestSupport.unopenableSealedResponse(), OHTTPTestSupport.response(for: request.url, status: 200))
+            return (Data(), OHTTPTestSupport.response(for: request.url, status: 400))
         }
 
         let testRequest = OHTTPRequest(
@@ -93,17 +88,16 @@ final class OHTTPAuditFixTests: XCTestCase {
             body: Data()
         )
 
-        do {
-            _ = try await transport.roundTrip(request: testRequest, timeoutMS: 5000)
-            // Success after retry (decryption fails with the mock response, but retry logic executed)
-        } catch {
-            // Allow decryption errors - we're testing retry logic, not end-to-end HPKE
-            // The counters below prove retry happened correctly
+        for expected in 1...2 {
+            do {
+                _ = try await transport.roundTrip(request: testRequest, timeoutMS: 5000)
+                XCTFail("A 400 is an error")
+            } catch OHTTPError.httpStatusError(let status, _) {
+                XCTAssertEqual(status, 400)
+            }
+            XCTAssertEqual(roundTripAttempts, expected, "One post per request, never a second one after the 400")
+            XCTAssertEqual(keyConfigFetchCount, expected, "Each request after a 400 fetches the key afresh")
         }
-
-        // Verify key config was fetched TWICE (initial + retry after 400)
-        XCTAssertEqual(keyConfigFetchCount, 2, "Key config should be fetched twice (initial + refresh after 400)")
-        XCTAssertEqual(roundTripAttempts, 2, "Should attempt round trip twice (initial + retry after 400)")
     }
 
     // MARK: - C-09: Header stripping misses aliases
