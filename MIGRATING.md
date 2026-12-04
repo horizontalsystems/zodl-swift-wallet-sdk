@@ -34,7 +34,7 @@ Passing `nil`, or never calling `configure`, leaves OHTTP off:
 
 - While OHTTP is off for a network, that network's gateway host is treated as a plain lightwalletd
   server.
-- Requests to the proxied third-party hosts (the CoinMarketCap, NEAR and Flexa aliases) fail.
+- Requests to the proxied third-party hosts (the CoinMarketCap, NEAR, Flexa and SwapKit aliases) fail.
 - Predefined-server voting is reached directly when the wallet's network has no configuration
   (Tor still applies). With a configuration for that network it rides OHTTP and fails closed.
 

@@ -387,6 +387,16 @@ final class OHTTPExternalHTTPTests: XCTestCase {
         XCTAssertThrowsError(try OHTTPEndpoints.proxyRoute(for: "flexa.zodl.com", network: .testnet))
     }
 
+    func testSwapkitAliasIsMainnetOnly() throws {
+        XCTAssertTrue(OHTTPEndpoints.isAliasHost("swapkit.zodl.com"))
+        XCTAssertFalse(OHTTPEndpoints.isGateway("swapkit.zodl.com"))
+        XCTAssertTrue(OHTTPEndpoints.needsHeaderStripping(host: "swapkit.zodl.com"))
+
+        let route = try OHTTPEndpoints.proxyRoute(for: "swapkit.zodl.com", network: .mainnet)
+        XCTAssertEqual(route.gatewayHost, OHTTPTestSupport.mainnetHost)
+        XCTAssertThrowsError(try OHTTPEndpoints.proxyRoute(for: "swapkit.zodl.com", network: .testnet))
+    }
+
     func testTheInnerRequestCarriesTheCallersFieldsButNotTheConnectionsOwn() throws {
         var request = URLRequest(url: try XCTUnwrap(URL(string: "https://flexa.zodl.com/events?type=a%2Cb")))
         request.httpMethod = "GET"

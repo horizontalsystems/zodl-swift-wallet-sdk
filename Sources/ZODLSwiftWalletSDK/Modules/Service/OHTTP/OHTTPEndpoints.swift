@@ -62,17 +62,18 @@ public enum OHTTPEndpoints {
     /// The relay of the installed mainnet gateway; nil while OHTTP is off for mainnet.
     private static var mainnetRelayURL: String? { mainnetGatewayHost.flatMap { OHTTPNative.relayURL(for: $0) } }
 
-    /// The alias hosts the gateway serves with its own credentials (cmc, near, vote, flexa). HTTP
+    /// The alias hosts the gateway serves with its own credentials (cmc, near, vote, flexa, swapkit). HTTP
     /// destinations only: none of them is a lightwalletd gateway (``isGateway(_:)`` is false).
     private static let aliasHosts: Set<String> = [
         "cmc.zodl.com",    // CoinMarketCap price feed
         "near.zodl.com",   // NEAR 1click intents API
         "vote.zodl.com",   // Voting config / vote servers
         "flexa.zodl.com",  // Flexa REST + SSE API (mainnet gateway only)
+        "swapkit.zodl.com",  // SwapKit (Maya DEX) API (mainnet gateway only)
     ]
 
     /// Aliases the mainnet gateway serves and the testnet one does not.
-    static let mainnetOnlyAliases: Set<String> = ["flexa.zodl.com"]
+    static let mainnetOnlyAliases: Set<String> = ["flexa.zodl.com", "swapkit.zodl.com"]
 
     /// Aliases whose `Authorization` is the client's own and goes through: the gateway replaces only the
     /// placeholder publishable key the app is given, and passes a user's token as it is.
@@ -84,7 +85,7 @@ public enum OHTTPEndpoints {
     /// nothing is reached directly: a host that is not carried has no route. False while OHTTP is off
     /// for `network`.
     ///
-    /// The `cmc.zodl.com` and `near.zodl.com` aliases carry gateway-injected credentials
+    /// The `cmc.zodl.com`, `near.zodl.com` and `swapkit.zodl.com` aliases carry gateway-injected credentials
     /// (``isAliasHost(_:)``) and are reached through `proxyHostMapping`.
     public static func isProxyAllowlisted(host: String, network: NetworkType) -> Bool {
         OHTTPNative.thirdPartyCarriedAuthority(host: host, network: network) != nil
@@ -157,6 +158,7 @@ public enum OHTTPEndpoints {
         "1click.chaindefuser.com":   "near.zodl.com",
         "voting.valargroup.dev":     "vote.zodl.com",
         "api.flexa.co":              "flexa.zodl.com",
+        "api.swapkit.dev":           "swapkit.zodl.com",
     ]
 
     public static func proxyHost(for url: URL) -> String? {
