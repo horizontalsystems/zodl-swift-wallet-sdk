@@ -714,6 +714,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
