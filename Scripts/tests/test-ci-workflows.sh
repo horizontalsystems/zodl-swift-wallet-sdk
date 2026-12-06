@@ -221,7 +221,8 @@ _assert_default_xcode_cache_identity() {
 }
 
 test_swift_workflow_runs_on_xcode_27() {
-    assert_file_contains "$(_swift_workflow)" "runs-on: xcode-27" "swift.yml builds on the xcode-27 image"
+    assert_file_contains "$(_swift_workflow)" "runs-on: \${{ vars.MACOS_RUNNER || 'xcode-27' }}" \
+        "swift.yml builds on vars.MACOS_RUNNER, falling back to the xcode-27 image"
     _assert_default_xcode_cache_identity "$(_swift_workflow)"
 }
 
