@@ -178,6 +178,9 @@ hex = "0.4"
 # copy (one relay weights state per process). `unstable-relay-weights-v2`: the version 2 relay
 # weights object (Ed25519 + ML-DSA-87, per-relay exclusion) that a policy version 2 envelope
 # carries, read for a network configured with `relay_weights_pubkey_pq`.
+# Exactly 2.7.0: the two features below are outside semantic versioning ("unstable-*"), so a
+# 2.7.x or 2.x release may change their API or their on-disk and wire formats. A later release
+# is taken only by a bump here, together with the engine (one copy of the crate in the graph).
 zodl-ohttp-client = { version = "=2.7.0", default-features = false, features = ["unstable-anti-rollback", "unstable-relay-weights-v2"] }
 
 [dev-dependencies]

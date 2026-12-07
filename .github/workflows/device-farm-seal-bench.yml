@@ -256,8 +256,11 @@ jobs:
         aws-region: ${{ vars.DEVICEFARM_REGION }}
         role-duration-seconds: 3600
 
+    # The credentials above last 60 minutes and are not refreshed. The driver counts its 40
+    # minutes from before the uploads and stops the run itself when they are up, which leaves
+    # the rest of this step's 55 minutes for collecting the results, all within the credentials.
     - name: Run on the devices and collect the results
-      timeout-minutes: 70
+      timeout-minutes: 55
       env:
         PROJECT_ARN: ${{ vars.DEVICEFARM_PROJECT_ARN }}
         POOL_ARN: ${{ vars.DEVICEFARM_IOS_POOL_ARN }}
@@ -267,8 +270,17 @@ jobs:
           --project "$PROJECT_ARN" --pool "$POOL_ARN" \
           --ipa "${DF_DIR}/SealBenchmarkHost.ipa" --tests "${DF_DIR}/SealBenchmarkTests.xctest.zip" \
           --out "${DF_DIR}/results" --name "$RUN_NAME" \
-          --run-arn-file "${RUNNER_TEMP}/devicefarm-run-arn" --job-timeout 20 --wait-minutes 60
+          --run-arn-file "${RUNNER_TEMP}/devicefarm-run-arn" --job-timeout 20 --wait-minutes 40
         cat "${DF_DIR}/results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+    # Fresh credentials for the stop: the ones above may have expired by now.
+    - name: Credentials of the device lab, to stop the run
+      if: cancelled() || failure()
+      uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      with:
+        role-to-assume: ${{ vars.DEVICEFARM_ROLE_ARN }}
+        aws-region: ${{ vars.DEVICEFARM_REGION }}
+        role-duration-seconds: 900
 
     - name: Stop the device run
       if: cancelled() || failure()

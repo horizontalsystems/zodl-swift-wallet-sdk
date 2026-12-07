@@ -9,10 +9,11 @@
 
 import Foundation
 import libzcashlc
+import os
 
 /// The suite of one OHTTP call's sealings: the first sealing sets it, and every later attempt of the same call
 /// (the retry after a freshness refusal) is sealed under it or not at all.
-final class OHTTPSuitePin: @unchecked Sendable {
+final class OHTTPSuitePin: Sendable {
     /// No suite yet.
     static let unpinned: UInt16 = 0
     /// The classic suite, DHKEM(X25519, HKDF-SHA256).
@@ -23,22 +24,17 @@ final class OHTTPSuitePin: @unchecked Sendable {
     /// The pin of the OHTTP call the current task runs, nil outside one.
     @TaskLocal static var current: OHTTPSuitePin?
 
-    private let lock = NSLock()
-    private var value: UInt16 = OHTTPSuitePin.unpinned
+    private let value = OSAllocatedUnfairLock(initialState: OHTTPSuitePin.unpinned)
 
     /// The suite the call's earlier attempts were sealed under, ``unpinned`` before the first.
     var suite: UInt16 {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
+        value.withLock { $0 }
     }
 
     /// Records the suite of a sealing (the core refuses one under another suite than the first).
     func sealed(under suite: UInt16) {
         guard suite != Self.unpinned else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        value = suite
+        value.withLock { $0 = suite }
     }
 }
 

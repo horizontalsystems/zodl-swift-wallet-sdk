@@ -375,8 +375,9 @@ actor OHTTPTransport {
     /// status, with its headers (a 429's `Retry-After` among them) intact.
     internal static let maxErrorBodyBytes = 64 * 1024
 
-    /// Maximum size of a signed key-configuration response (64 KiB). ZIP MUST: clients bound the
-    /// key-config response while reading.
+    /// Maximum size of a signed key-configuration response (96 KiB, the limit of the version 2 envelope; a
+    /// version 1 envelope is still held to 64 KiB when it is verified). ZIP MUST: clients bound the key-config
+    /// response while reading.
     internal static let maxKeyConfigBytes = 96 * 1024
 
     /// Maximum size of an OHTTP relay response (256 MiB sealed response + 1 MiB framing overhead).

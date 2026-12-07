@@ -63,9 +63,12 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
     /// - Experimental: post-quantum OHTTP; may change without a major release.
     public let minSigningGeneration: UInt64
     /// The release's post-quantum floor: `none` (the default, also empty) or `pq1` (only the hybrid suite: a key
-    /// configuration without it leaves OHTTP unavailable for the network, never classic). `pq1` is refused by
-    /// ``OHTTPEndpoints/configure(_:)`` unless the network has the version 2 envelope on (its key pair and
-    /// ``OHTTPConfiguration/envelopeV2StateDirectory``).
+    /// configuration without it leaves the SDK's own OHTTP transport unavailable for the network, never classic).
+    /// `pq1` is refused by ``OHTTPEndpoints/configure(_:)`` unless the network has the version 2 envelope on (its
+    /// key pair and ``OHTTPConfiguration/envelopeV2StateDirectory``). The floor and the version 2 envelope cover
+    /// the SDK's own transport (the light client calls through the gateway and their key fetches); the routes the
+    /// released sync engine makes on its own still read the version 1 envelope and may seal classic, until the
+    /// engine release with the post-quantum client.
     /// - Experimental: post-quantum OHTTP; may change without a major release.
     public let pqFloor: String
     /// The ML-DSA-87 key of the gateway's version 2 relay weights object, `ml-dsa-87:<generation>:<5184 hex>`, or

@@ -196,6 +196,9 @@ def summary(results):
 
 
 def run(args):
+    # The time of the whole run counts from here, the uploads included: the caller's credentials
+    # last a fixed time, and the run must be stopped (and its results collected) within it.
+    deadline = time.monotonic() + args.wait_minutes * 60
     ipa = upload(args.project, args.ipa, "IOS_APP")
     if args.test_type == "XCTEST":
         if not args.tests:
@@ -220,7 +223,6 @@ def run(args):
             handle.write(run_arn)
     log(f"scheduled {run_arn}")
 
-    deadline = time.monotonic() + args.wait_minutes * 60
     while True:
         state = aws("get-run", "--arn", run_arn)["run"]
         if state["status"] == "COMPLETED":

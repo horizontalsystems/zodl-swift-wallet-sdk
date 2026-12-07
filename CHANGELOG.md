@@ -24,6 +24,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   network, which then fetches and accepts only the
   version 2 envelope (never the version 1 one, from the relay or DNS) and seals under the higher of its `pqFloor` and the floor the
   envelope signs (`pq1`: only the hybrid suite).
+  This covers the SDK's own OHTTP transport (the light client calls through the gateway and their key fetches). It
+  does not yet cover the routes the released sync engine makes on its own (the Slipstream sync and what it carries):
+  those still read the version 1 envelope and may seal classic whatever `pqFloor` says, until the engine release
+  with the post-quantum client.
   Sender-context pool policy: up to 16 contexts per network, filled after OHTTPEndpoints.warmSenderPool() (the app's
   foreground; a sync start calls it) and refilled only after a context was used, at most 2 fill
   threads on devices of up to 4 cores (else 4), contexts expire 5 minutes after their preparation by the
