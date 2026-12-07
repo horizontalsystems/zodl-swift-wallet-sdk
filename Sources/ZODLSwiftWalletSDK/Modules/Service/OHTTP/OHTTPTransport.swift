@@ -542,7 +542,7 @@ actor OHTTPTransport {
                 let key = try await fetchKeyConfigFromRelay(relay: relay, signedURL: signedURL, timeoutMS: timeoutMS, profile: profile)
                 // The key stands; the relay weights object alone is looked for further when one is due.
                 let rest = Array(zip(relays, signedURLs).dropFirst(index + 1))
-                await lookForRelayWeights(among: rest, deadline: deadline, profile: profile)
+                try await lookForRelayWeights(among: rest, deadline: deadline, profile: profile)
                 return key
             } catch OHTTPError.httpStatusError(let status, let message) where status == 429 {
                 rateLimit = rateLimit ?? OHTTPError.httpStatusError(statusCode: status, message: message)
@@ -859,26 +859,28 @@ extension OHTTPTransport {
     /// source that gave the key) for the version 2 relay weights object alone, when the core names relays for it
     /// (the envelope gave no valid object and one is due). Each is asked for at most
     /// ``weightsOnlySourceTimeoutMS`` and half of what the key fetch has left, never while excluded or paused;
-    /// its envelope is verified like any other and its key is not used. Nothing here fails the key fetch, and a
-    /// diagnostics probe asks nothing more.
+    /// its envelope is verified like any other and its key is not used. Nothing here fails the key fetch but the
+    /// caller's own cancellation, and a diagnostics probe asks nothing more.
     private func lookForRelayWeights(
         among sources: [(String, String)],
         deadline: UInt64,
         profile: OHTTPProfileInfo
-    ) async {
+    ) async throws {
         guard !sources.isEmpty, OHTTPHealthProbe.budget == nil else { return }
         let wanted = Self.relayWeightsSourcesForTesting.map { $0() }
             ?? OHTTPNative.relayWeightsSources(for: gatewayHost, now: testNow ?? Date())
         var asked = 0
         for (relay, signedURL) in sources where wanted.contains(relay) {
-            let now = DispatchTime.now().uptimeNanoseconds
-            guard asked < Self.maxWeightsOnlySources, deadline > now, !Task.isCancelled else { return }
+            guard asked < Self.maxWeightsOnlySources else { break }
             guard await relayPauseRemaining(relay: relay) == nil else { continue }
-            // Checked last, after every wait, right before the fetch.
+            // Read and checked last, after every wait, right before the fetch.
+            try Task.checkCancellation()
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard deadline > now else { break }
             guard OHTTPNative.relayPermitted(relay, for: gatewayHost) else { continue }
             asked += 1
             let timeoutMS = min(Int((deadline - now) / 1_000_000) / 2, Self.weightsOnlySourceTimeoutMS)
-            guard timeoutMS > 0 else { return }
+            guard timeoutMS > 0 else { break }
             // An auxiliary fetch: no evidence about the route of the request that needed the key.
             let envelope = try? await OHTTPHealthTraffic.$current.withValue(nil) {
                 try await httpGet(url: signedURL, relay: relay, timeoutMS: timeoutMS, profile: profile)
@@ -894,8 +896,10 @@ extension OHTTPTransport {
                     now: testNow ?? Date()
                 )
             }
-            if taken { return }
+            if taken { break }
         }
+        // A caller cancelled while the lookup ran gets no key.
+        try Task.checkCancellation()
     }
 
     /// The gateway key in `envelope`, verified at `now`: by the test verifier when the transport has one, else

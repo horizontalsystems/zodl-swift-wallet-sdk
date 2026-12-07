@@ -332,8 +332,8 @@ extension OHTTPNative {
     }
 
     /// The relays to ask for the version 2 relay weights object alone after a key fetch for `gatewayHost`
-    /// succeeded: empty unless the fetched envelope gave no valid object and one is due (none in force, or the
-    /// one in force in the last quarter of its validity). Never an excluded relay or one of weight 0.
+    /// succeeded: empty unless the fetched envelope gave no valid object and one is due (none held, or the
+    /// newest one held in the last quarter of its validity). Never an excluded relay or one of weight 0.
     static func relayWeightsSources(for gatewayHost: String, now: Date) -> [String] {
         let host = Array(gatewayHost.utf8)
         let seconds = UInt64(max(0, now.timeIntervalSince1970))

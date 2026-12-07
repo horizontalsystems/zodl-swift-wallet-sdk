@@ -72,8 +72,9 @@ pub(crate) fn key_sources(config: &OhttpConfig, rule: SignedConfigUrlRule) -> Ve
 
 /// The relays of `config` to ask for the version 2 relay weights object alone at `now` (Unix
 /// seconds), in list order, after a key fetch whose envelope did or did not give a valid object
-/// (`supplied`): none when it did, when version 2 relay weights are off, or while the object in
-/// force is not yet in the last quarter of its validity. The caller asks at most two of them.
+/// (`supplied`): none when it did, when version 2 relay weights are off, or while the newest
+/// object held is not yet in the last quarter of its validity. The caller asks at most two of
+/// them.
 pub(crate) fn weights_only_sources(config: &OhttpConfig, supplied: bool, now: u64) -> Vec<String> {
     if supplied || config.relay_weights_pq_key().is_none() {
         return Vec::new();
