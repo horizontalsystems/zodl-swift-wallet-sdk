@@ -150,16 +150,15 @@ pub(crate) fn apply(base: &OhttpNetworks) -> OhttpNetworks {
             }
         }
     };
-    OhttpNetworks::new(config(Network::Mainnet), config(Network::Testnet))
-        .unwrap_or_else(|error| {
-            // For one: both networks carry the same post-quantum relay weights key.
-            tracing::warn!(
-                field = "relay_weights_pubkey_pq",
-                reason = %error,
-                "OHTTP relay weights version 2 off for both networks"
-            );
-            base.clone()
-        })
+    OhttpNetworks::new(config(Network::Mainnet), config(Network::Testnet)).unwrap_or_else(|error| {
+        // For one: both networks carry the same post-quantum relay weights key.
+        tracing::warn!(
+            field = "relay_weights_pubkey_pq",
+            reason = %error,
+            "OHTTP relay weights version 2 off for both networks"
+        );
+        base.clone()
+    })
 }
 
 /// The storages opened in this process, by file: each is opened once (a second open of the
