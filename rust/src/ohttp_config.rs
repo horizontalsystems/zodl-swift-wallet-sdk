@@ -89,10 +89,10 @@ pub(crate) fn installed_third_party_hosts() -> Arc<ThirdPartyHostLists> {
 /// relay weights state of the networks with version 2 relay weights on is loaded first, under
 /// the lock, so that no reader gets the new configuration before the exclusions stored for it
 /// apply (the crate keeps the state by the keys and the relay list, not by the instance).
-fn install(networks: OhttpNetworks) {
+fn install(files: &dyn crate::ohttp_state_files::StateFiles, networks: OhttpNetworks) {
     let installed = Installed::new(networks);
     let mut current = INSTALLED.write().unwrap_or_else(PoisonError::into_inner);
-    crate::ohttp_weights_v2::load_states(&installed.networks);
+    crate::ohttp_weights_v2::load_states(files, &installed.networks);
     *current = installed;
     drop(current);
     crate::ohttp_pq::bump_config_epoch();
@@ -101,16 +101,16 @@ fn install(networks: OhttpNetworks) {
 /// Applies the relay weights settings in force again to the configuration the app installed
 /// (after the post-quantum settings changed). The installed configuration and its host lists
 /// stay as they are when the result is the same.
-pub(crate) fn reapply() {
+pub(crate) fn reapply(files: &dyn crate::ohttp_state_files::StateFiles) {
     let mut installed = INSTALLED.write().unwrap_or_else(PoisonError::into_inner);
     let networks = crate::ohttp_weights_v2::apply(&installed.base);
     if networks != *installed.networks {
         let next = Installed::new((*installed.base).clone());
         // Loaded before the configuration is published, as in `install`.
-        crate::ohttp_weights_v2::load_states(&next.networks);
+        crate::ohttp_weights_v2::load_states(files, &next.networks);
         *installed = next;
     } else {
-        crate::ohttp_weights_v2::load_states(&installed.networks);
+        crate::ohttp_weights_v2::load_states(files, &installed.networks);
     }
 }
 
@@ -252,7 +252,10 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure_v2(
     let res = catch_panic(|| {
         let mainnet = unsafe { network_config(Network::Mainnet, mainnet) }?;
         let testnet = unsafe { network_config(Network::Testnet, testnet) }?;
-        install(OhttpNetworks::new(mainnet, testnet)?);
+        install(
+            &crate::ohttp_state_files::SystemStateFiles,
+            OhttpNetworks::new(mainnet, testnet)?,
+        );
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -428,7 +431,7 @@ pub(crate) fn lock_installed_networks() -> InstalledNetworksGuard {
 /// [`lock_installed_networks`].
 #[cfg(test)]
 pub(crate) fn install_for_test(networks: OhttpNetworks) {
-    install(networks);
+    install(&crate::ohttp_state_files::SystemStateFiles, networks);
 }
 
 /// The example configuration of the tests: RFC 2606 names, and the public keys of RFC 8032 §7.1

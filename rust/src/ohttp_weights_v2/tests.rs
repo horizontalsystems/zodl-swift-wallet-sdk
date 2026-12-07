@@ -150,7 +150,13 @@ fn turn_on(base: OhttpNetworks, dir: &Path) {
 
 fn turn_off() {
     set_settings(None, None);
-    configure_envelope_v2(None, None, None).unwrap();
+    configure_envelope_v2(
+        &crate::ohttp_state_files::SystemStateFiles,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn installed_testnet() -> OhttpConfig {
@@ -264,7 +270,13 @@ fn the_policy_2_envelope_object_is_taken_where_the_envelope_is_accepted_in_isola
     let values =
         EnvelopeV2Values::from_config(ED25519_KEY, SLH_DSA_KEY, "", "", 0, "pq1", &pq_key_text())
             .unwrap();
-    configure_envelope_v2(Some(&dir), None, Some(&values)).unwrap();
+    configure_envelope_v2(
+        &crate::ohttp_state_files::SystemStateFiles,
+        Some(&dir),
+        None,
+        Some(&values),
+    )
+    .unwrap();
     let config = installed_testnet();
     assert!(config.relay_weights_pq_key().is_some());
     let verifier = crate::ohttp_pq::envelope_v2(Network::Testnet).unwrap();
@@ -326,11 +338,23 @@ fn a_malformed_key_or_one_without_the_envelope_leaves_version_1_and_is_no_error_
     let malformed =
         EnvelopeV2Values::from_config(ED25519_KEY, SLH_DSA_KEY, "", "", 0, "", "ml-dsa-87:1:00")
             .expect("a malformed relay weights key is no configuration error");
-    configure_envelope_v2(Some(&dir), None, Some(&malformed)).unwrap();
+    configure_envelope_v2(
+        &crate::ohttp_state_files::SystemStateFiles,
+        Some(&dir),
+        None,
+        Some(&malformed),
+    )
+    .unwrap();
     assert_eq!(*installed_networks(), base);
     // A valid key without the version 2 envelope (no key pair): off too, no error.
     let no_envelope = EnvelopeV2Values::from_config("", "", "", "", 0, "", &pq_key_text()).unwrap();
-    configure_envelope_v2(Some(&dir), None, Some(&no_envelope)).unwrap();
+    configure_envelope_v2(
+        &crate::ohttp_state_files::SystemStateFiles,
+        Some(&dir),
+        None,
+        Some(&no_envelope),
+    )
+    .unwrap();
     assert_eq!(*installed_networks(), base);
     // A network without the Ed25519 relay weights key: off, no error.
     let without_ed = testnet_only(
@@ -344,7 +368,13 @@ fn a_malformed_key_or_one_without_the_envelope_leaves_version_1_and_is_no_error_
     let with_key =
         EnvelopeV2Values::from_config(ED25519_KEY, SLH_DSA_KEY, "", "", 0, "", &pq_key_text())
             .unwrap();
-    configure_envelope_v2(Some(&dir), None, Some(&with_key)).unwrap();
+    configure_envelope_v2(
+        &crate::ohttp_state_files::SystemStateFiles,
+        Some(&dir),
+        None,
+        Some(&with_key),
+    )
+    .unwrap();
     assert_eq!(*installed_networks(), without_ed);
     assert!(!storage_path(&dir, Network::Testnet).exists());
     turn_off();

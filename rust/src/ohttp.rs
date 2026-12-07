@@ -219,6 +219,63 @@ pub struct OhttpProfileInfo {
     trace_on_key_fetch: bool,
 }
 
+/// Why an OHTTP entry point refused its arguments or could not answer. The entry points hand it
+/// to the boundary (`catch_panic`), which keeps its text as the thread's last error; no text
+/// carries an argument's value.
+#[derive(Debug)]
+pub(crate) enum FfiError {
+    /// A null pointer with a length above zero.
+    NullPointer,
+    /// A required output or input pointer is null.
+    Null(&'static str),
+    /// A text argument is not UTF-8.
+    NotUtf8(&'static str),
+    /// The key is neither a classic nor a hybrid gateway key.
+    MalformedGatewayKey,
+    /// The gateway's network does not read the version 2 envelope.
+    NotVersion2,
+    /// There is no DoH resolver of this index.
+    NoDohResolver(u32),
+    /// The lengths of the DNS parts name more bytes than the parts hold.
+    PartLengthsExceed,
+    /// The lengths of the DNS parts name fewer bytes than the parts hold.
+    PartLengthsShort,
+    /// The library was built without the device benchmarks.
+    WithoutDeviceBenchmarks,
+    /// The benchmark could not run.
+    Benchmark(String),
+    /// The client refused a value (its own message, which names no value).
+    Client(zodl_ohttp_client::Error),
+}
+
+impl std::fmt::Display for FfiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NullPointer => f.write_str("null pointer with a non-zero length"),
+            Self::Null(what) => write!(f, "null {what}"),
+            Self::NotUtf8(what) => write!(f, "{what} is not UTF-8"),
+            Self::MalformedGatewayKey => f.write_str("malformed gateway key"),
+            Self::NotVersion2 => {
+                f.write_str("the gateway's network does not use the version 2 envelope")
+            }
+            Self::NoDohResolver(index) => write!(f, "no DoH resolver {index}"),
+            Self::PartLengthsExceed => f.write_str("the part lengths exceed the parts"),
+            Self::PartLengthsShort => f.write_str("the part lengths do not cover the parts"),
+            Self::WithoutDeviceBenchmarks => f.write_str("built without the device benchmarks"),
+            Self::Benchmark(detail) => f.write_str(detail),
+            Self::Client(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for FfiError {}
+
+impl From<zodl_ohttp_client::Error> for FfiError {
+    fn from(error: zodl_ohttp_client::Error) -> Self {
+        Self::Client(error)
+    }
+}
+
 fn profile_from_id(id: u32) -> anyhow::Result<ClientProfile> {
     ClientProfile::by_id(id).ok_or_else(|| anyhow!("unknown OHTTP profile {id}"))
 }
@@ -229,11 +286,11 @@ fn profile_from_id(id: u32) -> anyhow::Result<ClientProfile> {
 ///
 /// - When `len` is non-zero, `ptr` must be non-null and valid for reads for `len` bytes, with an
 ///   alignment of `1`, and the memory must not be mutated while the slice is in use.
-pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a [u8]> {
+pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], FfiError> {
     if len == 0 {
         Ok(&[])
     } else if ptr.is_null() {
-        Err(anyhow!("null pointer with a non-zero length"))
+        Err(FfiError::NullPointer)
     } else {
         Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
@@ -281,7 +338,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
     let res = catch_panic(|| {
         let profile = profile_from_id(profile)?;
         let host = std::str::from_utf8(unsafe { bytes(host, host_len)? })
-            .map_err(|_| anyhow!("the gateway host is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the gateway host"))?;
         let json = unsafe { bytes(json, json_len)? };
 
         // One configuration for both steps: the host's network and that network's signing key.
@@ -319,7 +376,12 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
                     .map_or(PqFloor::None, |c| c.pq_floor())
                     .max(ohttp_pq::pq_floor(network));
                 let config = ohttp_pq::select_key(&signed.document, &profile.key_selection, floor)?;
-                (config, floor, signed.not_after, false)
+                (
+                    config,
+                    floor,
+                    signed.not_after,
+                    ohttp_pq::WeightsObject::NotSupplied,
+                )
             }
         };
         ohttp_pq::register_key_at(epoch, network, &config, floor);
@@ -334,7 +396,8 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
                 Network::Testnet => 1,
             },
             suite: ohttp_pq::suite_code(config.suite()),
-            weights_supplied,
+            // A plain flag across the C boundary.
+            weights_supplied: weights_supplied == ohttp_pq::WeightsObject::Supplied,
         })))
     });
     unwrap_exc_or_null(res)
@@ -405,8 +468,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_encapsulate(
             return Err(anyhow!("missing gateway key"));
         }
         let key = unsafe { bytes(key, key_len)? };
-        let config =
-            SuiteKeyConfig::from_bytes(key).ok_or_else(|| anyhow!("malformed gateway key"))?;
+        let config = SuiteKeyConfig::from_bytes(key).ok_or(FfiError::MalformedGatewayKey)?;
         let mut pin = ohttp_pq::pin_from_code(pinned_suite)?;
         // The network the key was verified for, when the caller names it (0 mainnet, 1 testnet;
         // anything else: not named).
@@ -429,8 +491,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_encapsulate(
         let (sealed_body, response_opener) = match &config {
             SuiteKeyConfig::X25519(_) => {
                 ohttp_pq::admit_classic(floor, &mut pin)?;
-                let key =
-                    KeyConfig::from_bytes(key).ok_or_else(|| anyhow!("malformed gateway key"))?;
+                let key = KeyConfig::from_bytes(key).ok_or(FfiError::MalformedGatewayKey)?;
                 // Encode the request as Binary HTTP
                 let encoded_request = encode_bhttp_request(&request, &profile.encode)?;
                 // Encapsulate as chunked OHTTP
@@ -534,7 +595,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_complete(
             Some(
                 unsafe { CStr::from_ptr(content_type) }
                     .to_str()
-                    .map_err(|_| anyhow!("the content type is not UTF-8"))?,
+                    .map_err(|_| FfiError::NotUtf8("the content type"))?,
             )
         };
 
@@ -937,7 +998,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_answer_is_sealed(
             Some(
                 unsafe { CStr::from_ptr(content_type) }
                     .to_str()
-                    .map_err(|_| anyhow!("the content type is not UTF-8"))?,
+                    .map_err(|_| FfiError::NotUtf8("the content type"))?,
             )
         };
         let outer_response = OuterResponse {
@@ -1086,7 +1147,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_signed_config_url(
     let res = catch_panic(|| {
         let profile = profile_from_id(profile)?;
         let relay_url = std::str::from_utf8(unsafe { bytes(relay_url, relay_url_len)? })
-            .map_err(|_| anyhow!("the relay URL is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the relay URL"))?;
         let url = signed_config_url(relay_url, profile.signed_config_url)?;
         Ok(CString::new(url)?.into_raw())
     });
@@ -1116,9 +1177,9 @@ pub unsafe extern "C" fn zcashlc_ohttp_key_config_url(
     let res = catch_panic(|| {
         let profile = profile_from_id(profile)?;
         let host = std::str::from_utf8(unsafe { bytes(host, host_len)? })
-            .map_err(|_| anyhow!("the gateway host is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the gateway host"))?;
         let relay_url = std::str::from_utf8(unsafe { bytes(relay_url, relay_url_len)? })
-            .map_err(|_| anyhow!("the relay URL is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the relay URL"))?;
         let networks = installed_networks();
         let mut url = signed_config_url(relay_url, profile.signed_config_url)?;
         // A host that is no configured gateway keeps the version 1 URL: its envelope is refused
@@ -1152,7 +1213,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_key_fetch_accept(
 ) -> *mut c_char {
     let res = catch_panic(|| {
         let host = std::str::from_utf8(unsafe { bytes(host, host_len)? })
-            .map_err(|_| anyhow!("the gateway host is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the gateway host"))?;
         let networks = installed_networks();
         let v2 = NetworkRule::KnownHosts
             .network_for(&networks, &lookup_host(host))
@@ -1225,15 +1286,15 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure_envelope_v2(
         } else {
             Some(std::path::PathBuf::from(
                 std::str::from_utf8(unsafe { bytes(state_dir, state_dir_len)? })
-                    .map_err(|_| anyhow!("the state directory is not UTF-8"))?,
+                    .map_err(|_| FfiError::NotUtf8("the state directory"))?,
             ))
         };
-        let text = |ptr: *const u8, len: usize, field: &str| -> anyhow::Result<String> {
+        let text = |ptr: *const u8, len: usize, field: &'static str| -> Result<String, FfiError> {
             Ok(std::str::from_utf8(unsafe { bytes(ptr, len)? })
-                .map_err(|_| anyhow!("{field} is not UTF-8"))?
+                .map_err(|_| FfiError::NotUtf8(field))?
                 .to_owned())
         };
-        let values = |config: *const FfiOhttpEnvelopeV2Config| -> anyhow::Result<_> {
+        let values = |config: *const FfiOhttpEnvelopeV2Config| -> Result<_, FfiError> {
             let Some(c) = (unsafe { config.as_ref() }) else {
                 return Ok(None);
             };
@@ -1269,7 +1330,12 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure_envelope_v2(
         };
         let mainnet = values(mainnet)?;
         let testnet = values(testnet)?;
-        ohttp_pq::configure_envelope_v2(state_dir.as_deref(), mainnet.as_ref(), testnet.as_ref())?;
+        ohttp_pq::configure_envelope_v2(
+            &crate::ohttp_state_files::SystemStateFiles,
+            state_dir.as_deref(),
+            mainnet.as_ref(),
+            testnet.as_ref(),
+        )?;
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -1316,7 +1382,7 @@ pub extern "C" fn zcashlc_ohttp_sender_pool_stats() -> FfiOhttpSenderPoolStats {
 
 /// Lets the sender-context pool fill, and fills it for the networks' hybrid keys on background
 /// threads of low priority (the app comes to the foreground, a sync starts); from then on it
-/// refills only after a context was used. Returns at once; nothing is prepared for classic keys.
+/// refills only when a request asks it for one. Returns at once; nothing is prepared for classic keys.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_ohttp_sender_pool_warm() {
     let _ = std::panic::catch_unwind(|| ohttp_pq::POOL.warm());
@@ -1342,10 +1408,11 @@ pub extern "C" fn zcashlc_ohttp_sender_pool_clear() {
 pub unsafe extern "C" fn zcashlc_ohttp_seal_benchmark(iterations: u32, out: *mut u64) -> bool {
     let res = catch_panic(|| {
         if out.is_null() {
-            return Err(anyhow!("null output"));
+            return Err(FfiError::Null("output").into());
         }
         #[cfg(feature = "device-benchmarks")]
         {
+            // Lossless: `usize` is at least 32 bits on every Apple target.
             let result = ohttp_pq::seal_benchmark(iterations as usize)?;
             unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len()) };
             Ok(true)
@@ -1353,7 +1420,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_seal_benchmark(iterations: u32, out: *mut
         #[cfg(not(feature = "device-benchmarks"))]
         {
             let _ = iterations;
-            Err(anyhow!("built without the device benchmarks"))
+            Err(FfiError::WithoutDeviceBenchmarks.into())
         }
     });
     unwrap_exc_or(res, false)
@@ -1383,27 +1450,28 @@ pub unsafe extern "C" fn zcashlc_ohttp_envelope_v2_benchmark(
 ) -> bool {
     let res = catch_panic(|| {
         if out.is_null() {
-            return Err(anyhow!("null output"));
+            return Err(FfiError::Null("output").into());
         }
         #[cfg(feature = "device-benchmarks")]
         {
             let dir = std::path::PathBuf::from(
                 std::str::from_utf8(unsafe { bytes(dir, dir_len)? })
-                    .map_err(|_| anyhow!("the directory is not UTF-8"))?,
+                    .map_err(|_| FfiError::NotUtf8("the directory"))?,
             );
             let result = crate::ohttp_envelope_bench::run(
                 &dir,
+                // Lossless (both): `usize` is at least 32 bits on every Apple target.
                 verify_iterations as usize,
                 accept_iterations as usize,
             )
-            .map_err(|e| anyhow!(e))?;
+            .map_err(|e| FfiError::Benchmark(e.to_string()))?;
             unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len()) };
             Ok(true)
         }
         #[cfg(not(feature = "device-benchmarks"))]
         {
             let _ = (dir, dir_len, verify_iterations, accept_iterations);
-            Err(anyhow!("built without the device benchmarks"))
+            Err(FfiError::WithoutDeviceBenchmarks.into())
         }
     });
     unwrap_exc_or(res, false)
@@ -1455,7 +1523,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_relay_url_for(
 ) -> *mut c_char {
     let res = catch_panic(|| {
         let gateway_host = std::str::from_utf8(unsafe { bytes(gateway_host, gateway_host_len)? })
-            .map_err(|_| anyhow!("the gateway host is not UTF-8"))?;
+            .map_err(|_| FfiError::NotUtf8("the gateway host"))?;
         match installed_networks().relay_for(&lookup_host(gateway_host)) {
             Some(relay_url) => Ok(CString::new(relay_url)?.into_raw()),
             None => Ok(ptr::null_mut()),
@@ -1494,7 +1562,10 @@ pub unsafe extern "C" fn zcashlc_ohttp_relay_permitted(
         };
         let networks = installed_networks();
         match NetworkRule::KnownHosts.network_for(&networks, &lookup_host(host)) {
-            Ok(network) => crate::ohttp_weights_v2::relay_permitted(&networks, network, relay),
+            Ok(network) => {
+                crate::ohttp_weights_v2::relay_use(&networks, network, relay)
+                    == crate::ohttp_weights_v2::RelayUse::Permitted
+            }
             Err(_) => true,
         }
     })
@@ -1506,9 +1577,9 @@ pub unsafe extern "C" fn zcashlc_ohttp_relay_permitted(
 /// # Safety
 ///
 /// As for [`bytes`].
-unsafe fn gateway_host_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a str> {
+unsafe fn gateway_host_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, FfiError> {
     std::str::from_utf8(unsafe { bytes(ptr, len)? })
-        .map_err(|_| anyhow!("the gateway host is not UTF-8"))
+        .map_err(|_| FfiError::NotUtf8("the gateway host"))
 }
 
 /// Returns the relay to post ONE request to the gateway `gateway_host` through, or null if the
@@ -1754,7 +1825,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_take_relay_weights(
             &profile.key_selection,
             networks.get(network),
         )?;
-        Ok(accepted.weights_supplied)
+        Ok(accepted.weights_supplied == ohttp_pq::WeightsObject::Supplied)
     });
     unwrap_exc_or(res, false)
 }
@@ -1788,9 +1859,8 @@ fn relay_sent_at(sent_at_ns: u64) -> Instant {
 /// # Safety
 ///
 /// As for [`bytes`].
-unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> anyhow::Result<&'a str> {
-    std::str::from_utf8(unsafe { bytes(ptr, len)? })
-        .map_err(|_| anyhow!("the relay URL is not UTF-8"))
+unsafe fn relay_url_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, FfiError> {
+    std::str::from_utf8(unsafe { bytes(ptr, len)? }).map_err(|_| FfiError::NotUtf8("the relay URL"))
 }
 
 /// Reports that a post sent through the relay at `relay_url` with the probe token `probe` (as for
@@ -1981,14 +2051,14 @@ unsafe fn dns_network(
     networks: &OhttpNetworks,
     host: *const u8,
     host_len: usize,
-) -> anyhow::Result<Network> {
+) -> Result<Network, FfiError> {
     let host = std::str::from_utf8(unsafe { bytes(host, host_len)? })
-        .map_err(|_| anyhow!("the gateway host is not UTF-8"))?;
+        .map_err(|_| FfiError::NotUtf8("the gateway host"))?;
     Ok(NetworkRule::KnownHosts.network_for(networks, &lookup_host(host))?)
 }
 
 /// The keys DNS name of `host`'s network when that network requires the version 2 envelope.
-unsafe fn dns_v2_keys_name(host: *const u8, host_len: usize) -> anyhow::Result<Option<String>> {
+unsafe fn dns_v2_keys_name(host: *const u8, host_len: usize) -> Result<Option<String>, FfiError> {
     let networks = installed_networks();
     let network = unsafe { dns_network(&networks, host, host_len)? };
     if ohttp_pq::envelope_v2(network).is_none() {
@@ -2028,10 +2098,11 @@ pub unsafe extern "C" fn zcashlc_ohttp_doh_v2_manifest_url(
 ) -> *mut c_char {
     let res = catch_panic(|| {
         let name = unsafe { dns_v2_keys_name(gateway_host, gateway_host_len)? }
-            .ok_or_else(|| anyhow!("the gateway's network does not use the version 2 envelope"))?;
+            .ok_or(FfiError::NotVersion2)?;
         let resolver = zodl_ohttp_client::DOH_RESOLVERS
+            // Lossless: `usize` is at least 32 bits on every Apple target.
             .get(index as usize)
-            .ok_or_else(|| anyhow!("no DoH resolver {index}"))?;
+            .ok_or(FfiError::NoDohResolver(index))?;
         Ok(CString::new(ohttp_pq::dns_v2_manifest_url(&name, resolver))?.into_raw())
     });
     unwrap_exc_or_null(res)
@@ -2054,10 +2125,11 @@ pub unsafe extern "C" fn zcashlc_ohttp_doh_v2_part_urls(
 ) -> *mut c_char {
     let res = catch_panic(|| {
         let name = unsafe { dns_v2_keys_name(gateway_host, gateway_host_len)? }
-            .ok_or_else(|| anyhow!("the gateway's network does not use the version 2 envelope"))?;
+            .ok_or(FfiError::NotVersion2)?;
         let resolver = zodl_ohttp_client::DOH_RESOLVERS
+            // Lossless: `usize` is at least 32 bits on every Apple target.
             .get(index as usize)
-            .ok_or_else(|| anyhow!("no DoH resolver {index}"))?;
+            .ok_or(FfiError::NoDohResolver(index))?;
         let manifest = unsafe { bytes(manifest, manifest_len)? };
         let urls = ohttp_pq::dns_v2_part_urls(&name, resolver, manifest)?;
         Ok(CString::new(urls.join("\n"))?.into_raw())
@@ -2091,16 +2163,16 @@ pub unsafe extern "C" fn zcashlc_ohttp_doh_v2_assemble(
 ) -> *mut u8 {
     let res = catch_panic(|| {
         if envelope_len_out.is_null() {
-            return Err(anyhow!("null envelope length output"));
+            return Err(FfiError::Null("envelope length output").into());
         }
         let name = unsafe { dns_v2_keys_name(gateway_host, gateway_host_len)? }
-            .ok_or_else(|| anyhow!("the gateway's network does not use the version 2 envelope"))?;
+            .ok_or(FfiError::NotVersion2)?;
         let manifest = unsafe { bytes(manifest, manifest_len)? };
         let all = unsafe { bytes(parts, parts_len)? };
         let lens: &[usize] = if part_count == 0 {
             &[]
         } else if part_lens.is_null() {
-            return Err(anyhow!("null part lengths"));
+            return Err(FfiError::Null("part lengths").into());
         } else {
             unsafe { std::slice::from_raw_parts(part_lens, part_count) }
         };
@@ -2110,12 +2182,12 @@ pub unsafe extern "C" fn zcashlc_ohttp_doh_v2_assemble(
             let end = at
                 .checked_add(len)
                 .filter(|&end| end <= all.len())
-                .ok_or_else(|| anyhow!("the part lengths exceed the parts"))?;
+                .ok_or(FfiError::PartLengthsExceed)?;
             split.push(&all[at..end]);
             at = end;
         }
         if at != all.len() {
-            return Err(anyhow!("the part lengths do not cover the parts"));
+            return Err(FfiError::PartLengthsShort.into());
         }
         let envelope = ohttp_pq::dns_v2_assemble(&name, manifest, &split)?;
         let (ptr, len) = ptr_from_vec(envelope);
@@ -2153,8 +2225,9 @@ pub unsafe extern "C" fn zcashlc_ohttp_doh_query_url(
         let networks = installed_networks();
         let network = unsafe { dns_network(&networks, gateway_host, gateway_host_len)? };
         let resolver = zodl_ohttp_client::DOH_RESOLVERS
+            // Lossless: `usize` is at least 32 bits on every Apple target.
             .get(index as usize)
-            .ok_or_else(|| anyhow!("no DoH resolver {index}"))?;
+            .ok_or(FfiError::NoDohResolver(index))?;
         // The host's network came from `networks`, which therefore configures it.
         let url = zodl_ohttp_client::doh_query_url(&networks, resolver, network)
             .ok_or_else(|| anyhow!("SDK invariant: missing OHTTP DNS configuration"))?;

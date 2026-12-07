@@ -29,7 +29,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those still read the version 1 envelope and may seal classic whatever `pqFloor` says, until the engine release
   with the post-quantum client.
   Sender-context pool policy: up to 16 contexts per network, filled after OHTTPEndpoints.warmSenderPool() (the app's
-  foreground; a sync start calls it) and refilled only after a context was used, at most 2 fill
+  foreground; a sync start calls it) and refilled only when a request asks it for one, at most 2 fill
   threads on devices of up to 4 cores (else 4), contexts expire 5 minutes after their preparation by the
   monotonic or the wall clock (the time a device was suspended counts) and are dropped when a context is taken, before a
   refill, at clearSenderPool() and senderPoolStats(), and at once on a key change; clearSenderPool() (the app's

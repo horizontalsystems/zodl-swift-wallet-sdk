@@ -13,7 +13,7 @@
 //!   the request. [`SenderPool`] keeps up to [`POOL_CAPACITY`] contexts per network, prepared
 //!   ahead of the requests on low-priority background threads (`prepare_chunked_request_for`),
 //!   so that a request seals with AEAD alone. It fills after [`SenderPool::warm`] (app
-//!   foreground, sync start) and refills only after a context was used. A context is single use,
+//!   foreground, sync start) and refills only when a request asks it for one. A context is single use,
 //!   dropped when the network's key changes, after [`POOL_TTL`], or with [`SenderPool::clear`]
 //!   (app background); it is never persisted and
 //!   never leaves the process. With no context ready the request is sealed inline with the
@@ -60,6 +60,17 @@ pub(crate) const POOL_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// The most threads one refill prepares contexts on.
 const MAX_REFILL_THREADS: usize = 4;
+
+/// A device of at most this many cores is a small one: a refill takes fewer threads on it.
+const SMALL_DEVICE_CORES: usize = 4;
+
+/// The most threads one refill prepares contexts on, on a small device.
+const SMALL_DEVICE_REFILL_THREADS: usize = 2;
+
+/// The nice value of a refill thread on Linux (the tests): below the default (0), above the
+/// lowest (19).
+#[cfg(target_os = "linux")]
+const REFILL_NICE: libc::c_int = 10;
 
 /// The KEM id of `suite`, how a suite crosses the native boundary.
 pub(crate) fn suite_code(suite: Suite) -> u16 {
@@ -109,11 +120,13 @@ static SIGNED_FLOORS: Mutex<[PqFloor; 2]> = Mutex::new([PqFloor::None, PqFloor::
 
 /// Raises `network`'s signed floor to `floor` (never lowers it).
 fn raise_signed_floor(network: Network, floor: PqFloor) {
+    // `slot` is 0 or 1 (one per network), the length of the array.
     let mut floors = SIGNED_FLOORS.lock().unwrap_or_else(PoisonError::into_inner);
     floors[slot(network)] = floors[slot(network)].max(floor);
 }
 
-/// The signed floor of the network in `slot`.
+/// The signed floor of the network in `slot`: 0 or 1, an index of [`KEYS`], which has the same
+/// length.
 fn signed_floor_at(slot: usize) -> PqFloor {
     SIGNED_FLOORS.lock().unwrap_or_else(PoisonError::into_inner)[slot]
 }
@@ -145,21 +158,20 @@ pub(crate) fn select_key(
 /// Records `config` as `network`'s verified key under `floor`, verified under the configuration
 /// of `epoch` ([`config_epoch`]): the pool drops the contexts of the network's previous key and,
 /// for a hybrid key, prepares new ones in the background. Nothing is registered when another
-/// configuration was installed since (the key's floor may be that of the earlier one). Whether it
-/// was registered.
+/// configuration was installed since (the key's floor may be that of the earlier one).
 pub(crate) fn register_key_at(
     epoch: u64,
     network: Network,
     config: &SuiteKeyConfig,
     floor: PqFloor,
-) -> bool {
+) -> Registration {
     // The pool's bucket is installed under the keys' lock, so that two registrations for one
     // network leave the key and the bucket of the same one (nothing takes the pool's lock and
     // then the keys').
     let fill = {
         let mut keys = KEYS.lock().unwrap_or_else(PoisonError::into_inner);
         if config_epoch() != epoch {
-            return false;
+            return Registration::Superseded;
         }
         keys[slot(network)] = Some(RegisteredKey {
             config: config.clone(),
@@ -167,10 +179,10 @@ pub(crate) fn register_key_at(
         });
         POOL.install(network, config)
     };
-    if fill && POOL.is_warm() {
+    if fill == PoolBucket::Hybrid && POOL.is_warm() {
         POOL.request_refill();
     }
-    true
+    Registration::Registered
 }
 
 /// Forgets `network`'s key (its configuration changed) and the contexts prepared for it.
@@ -290,20 +302,58 @@ struct Bucket {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PoolStats {
     /// Sealings that used a prepared context.
-    pub hits: u64,
+    pub(crate) hits: u64,
     /// Hybrid sealings that found no context ready and sealed inline.
-    pub misses: u64,
+    pub(crate) misses: u64,
     /// Contexts prepared and added to the pool.
-    pub prepared: u64,
+    pub(crate) prepared: u64,
     /// Contexts dropped unused because they were older than the pool's limit (by the monotonic
     /// clock or by the wall clock, which also counts the time the device was suspended).
-    pub expired: u64,
+    pub(crate) expired: u64,
     /// Contexts dropped unused because the key changed, the pool was cleared or was full.
-    pub discarded: u64,
+    pub(crate) discarded: u64,
     /// Preparations that failed (the random source).
-    pub prepare_failures: u64,
+    pub(crate) prepare_failures: u64,
     /// Contexts ready now.
-    pub ready: u64,
+    pub(crate) ready: u64,
+}
+
+/// Whether a network has a bucket of prepared contexts once its key is installed
+/// ([`SenderPool::install`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PoolBucket {
+    /// A hybrid key: the network has a bucket to fill.
+    Hybrid,
+    /// A classic key: no bucket.
+    None,
+}
+
+/// What became of a prepared context handed to the pool ([`SenderPool::put`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Put {
+    /// It is in its bucket.
+    Added,
+    /// It was dropped: the key changed, the pool was cleared, or the bucket is full.
+    Refused,
+}
+
+/// Whether an accepted version 2 envelope gave a relay weights object that was taken (or is the
+/// one held).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WeightsObject {
+    /// It gave one that is in force now.
+    Supplied,
+    /// It carried none, or one that was refused, or the network reads none.
+    NotSupplied,
+}
+
+/// Whether a verified key was recorded as its network's ([`register_key_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Registration {
+    /// It is the network's key now.
+    Registered,
+    /// Another configuration was installed since the key's fetch began: nothing was recorded.
+    Superseded,
 }
 
 /// Clears the refill flag when the refill thread unwinds. On its normal ways out the thread has
@@ -325,6 +375,9 @@ pub(crate) struct SenderPool {
     buckets: Mutex<[Option<Bucket>; 2]>,
     epochs: AtomicU64,
     refilling: AtomicBool,
+    /// The wall clock the contexts' lifetime is counted on (the system's; a test may give its
+    /// own).
+    host: &'static dyn PoolHost,
     /// Whether the pool may fill: set by [`SenderPool::warm`], cleared by [`SenderPool::clear`].
     warm: AtomicBool,
     /// How many times the pool was cleared. A refill notes it before it checks [`Self::warm`], and
@@ -347,6 +400,7 @@ impl SenderPool {
             buckets: Mutex::new([None, None]),
             epochs: AtomicU64::new(0),
             refilling: AtomicBool::new(false),
+            host: &SystemPoolHost,
             warm: AtomicBool::new(false),
             clears: AtomicU64::new(0),
             hits: AtomicU64::new(0),
@@ -372,7 +426,9 @@ impl SenderPool {
     /// went back counts as past the limit).
     fn expired(&self, prepared: &PreparedChunkedRequest, at: SystemTime) -> bool {
         prepared.age() > self.ttl
-            || SystemTime::now()
+            || self
+                .host
+                .now()
                 .duration_since(at)
                 .map_or(true, |age| age > self.ttl)
     }
@@ -388,18 +444,18 @@ impl SenderPool {
     }
 
     /// Makes `config` the key of `network`'s bucket: the contexts of another key are dropped. A
-    /// classic key has no bucket. Whether the network now has a bucket to fill.
-    pub(crate) fn install(&self, network: Network, config: &SuiteKeyConfig) -> bool {
+    /// classic key has no bucket.
+    pub(crate) fn install(&self, network: Network, config: &SuiteKeyConfig) -> PoolBucket {
         let mut buckets = self.buckets();
         let bucket = &mut buckets[slot(network)];
         if config.suite() == Suite::X25519HkdfSha256Aes128Gcm {
             if let Some(old) = bucket.take() {
                 Self::count(&self.discarded, old.contexts.len());
             }
-            return false;
+            return PoolBucket::None;
         }
         if bucket.as_ref().is_some_and(|b| b.config == *config) {
-            return true;
+            return PoolBucket::Hybrid;
         }
         if let Some(old) = bucket.take() {
             Self::count(&self.discarded, old.contexts.len());
@@ -409,7 +465,7 @@ impl SenderPool {
             epoch: self.epochs.fetch_add(1, Ordering::Relaxed) + 1,
             contexts: VecDeque::with_capacity(self.capacity),
         });
-        true
+        PoolBucket::Hybrid
     }
 
     /// Drops `network`'s bucket and its contexts.
@@ -478,14 +534,8 @@ impl SenderPool {
 
     /// Adds `prepared` to the bucket of `index` if the pool was not cleared since `cleared` (the
     /// count of clears its refill noted), the bucket still holds the key of `epoch` and has room;
-    /// else drops it. Whether it was added.
-    fn put(
-        &self,
-        index: usize,
-        epoch: u64,
-        cleared: u64,
-        prepared: PreparedChunkedRequest,
-    ) -> bool {
+    /// else drops it.
+    fn put(&self, index: usize, epoch: u64, cleared: u64, prepared: PreparedChunkedRequest) -> Put {
         let mut buckets = self.buckets();
         // Read under the lock `clear` counts under: a clear is either seen here, or empties the
         // bucket after this context went in.
@@ -494,13 +544,13 @@ impl SenderPool {
             Some(bucket)
                 if current && bucket.epoch == epoch && bucket.contexts.len() < self.capacity =>
             {
-                bucket.contexts.push_back((prepared, SystemTime::now()));
+                bucket.contexts.push_back((prepared, self.host.now()));
                 Self::count(&self.prepared, 1);
-                true
+                Put::Added
             }
             _ => {
                 Self::count(&self.discarded, 1);
-                false
+                Put::Refused
             }
         }
     }
@@ -521,7 +571,7 @@ impl SenderPool {
         if jobs.is_empty() {
             return (0, false);
         }
-        let threads = refill_threads().min(jobs.len());
+        let threads = refill_threads_for(self.host.cores()).min(jobs.len());
         let jobs = Mutex::new(jobs);
         let done = AtomicU64::new(0);
         let refused = AtomicBool::new(false);
@@ -529,8 +579,8 @@ impl SenderPool {
             for _ in 0..threads {
                 // A thread the system cannot start is passed over (`Scope::spawn` would panic):
                 // the others, or the next refill, prepare what is missing.
-                let spawned = std::thread::Builder::new().spawn_scoped(scope, || {
-                    lower_priority();
+                let work = || {
+                    self.host.lower_priority();
                     loop {
                         let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).pop();
                         let Some((index, epoch, config)) = job else {
@@ -540,7 +590,7 @@ impl SenderPool {
                             Ok(prepared) => {
                                 // Refused: the key changed or the pool was cleared since the
                                 // jobs were drawn up; this thread stops.
-                                if self.put(index, epoch, cleared, prepared) {
+                                if self.put(index, epoch, cleared, prepared) == Put::Added {
                                     done.fetch_add(1, Ordering::Relaxed);
                                 } else {
                                     refused.store(true, Ordering::Relaxed);
@@ -550,8 +600,8 @@ impl SenderPool {
                             Err(_) => Self::count(&self.prepare_failures, 1),
                         }
                     }
-                });
-                if spawned.is_err() {
+                };
+                if self.host.spawn_scoped(scope, Box::new(work)).is_err() {
                     Self::count(&self.prepare_failures, 1);
                 }
             }
@@ -577,51 +627,49 @@ impl SenderPool {
         {
             return;
         }
-        let spawned = std::thread::Builder::new()
-            .name("ohttp-pool".into())
-            .spawn(move || {
-                // A panic on this thread (a fill thread's, raised again by its scope) must not
-                // leave the flag set: no refill would ever run again.
-                let _release = ReleaseOnPanic(&self.refilling);
-                lower_priority();
-                loop {
-                    let (prepared, refused) = self.fill_since(cleared);
-                    let stats = self.stats();
-                    tracing::debug!(
-                        prepared,
-                        ready = stats.ready,
-                        hits = stats.hits,
-                        misses = stats.misses,
-                        "OHTTP sender pool refilled"
-                    );
-                    // The flag is given up and `warm` read in one total order with the
-                    // `warm` store and the flag's swap of a request made meanwhile (all four
-                    // sequentially consistent): either this thread sees the pool warm and goes
-                    // on, or that request sees the flag free and starts a refill.
-                    self.refilling.store(false, Ordering::SeqCst);
-                    // A request taken meanwhile found the refill running; go on unless the pool
-                    // is not warm, nothing is missing, nothing could be prepared, or another
-                    // refill took over. A round with a refused context (a key change, a clear)
-                    // says nothing about what can be prepared: the next round draws its jobs up
-                    // afresh. The count of clears is noted again first, as above.
-                    cleared = self.clears.load(Ordering::Acquire);
-                    if (prepared == 0 && !refused)
-                        || !self.is_warm()
-                        || self.wanted().is_empty()
-                        || self.refilling.swap(true, Ordering::SeqCst)
-                    {
-                        break;
-                    }
+        let work = move || {
+            // A panic on this thread (a fill thread's, raised again by its scope) must not
+            // leave the flag set: no refill would ever run again.
+            let _release = ReleaseOnPanic(&self.refilling);
+            self.host.lower_priority();
+            loop {
+                let (prepared, refused) = self.fill_since(cleared);
+                let stats = self.stats();
+                tracing::debug!(
+                    prepared,
+                    ready = stats.ready,
+                    hits = stats.hits,
+                    misses = stats.misses,
+                    "OHTTP sender pool refilled"
+                );
+                // The flag is given up and `warm` read in one total order with the
+                // `warm` store and the flag's swap of a request made meanwhile (all four
+                // sequentially consistent): either this thread sees the pool warm and goes
+                // on, or that request sees the flag free and starts a refill.
+                self.refilling.store(false, Ordering::SeqCst);
+                // A request taken meanwhile found the refill running; go on unless the pool
+                // is not warm, nothing is missing, nothing could be prepared, or another
+                // refill took over. A round with a refused context (a key change, a clear)
+                // says nothing about what can be prepared: the next round draws its jobs up
+                // afresh. The count of clears is noted again first, as above.
+                cleared = self.clears.load(Ordering::Acquire);
+                if (prepared == 0 && !refused)
+                    || !self.is_warm()
+                    || self.wanted().is_empty()
+                    || self.refilling.swap(true, Ordering::SeqCst)
+                {
+                    break;
                 }
-            });
-        if spawned.is_err() {
+            }
+        };
+        if self.host.spawn("ohttp-pool", Box::new(work)).is_err() {
             self.refilling.store(false, Ordering::SeqCst);
         }
     }
 
     /// Lets the pool fill (when the app comes to the foreground or a sync starts) and fills it
     /// now for the hybrid keys already known, in the background. From then on it refills only
-    /// after a context was used, and when a new hybrid key arrives.
+    /// when a request asks it for one, and when a new hybrid key arrives.
     pub(crate) fn warm(&'static self) {
         self.warm.store(true, Ordering::SeqCst);
         self.request_refill();
@@ -655,33 +703,90 @@ impl SenderPool {
     }
 }
 
-/// The threads of one refill on this device: [`refill_threads_for`] its cores.
-fn refill_threads() -> usize {
-    refill_threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()))
-}
-
-/// The threads of one refill on a device of `cores` cores: at most 2 up to 4 cores, else at
-/// most [`MAX_REFILL_THREADS`], and never more than `cores - 1` (at least 1): one core stays free
+/// The threads of one refill on a device of `cores` cores: at most
+/// [`SMALL_DEVICE_REFILL_THREADS`] up to [`SMALL_DEVICE_CORES`] cores, else at most
+/// [`MAX_REFILL_THREADS`], and never more than `cores - 1` (at least 1): one core stays free
 /// for the app.
 pub(crate) fn refill_threads_for(cores: usize) -> usize {
-    let cap = if cores <= 4 { 2 } else { MAX_REFILL_THREADS };
+    let cap = if cores <= SMALL_DEVICE_CORES {
+        SMALL_DEVICE_REFILL_THREADS
+    } else {
+        MAX_REFILL_THREADS
+    };
     cores.saturating_sub(1).clamp(1, cap)
 }
 
-/// Lowers the calling thread's scheduling priority, so that a refill never competes with the UI
-/// or the sync.
-fn lower_priority() {
-    // Utility QoS on Apple platforms: below the UI and the sync, above background work.
-    #[cfg(target_vendor = "apple")]
-    // SAFETY: sets the calling thread's own QoS class; no memory is passed.
-    unsafe {
-        crate::darwin_qos::pthread_set_qos_class_self_np(crate::darwin_qos::QOS_CLASS_UTILITY, 0);
+/// The device as the pool needs it: its wall clock, its cores and its threads. A capability the
+/// pool is built with ([`SystemPoolHost`] for the process's pool), so that the pool's own code
+/// makes no system call.
+pub(crate) trait PoolHost: Sync {
+    /// The wall clock.
+    fn now(&self) -> SystemTime;
+
+    /// How many cores the device has (1 when it does not say).
+    fn cores(&self) -> usize;
+
+    /// Lowers the calling thread's scheduling priority, so that a refill never competes with
+    /// the UI or the sync.
+    fn lower_priority(&self);
+
+    /// Starts the thread `name` on `work`. An error: the system could not start it.
+    fn spawn(&self, name: &str, work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>;
+
+    /// Starts a thread of `scope` on `work`. An error: the system could not start it.
+    fn spawn_scoped<'scope>(
+        &self,
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        work: Box<dyn FnOnce() + Send + 'scope>,
+    ) -> std::io::Result<()>;
+}
+
+/// The device the process runs on.
+pub(crate) struct SystemPoolHost;
+
+impl PoolHost for SystemPoolHost {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
     }
-    // On Linux (the tests) `setpriority` with `who` 0 sets the calling thread's nice value only.
-    #[cfg(target_os = "linux")]
-    // SAFETY: a plain system call on the calling thread; no memory is passed.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+
+    fn cores(&self) -> usize {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    }
+
+    fn lower_priority(&self) {
+        // Utility QoS on Apple platforms: below the UI and the sync, above background work.
+        #[cfg(target_vendor = "apple")]
+        // SAFETY: sets the calling thread's own QoS class; no memory is passed.
+        unsafe {
+            crate::darwin_qos::pthread_set_qos_class_self_np(
+                crate::darwin_qos::QOS_CLASS_UTILITY,
+                0,
+            );
+        }
+        // On Linux (the tests) `setpriority` with `who` 0 sets the calling thread's nice value
+        // only.
+        #[cfg(target_os = "linux")]
+        // SAFETY: a plain system call on the calling thread; no memory is passed.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, REFILL_NICE);
+        }
+    }
+
+    fn spawn(&self, name: &str, work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(work)
+            .map(drop)
+    }
+
+    fn spawn_scoped<'scope>(
+        &self,
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        work: Box<dyn FnOnce() + Send + 'scope>,
+    ) -> std::io::Result<()> {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, work)
+            .map(drop)
     }
 }
 
@@ -700,10 +805,10 @@ fn lower_priority() {
 /// malformed one is logged and left out (version 2 relay weights off), never an error.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnvelopeV2Values {
-    pub keys: Vec<String>,
-    pub min_signing_generation: u64,
-    pub pq_floor: PqFloor,
-    pub relay_weights_pq_key: Option<PqWeightsKey>,
+    pub(crate) keys: Vec<String>,
+    pub(crate) min_signing_generation: u64,
+    pub(crate) pq_floor: PqFloor,
+    pub(crate) relay_weights_pq_key: Option<PqWeightsKey>,
 }
 
 impl EnvelopeV2Values {
@@ -763,7 +868,7 @@ impl EnvelopeV2Values {
                 Err(rule) => {
                     tracing::warn!(
                         field = "relay_weights_pubkey_pq",
-                        reason = rule,
+                        reason = %rule,
                         "OHTTP relay weights version 2 off"
                     );
                     None
@@ -860,7 +965,10 @@ fn verifier_of(
 /// its verification budget). Nothing changes on an error. A network with the version 2 envelope
 /// on and a `relay_weights_pubkey_pq` reads version 2 relay weights (`ohttp_weights_v2`), its
 /// state in the same directory.
+/// The state directory is made through `files` and the relay weights state opened through it,
+/// never here.
 pub(crate) fn configure_envelope_v2(
+    files: &dyn crate::ohttp_state_files::StateFiles,
     state_dir: Option<&Path>,
     mainnet: Option<&EnvelopeV2Values>,
     testnet: Option<&EnvelopeV2Values>,
@@ -926,7 +1034,7 @@ pub(crate) fn configure_envelope_v2(
                     verifier: Arc::clone(&s.verifier),
                 },
                 None => {
-                    std::fs::create_dir_all(dir).map_err(|_| Error::Setup {
+                    files.prepare_directory(dir).map_err(|_| Error::Setup {
                         what: "anti-rollback state directory",
                         rule: "must be a directory the app can create and write",
                     })?;
@@ -959,7 +1067,7 @@ pub(crate) fn configure_envelope_v2(
     ];
     drop(current);
     crate::ohttp_weights_v2::set_settings(weights.0, weights.1);
-    crate::ohttp_config::reapply();
+    crate::ohttp_config::reapply(files);
     Ok(())
 }
 
@@ -980,12 +1088,12 @@ fn envelope_v2_any() -> bool {
 
 /// A key out of a version 2 envelope.
 pub(crate) struct EnvelopeV2Key {
-    pub config: SuiteKeyConfig,
-    pub floor: PqFloor,
-    pub not_after: u64,
+    pub(crate) config: SuiteKeyConfig,
+    pub(crate) floor: PqFloor,
+    pub(crate) not_after: u64,
     /// Whether this envelope gave a version 2 relay weights object that was taken (or is the one
     /// held).
-    pub weights_supplied: bool,
+    pub(crate) weights_supplied: WeightsObject,
 }
 
 /// Accepts the version 2 envelope `body` at `now` (Unix seconds) with `verifier` (its state
@@ -1007,8 +1115,14 @@ pub(crate) fn accept_envelope_v2(
     // (`ohttp_relay_sources`).
     let supplied = crate::ohttp_weights_v2::take(config, verifier.network(), &accepted, now);
     let floor = accepted.floor();
-    // Known from here on, whether or not this envelope's key is the one used.
-    raise_signed_floor(verifier.network(), floor);
+    // Known from here on, whether or not this envelope's key is the one used; only while
+    // `verifier` is still the network's (its settings may have been replaced during the fetch,
+    // and the floor of the earlier ones must not land on the new ones).
+    if envelope_v2(verifier.network())
+        .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current), verifier))
+    {
+        raise_signed_floor(verifier.network(), floor);
+    }
     let config = select_key(accepted.configs(), selection, floor)?;
     Ok(EnvelopeV2Key {
         config,
@@ -1260,7 +1374,7 @@ mod tests {
         let config = hybrid_config(3);
         assert!(pool.take(&config).is_none());
         assert_eq!(pool.stats().misses, 1);
-        assert!(pool.install(Network::Testnet, &config));
+        assert_eq!(pool.install(Network::Testnet, &config), PoolBucket::Hybrid);
         assert_eq!(pool.fill(), 4);
         assert_eq!(pool.fill(), 0);
         for _ in 0..4 {
@@ -1280,16 +1394,16 @@ mod tests {
         let (old, new) = (hybrid_config(4), hybrid_config(5));
         pool.install(Network::Mainnet, &old);
         pool.fill();
-        assert!(pool.install(Network::Mainnet, &new));
+        assert_eq!(pool.install(Network::Mainnet, &new), PoolBucket::Hybrid);
         assert_eq!(pool.stats().discarded, 3);
         assert!(pool.take(&old).is_none());
         pool.fill();
         let prepared = pool.take(&new).unwrap();
         assert!(prepared.is_for(&new) && !prepared.is_for(&old));
-        assert!(pool.install(Network::Mainnet, &new));
+        assert_eq!(pool.install(Network::Mainnet, &new), PoolBucket::Hybrid);
         assert_eq!(pool.stats().ready, 2);
         let classic = select_key(&classic_doc(), &KeySelection::LIBRARY, PqFloor::None).unwrap();
-        assert!(!pool.install(Network::Mainnet, &classic));
+        assert_eq!(pool.install(Network::Mainnet, &classic), PoolBucket::None);
         assert_eq!(pool.stats().ready, 0);
         assert_eq!(pool.fill(), 0);
     }
@@ -1449,7 +1563,13 @@ mod tests {
             )
             .is_err()
         );
-        configure_envelope_v2(None, None, None).unwrap();
+        configure_envelope_v2(
+            &crate::ohttp_state_files::SystemStateFiles,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(envelope_v2(Network::Mainnet).is_none());
         assert!(envelope_v2(Network::Testnet).is_none());
     }
@@ -1516,14 +1636,24 @@ mod tests {
             ..EnvelopeV2Values::default()
         };
         assert!(matches!(
-            configure_envelope_v2(None, None, Some(&floor_only)),
+            configure_envelope_v2(
+                &crate::ohttp_state_files::SystemStateFiles,
+                None,
+                None,
+                Some(&floor_only)
+            ),
             Err(Error::Setup {
                 what: "pq_floor",
                 ..
             })
         ));
         assert!(matches!(
-            configure_envelope_v2(Some(&temp_dir("floor")), Some(&floor_only), None),
+            configure_envelope_v2(
+                &crate::ohttp_state_files::SystemStateFiles,
+                Some(&temp_dir("floor")),
+                Some(&floor_only),
+                None
+            ),
             Err(Error::Setup {
                 what: "pq_floor",
                 ..
@@ -1707,7 +1837,12 @@ mod tests {
         let keys = EnvelopeV2Values::from_config(&ed, &pq, "", "", 0, "", "").unwrap();
         // Keys without the state directory, a directory that is not absolute.
         assert!(matches!(
-            configure_envelope_v2(None, None, Some(&keys)),
+            configure_envelope_v2(
+                &crate::ohttp_state_files::SystemStateFiles,
+                None,
+                None,
+                Some(&keys)
+            ),
             Err(Error::Setup {
                 what: "signing_pubkey_v2_ed25519",
                 ..
@@ -1715,7 +1850,12 @@ mod tests {
         ));
         for dir in ["", "relative/dir"] {
             assert!(matches!(
-                configure_envelope_v2(Some(Path::new(dir)), None, Some(&keys)),
+                configure_envelope_v2(
+                    &crate::ohttp_state_files::SystemStateFiles,
+                    Some(Path::new(dir)),
+                    None,
+                    Some(&keys)
+                ),
                 Err(Error::Setup {
                     what: "envelope_v2_state_directory",
                     ..
@@ -1724,9 +1864,21 @@ mod tests {
         }
         assert!(envelope_v2(Network::Testnet).is_none());
         // Accepted with an absolute directory; then back to the defaults.
-        configure_envelope_v2(Some(&temp_dir("partial")), None, Some(&keys)).unwrap();
+        configure_envelope_v2(
+            &crate::ohttp_state_files::SystemStateFiles,
+            Some(&temp_dir("partial")),
+            None,
+            Some(&keys),
+        )
+        .unwrap();
         assert!(envelope_v2(Network::Testnet).is_some());
-        configure_envelope_v2(None, None, None).unwrap();
+        configure_envelope_v2(
+            &crate::ohttp_state_files::SystemStateFiles,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(envelope_v2(Network::Testnet).is_none());
     }
 
@@ -1742,21 +1894,23 @@ mod tests {
         let _guard = crate::ohttp_config::lock_installed_networks();
         let config = hybrid_config(12);
         let epoch = config_epoch();
-        configure_envelope_v2(None, None, None).unwrap();
-        assert!(!register_key_at(
-            epoch,
-            Network::Mainnet,
-            &config,
-            PqFloor::None
-        ));
+        configure_envelope_v2(
+            &crate::ohttp_state_files::SystemStateFiles,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            register_key_at(epoch, Network::Mainnet, &config, PqFloor::None),
+            Registration::Superseded
+        );
         // An unregistered key on a process without version 2 or a floor: none.
         assert_eq!(floor_for(&config, None), PqFloor::None);
-        assert!(register_key_at(
-            config_epoch(),
-            Network::Mainnet,
-            &config,
-            PqFloor::Pq1
-        ));
+        assert_eq!(
+            register_key_at(config_epoch(), Network::Mainnet, &config, PqFloor::Pq1),
+            Registration::Registered
+        );
         assert_eq!(floor_for(&config, None), PqFloor::Pq1);
         // A key that is not the registered one, named for its network (no version 2 here): the
         // floor of that network's registered key, and none for the other network.
@@ -1767,12 +1921,10 @@ mod tests {
         assert_eq!(floor_for(&other, Some(Network::Mainnet)), PqFloor::None);
         // A floor that an envelope of the network signed since (accepted for another key, or
         // for its relay weights object alone) reaches the key in use, and is never lowered.
-        assert!(register_key_at(
-            config_epoch(),
-            Network::Mainnet,
-            &other,
-            PqFloor::None
-        ));
+        assert_eq!(
+            register_key_at(config_epoch(), Network::Mainnet, &other, PqFloor::None),
+            Registration::Registered
+        );
         assert_eq!(floor_for(&other, Some(Network::Mainnet)), PqFloor::None);
         raise_signed_floor(Network::Mainnet, PqFloor::Pq1);
         raise_signed_floor(Network::Mainnet, PqFloor::None);
@@ -1856,7 +2008,7 @@ mod tests {
         }
         // As `register_key` for a new hybrid key: the refill may still run for the old one, so
         // the request finds it running. Its round is refused and the next one fills the new key.
-        assert!(ROTATED.install(Network::Testnet, &new));
+        assert_eq!(ROTATED.install(Network::Testnet, &new), PoolBucket::Hybrid);
         ROTATED.request_refill();
         let start = std::time::Instant::now();
         while ROTATED.stats().ready < 16 {

@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
+use crate::ohttp_pq::WeightsObject;
 use zodl_ohttp_client::{
     AcceptedEnvelopeV2, FileRelayWeightsStorage, Network, OhttpConfig, OhttpNetworks,
     RelayWeightsStorage, RelayWeightsV2Event, RelayWeightsV2Refused,
@@ -33,44 +34,72 @@ use zodl_ohttp_client::{
 /// The length of an ML-DSA-87 public key, in bytes.
 const ML_DSA_87_PUBLIC_KEY_BYTES: usize = 2592;
 
+/// Why a text is no post-quantum relay weights key (`ml-dsa-87:<generation>:<hex>`). The message
+/// names the rule, never the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PqWeightsKeyError {
+    /// Not three parts separated by `:`.
+    Form,
+    /// The algorithm is not `ml-dsa-87`.
+    Algorithm,
+    /// The generation is not a decimal number without leading zeros that fits 64 bits.
+    Generation,
+    /// The generation is 0 (generations start at 1).
+    GenerationZero,
+    /// The key is not the hex of an ML-DSA-87 public key.
+    Key,
+}
+
+impl std::fmt::Display for PqWeightsKeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Form => "must be ml-dsa-87:<generation>:<hex>",
+            Self::Algorithm => "must name ml-dsa-87",
+            Self::Generation => "must carry a decimal generation",
+            Self::GenerationZero => "must carry a generation from 1",
+            Self::Key => "must be the ML-DSA-87 public key in hex",
+        })
+    }
+}
+
 /// A network's post-quantum relay weights key: its generation and the raw key in lower-case hex.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PqWeightsKey {
-    pub generation: u64,
-    pub hex: String,
+    pub(crate) generation: u64,
+    pub(crate) hex: String,
 }
 
 impl PqWeightsKey {
     /// `text` read as `ml-dsa-87:<decimal generation>:<hex of an ML-DSA-87 public key>` (trimmed,
-    /// either case), or the rule it breaks (never the value).
-    pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
+    /// either case), or the rule it breaks.
+    pub(crate) fn parse(text: &str) -> Result<Self, PqWeightsKeyError> {
         let text = text.trim();
         let mut parts = text.splitn(3, ':');
         let (Some(alg), Some(generation), Some(hex_key)) =
             (parts.next(), parts.next(), parts.next())
         else {
-            return Err("must be ml-dsa-87:<generation>:<hex>");
+            return Err(PqWeightsKeyError::Form);
         };
         if !alg.eq_ignore_ascii_case("ml-dsa-87") {
-            return Err("must name ml-dsa-87");
+            return Err(PqWeightsKeyError::Algorithm);
         }
         if generation.is_empty()
             || generation.len() > 20
             || !generation.bytes().all(|b| b.is_ascii_digit())
             || (generation.len() > 1 && generation.starts_with('0'))
         {
-            return Err("must carry a decimal generation");
+            return Err(PqWeightsKeyError::Generation);
         }
         let generation = generation
             .parse::<u64>()
-            .map_err(|_| "must carry a decimal generation")?;
+            .map_err(|_| PqWeightsKeyError::Generation)?;
         if generation == 0 {
-            return Err("must carry a generation from 1");
+            return Err(PqWeightsKeyError::GenerationZero);
         }
         if hex_key.len() != 2 * ML_DSA_87_PUBLIC_KEY_BYTES
             || !hex_key.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            return Err("must be the ML-DSA-87 public key in hex");
+            return Err(PqWeightsKeyError::Key);
         }
         Ok(Self {
             generation,
@@ -87,8 +116,8 @@ impl PqWeightsKey {
 /// What turns version 2 relay weights on for a network: its key and the state directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WeightsV2Setting {
-    pub key: PqWeightsKey,
-    pub dir: PathBuf,
+    pub(crate) key: PqWeightsKey,
+    pub(crate) dir: PathBuf,
 }
 
 /// The settings of mainnet and testnet, from the post-quantum configuration.
@@ -178,7 +207,10 @@ fn observer(event: RelayWeightsV2Event) {
 /// Loads, for each network of `networks` with a post-quantum relay weights key, its state from
 /// its file in the state directory, once per process for one key and relay list. A file that
 /// cannot be opened or read is logged and left out (the crate works from memory).
-pub(crate) fn load_states(networks: &OhttpNetworks) {
+pub(crate) fn load_states(
+    files: &dyn crate::ohttp_state_files::StateFiles,
+    networks: &OhttpNetworks,
+) {
     let _ = zodl_ohttp_client::set_relay_weights_v2_observer(observer);
     let settings = SETTINGS
         .read()
@@ -215,7 +247,7 @@ pub(crate) fn load_states(networks: &OhttpNetworks) {
             let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
             match opened.get(&path) {
                 Some(storage) => Arc::clone(storage),
-                None => match FileRelayWeightsStorage::open(&path) {
+                None => match files.open_relay_weights(&path) {
                     Ok(storage) => {
                         let storage = Arc::new(storage);
                         opened.insert(path.clone(), Arc::clone(&storage));
@@ -257,33 +289,43 @@ pub(crate) fn take(
     network: Network,
     accepted: &AcceptedEnvelopeV2,
     now: u64,
-) -> bool {
+) -> WeightsObject {
     let Some(config) = config.filter(|c| c.relay_weights_pq_key().is_some()) else {
-        return false;
+        return WeightsObject::NotSupplied;
     };
     match config.take_relay_weights_v2_from_envelope_v2_for(network, accepted, now) {
-        Ok(_) => true,
-        Err(RelayWeightsV2Refused::Absent) => false,
+        Ok(_) => WeightsObject::Supplied,
+        Err(RelayWeightsV2Refused::Absent) => WeightsObject::NotSupplied,
         Err(refused) => {
             tracing::debug!(
                 network = network.as_str(),
                 refused = %refused,
                 "OHTTP relay weights version 2 object not taken"
             );
-            false
+            WeightsObject::NotSupplied
         }
     }
 }
 
-/// Whether a request of the gateway `gateway_host` may go to `relay_url` now: false only for a
-/// relay a valid version 2 object excludes (or a URL that is no relay of a network with version
-/// 2 relay weights on).
-pub(crate) fn relay_permitted(networks: &OhttpNetworks, network: Network, relay_url: &str) -> bool {
+/// Whether a relay may be used now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RelayUse {
+    /// It may: no valid version 2 object excludes it, or the network reads none.
+    Permitted,
+    /// It may not: a valid version 2 object excludes it, or the URL is no relay of a network
+    /// with version 2 relay weights on.
+    Excluded,
+}
+
+/// Whether a request of `network` may go to `relay_url` now.
+pub(crate) fn relay_use(networks: &OhttpNetworks, network: Network, relay_url: &str) -> RelayUse {
     match networks.get(network) {
-        Some(config) if config.relay_weights_pq_key().is_some() => {
-            config.relay_permitted(relay_url)
+        Some(config)
+            if config.relay_weights_pq_key().is_some() && !config.relay_permitted(relay_url) =>
+        {
+            RelayUse::Excluded
         }
-        _ => true,
+        _ => RelayUse::Permitted,
     }
 }
 

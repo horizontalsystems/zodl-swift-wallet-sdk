@@ -283,8 +283,8 @@ extension OHTTPEndpoints {
     }
 
     /// Lets the pool of sender contexts of the hybrid suite fill, and fills it in the background: call it when the app
-    /// comes to the foreground (a sync start calls it too). From then on the pool refills only after a context was
-    /// used. Returns at once; prepares nothing without a hybrid gateway key.
+    /// comes to the foreground (a sync start calls it too). From then on the pool refills only when a request asks
+    /// it for one. Returns at once; prepares nothing without a hybrid gateway key.
     /// - Experimental: post-quantum OHTTP; may change without a major release.
     public static func warmSenderPool() {
         OHTTPNative.warmSenderPool()

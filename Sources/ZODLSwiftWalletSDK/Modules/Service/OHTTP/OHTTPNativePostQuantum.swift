@@ -245,8 +245,8 @@ extension OHTTPNative {
         )
     }
 
-    /// Lets the sender-context pool fill and fills it in the background; from then on it refills only after a context
-    /// was used. Returns at once.
+    /// Lets the sender-context pool fill and fills it in the background; from then on it refills only when a request
+    /// asks it for one. Returns at once.
     static func warmSenderPool() {
         zcashlc_ohttp_sender_pool_warm()
     }
