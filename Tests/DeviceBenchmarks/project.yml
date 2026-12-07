@@ -1,0 +1,67 @@
+# Host app + hosted XCTest bundle for the OHTTP seal benchmark on real devices.
+# Debug only. Generated into an Xcode project by XcodeGen in
+# .github/workflows/device-farm-seal-bench.yml; nothing here is part of the SDK product.
+#
+# Signing comes only from the command line of that workflow (BENCH_* settings):
+# BENCH_BUNDLE_ID, BENCH_TEAM_ID, BENCH_PROFILE_UUID, BENCH_SIGN_IDENTITY.
+# SEAL_BENCH_ITERATIONS sets the number of sealings per measurement (default 1000).
+# ENVELOPE_BENCH_ITERATIONS sets the number of version 2 envelope verifications (default 200,
+# empty = not run); 50 acceptances (cold and restart) run with it.
+name: SealBenchmarkHost
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  ZODLSwiftWalletSDK:
+    path: ../..
+settings:
+  base:
+    SEAL_BENCH_ITERATIONS: "1000"
+    ENVELOPE_BENCH_ITERATIONS: "200"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: $(BENCH_TEAM_ID)
+    CODE_SIGN_IDENTITY: $(BENCH_SIGN_IDENTITY)
+    ENABLE_TESTABILITY: "YES"
+targets:
+  SealBenchmarkHost:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: ZODLSwiftWalletSDK
+        product: ZODLSwiftWalletSDK
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_ID)
+        PROVISIONING_PROFILE_SPECIFIER: $(BENCH_PROFILE_UUID)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    # Generated plist (not GENERATE_INFOPLIST_FILE): it carries SealBenchIterations for the standalone run.
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: SealBench
+        UILaunchScreen: {}
+        SealBenchIterations: $(SEAL_BENCH_ITERATIONS)
+        EnvelopeBenchIterations: $(ENVELOPE_BENCH_ITERATIONS)
+    scheme:
+      testTargets: [SealBenchmarkTests]
+      gatherCoverageData: false
+  SealBenchmarkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    # Hosted in the app (TEST_HOST/BUNDLE_LOADER): the SDK is linked once, into the app.
+    dependencies:
+      - target: SealBenchmarkHost
+    info:
+      path: Tests/Info.plist
+      properties:
+        SealBenchIterations: $(SEAL_BENCH_ITERATIONS)
+        EnvelopeBenchIterations: $(ENVELOPE_BENCH_ITERATIONS)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_ID).tests

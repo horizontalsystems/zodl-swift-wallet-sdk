@@ -3,6 +3,7 @@
 # --arm-macos, --arm-ios, --arm-simulator select subsets; --arm-all (or no flag)
 # builds all three slices. --cached downloads the pinned ARM64 release.
 # --trace enables OHTTP client trace ids for QA builds only; never ship it.
+# --device-benchmarks adds the device benchmark entry points (benchmark builds only).
 set -eo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +13,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 usage() {
     echo "Error: $1" >&2
     cat >&2 <<'USAGE'
-Usage: ./Scripts/init-local-ffi.sh [option] [--trace]
+Usage: ./Scripts/init-local-ffi.sh [option] [--trace] [--device-benchmarks]
   (no option)      Build all three ARM64 slices from source.
   --arm-all        Build all three ARM64 slices from source.
   --arm-macos      Build only ARM64 macOS.
@@ -20,6 +21,8 @@ Usage: ./Scripts/init-local-ffi.sh [option] [--trace]
   --arm-simulator  Build only ARM64 iOS simulator.
   --cached         Download the pinned canonical ARM64 release.
   --trace          QA build with the ohttp-trace feature; never ship it.
+  --device-benchmarks
+                   Benchmark build with the device-benchmarks feature; never ship it.
 USAGE
     exit 1
 }
@@ -27,7 +30,9 @@ FFI_CARGO_FEATURES=""
 ARGS=()
 for arg in "$@"; do
     if [[ "$arg" == "--trace" ]]; then
-        FFI_CARGO_FEATURES="ohttp-trace"
+        FFI_CARGO_FEATURES="${FFI_CARGO_FEATURES:+$FFI_CARGO_FEATURES,}ohttp-trace"
+    elif [[ "$arg" == "--device-benchmarks" ]]; then
+        FFI_CARGO_FEATURES="${FFI_CARGO_FEATURES:+$FFI_CARGO_FEATURES,}device-benchmarks"
     else
         ARGS+=("$arg")
     fi
@@ -48,7 +53,7 @@ case "${ARGS[0]:-}" in
 esac
 
 if [[ "$MODE" == cached && -n "$FFI_CARGO_FEATURES" ]]; then
-    usage "--trace needs a source build; it cannot be combined with --cached."
+    usage "--trace and --device-benchmarks need a source build; they cannot be combined with --cached."
 fi
 
 # Keep an explicitly selected compiler or fixture toolchain on PATH.

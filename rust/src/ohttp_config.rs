@@ -27,22 +27,31 @@ use zodl_ohttp_client::{
 
 use crate::{unwrap_exc_or, unwrap_exc_or_null};
 
-/// The installed configuration together with the gateway host lists that belong to it.
+/// The installed configuration together with the gateway host lists that belong to it, and the
+/// configuration as the app passed it (`base`): `networks` is `base` with the post-quantum relay
+/// weights keys of the networks that have version 2 relay weights on
+/// ([`crate::ohttp_weights_v2::apply`]).
 #[derive(Clone)]
 struct Installed {
+    base: Arc<OhttpNetworks>,
     networks: Arc<OhttpNetworks>,
     hosts: Arc<ThirdPartyHostLists>,
 }
 
 impl Installed {
-    /// The pair for `networks`, whose host lists start from the compiled bootstrap list.
-    fn new(networks: OhttpNetworks) -> Self {
-        let networks = Arc::new(networks);
+    /// The pair for `base` (with the relay weights keys applied), whose host lists start from the
+    /// compiled bootstrap list.
+    fn new(base: OhttpNetworks) -> Self {
+        let networks = Arc::new(crate::ohttp_weights_v2::apply(&base));
         let hosts = Arc::new(ThirdPartyHostLists::new(
             Arc::clone(&networks),
             crate::ohttp_hosts::BOOTSTRAP_THIRD_PARTY_HOSTS,
         ));
-        Self { networks, hosts }
+        Self {
+            base: Arc::new(base),
+            networks,
+            hosts,
+        }
     }
 }
 
@@ -76,9 +85,33 @@ pub(crate) fn installed_third_party_hosts() -> Arc<ThirdPartyHostLists> {
     )
 }
 
-/// Replaces the installed configuration with `networks`, and the host lists with new ones.
+/// Replaces the installed configuration with `networks`, and the host lists with new ones. The
+/// relay weights state of the networks with version 2 relay weights on is loaded first, under
+/// the lock, so that no reader gets the new configuration before the exclusions stored for it
+/// apply (the crate keeps the state by the keys and the relay list, not by the instance).
 fn install(networks: OhttpNetworks) {
-    *INSTALLED.write().unwrap_or_else(PoisonError::into_inner) = Installed::new(networks);
+    let installed = Installed::new(networks);
+    let mut current = INSTALLED.write().unwrap_or_else(PoisonError::into_inner);
+    crate::ohttp_weights_v2::load_states(&installed.networks);
+    *current = installed;
+    drop(current);
+    crate::ohttp_pq::bump_config_epoch();
+}
+
+/// Applies the relay weights settings in force again to the configuration the app installed
+/// (after the post-quantum settings changed). The installed configuration and its host lists
+/// stay as they are when the result is the same.
+pub(crate) fn reapply() {
+    let mut installed = INSTALLED.write().unwrap_or_else(PoisonError::into_inner);
+    let networks = crate::ohttp_weights_v2::apply(&installed.base);
+    if networks != *installed.networks {
+        let next = Installed::new((*installed.base).clone());
+        // Loaded before the configuration is published, as in `install`.
+        crate::ohttp_weights_v2::load_states(&next.networks);
+        *installed = next;
+    } else {
+        crate::ohttp_weights_v2::load_states(&installed.networks);
+    }
 }
 
 /// The OHTTP configuration of one network, as [`zcashlc_ohttp_configure`] takes it: four UTF-8

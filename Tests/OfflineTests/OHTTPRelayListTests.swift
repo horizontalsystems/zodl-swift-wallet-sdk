@@ -164,6 +164,48 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertEqual(recorder.gets, [a, b], "the stable relay first, then the next one; no DoH query")
     }
 
+    func testTheKeyFetchFollowsTheCoresOrderOfSources() async throws {
+        let (a, b) = try installRelays("keyorder")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder, get: { $0 == b ? 503 : 200 }) { _ in 409 }
+
+        // As the core's draw with version 2 relay weights on: another relay than the stable one first.
+        try await OHTTPTransport.$keySourcesForTesting.withValue({ $0.reversed() }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [b, a], "the order the core gives, not the list order")
+    }
+
+    func testAKeyFetchAsksAnotherRelayForTheRelayWeightsObjectAloneWhileOneIsDue() async throws {
+        let (a, b) = try installRelays("keyweights")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+        let relays = ["https://\(a)/relay", "https://\(b)/relay"]
+
+        // The core names the relays worth asking: the envelope gave no valid object and one is due.
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ relays }) {
+            try await OHTTPTransport.$relayWeightsTakerForTesting.withValue({ _ in true }) {
+                _ = try await transport.keyConfig()
+            }
+        }
+
+        XCTAssertEqual(recorder.gets, [a, b], "the key through the stable relay, then the object alone")
+        XCTAssertLessThanOrEqual(recorder.getTimeouts.last ?? 99, 2, "asked briefly")
+    }
+
+    func testNoRelayIsAskedForTheRelayWeightsObjectWhenNoneIsDue() async throws {
+        let (a, _) = try installRelays("keynoweights")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ [] }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [a])
+    }
+
     func testEveryRelayRateLimitingTheKeyFetchIsBackOffNotAReasonForDNS() async throws {
         let (a, b) = try installRelays("keylimit")
         let recorder = Recorder()

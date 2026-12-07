@@ -130,14 +130,20 @@ extension OHTTPTransport {
     /// keeps it open.
     nonisolated func stream(request: OHTTPRequest, timeoutMS: Int) async throws -> OHTTPStreamedInner {
         var health = OHTTPHealthTraffic(route: healthRoute, request: request)
+        // One suite for every attempt of the call (the retry after a freshness refusal included).
+        let pin = OHTTPSuitePin()
         do {
-            let first = try await OHTTPHealthTraffic.$current.withValue(health) {
-                try await streamOnce(request: request, timeoutMS: timeoutMS, health: health)
+            let first = try await OHTTPSuitePin.$current.withValue(pin) {
+                try await OHTTPHealthTraffic.$current.withValue(health) {
+                    try await streamOnce(request: request, timeoutMS: timeoutMS, health: health)
+                }
             }
             if first.isFreshnessRefusal {
                 health = OHTTPHealthTraffic(ticket: health.ticket)
-                let retry = try await OHTTPHealthTraffic.$current.withValue(health) {
-                    try await streamOnce(request: request, timeoutMS: timeoutMS, health: health)
+                let retry = try await OHTTPSuitePin.$current.withValue(pin) {
+                    try await OHTTPHealthTraffic.$current.withValue(health) {
+                        try await streamOnce(request: request, timeoutMS: timeoutMS, health: health)
+                    }
                 }
                 return Self.observed(retry, health: health)
             }

@@ -1,0 +1,304 @@
+name: Device seal benchmark
+
+# OHTTP sealing on real iPhones: seals 2 KiB requests (classic inline, hybrid 0x0051 inline, hybrid
+# with a prepared sender context, preparation) against fixed test keys, and verifies and accepts a
+# synthetic version 2 envelope signed with test keys; no network to any gateway. Debug build of the
+# SDK over the release-profile Rust library built with the feature `device-benchmarks` (the only
+# build that carries the benchmark entry points), so the timings are those of the shipped Rust code.
+#
+# Harness: Tests/DeviceBenchmarks (XcodeGen project: host app + hosted XCTest bundle).
+# Driver: Scripts/ci/device_farm_seal_bench.py (upload, schedule, wait, collect, budget table).
+#
+# Needs (secrets of the environment device-benchmark):
+#   DEVICEFARM_IOS_CERT_P12_BASE64      base64 of an Apple Development certificate + key (.p12)
+#   DEVICEFARM_IOS_CERT_PASSWORD        its export password
+#   DEVICEFARM_IOS_PROFILE_BASE64       base64 of a development provisioning profile for the
+#                                       bench bundle id (or a wildcard development profile)
+# and (repository variables):
+#   DEVICEFARM_ROLE_ARN                 OIDC role (upload/schedule on one device lab project)
+#   DEVICEFARM_PROJECT_ARN              device lab project
+#   DEVICEFARM_IOS_POOL_ARN             device pool
+#   DEVICEFARM_REGION                   the region of the device lab project
+#   DEVICEFARM_IOS_BUNDLE_ID            optional; required only with a wildcard profile
+# Without them the job stops in its first step, before any build. Dispatch only; the job timeout
+# caps a stuck run, and a cancelled run is stopped in the device lab too.
+
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Sealings per measurement (1 to 10000)
+        required: true
+        default: "1000"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    name: iOS seal benchmark on devices
+    runs-on: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 150
+    # The signing secrets live in this environment, and the device lab role trusts only its subject.
+    environment: device-benchmark
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      DF_DIR: ${{ github.workspace }}/devicefarm
+      BENCH_DIR: Tests/DeviceBenchmarks
+
+    steps:
+    - name: Check the signing material and the device lab settings
+      env:
+        CERT_P12: ${{ secrets.DEVICEFARM_IOS_CERT_P12_BASE64 }}
+        CERT_PASSWORD: ${{ secrets.DEVICEFARM_IOS_CERT_PASSWORD }}
+        PROFILE: ${{ secrets.DEVICEFARM_IOS_PROFILE_BASE64 }}
+        ROLE_ARN: ${{ vars.DEVICEFARM_ROLE_ARN }}
+        PROJECT_ARN: ${{ vars.DEVICEFARM_PROJECT_ARN }}
+        POOL_ARN: ${{ vars.DEVICEFARM_IOS_POOL_ARN }}
+        REGION: ${{ vars.DEVICEFARM_REGION }}
+        ITERATIONS: ${{ inputs.iterations }}
+      run: |
+        missing=()
+        [[ -n "$CERT_P12" ]] || missing+=("secret DEVICEFARM_IOS_CERT_P12_BASE64")
+        [[ -n "$CERT_PASSWORD" ]] || missing+=("secret DEVICEFARM_IOS_CERT_PASSWORD")
+        [[ -n "$PROFILE" ]] || missing+=("secret DEVICEFARM_IOS_PROFILE_BASE64")
+        [[ -n "$ROLE_ARN" ]] || missing+=("variable DEVICEFARM_ROLE_ARN")
+        [[ -n "$PROJECT_ARN" ]] || missing+=("variable DEVICEFARM_PROJECT_ARN")
+        [[ -n "$POOL_ARN" ]] || missing+=("variable DEVICEFARM_IOS_POOL_ARN")
+        [[ -n "$REGION" ]] || missing+=("variable DEVICEFARM_REGION")
+        if (( ${#missing[@]} )); then
+          for m in "${missing[@]}"; do echo "::error::missing ${m}"; done
+          echo "::error::The device lab needs a development-signed app: an Apple Development certificate (.p12 + password) and a development provisioning profile for the bench bundle id (or a wildcard one), stored as the secrets of the environment device-benchmark. Nothing was built."
+          exit 1
+        fi
+        if ! [[ "$ITERATIONS" =~ ^[0-9]+$ ]] || (( ITERATIONS < 1 || ITERATIONS > 10000 )); then
+          echo "::error::iterations must be 1 to 10000"
+          exit 1
+        fi
+
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+      timeout-minutes: 1
+
+    - name: Report Xcode
+      run: |
+        xcodebuild -version -skipMacroValidation -derivedDataPath "${RUNNER_TEMP}/DerivedData"
+
+    - name: Install the signing certificate and profile
+      id: signing
+      env:
+        CERT_P12: ${{ secrets.DEVICEFARM_IOS_CERT_P12_BASE64 }}
+        CERT_PASSWORD: ${{ secrets.DEVICEFARM_IOS_CERT_PASSWORD }}
+        PROFILE: ${{ secrets.DEVICEFARM_IOS_PROFILE_BASE64 }}
+        BUNDLE_ID_VAR: ${{ vars.DEVICEFARM_IOS_BUNDLE_ID }}
+      run: |
+        set -euo pipefail
+        work="${RUNNER_TEMP}/signing"
+        mkdir -p "$work"
+        keychain="${work}/bench.keychain-db"
+        keychain_password=$(openssl rand -hex 24)
+        printf '%s' "$CERT_P12" | base64 --decode > "${work}/cert.p12"
+        printf '%s' "$PROFILE" | base64 --decode > "${work}/bench.mobileprovision"
+
+        security create-keychain -p "$keychain_password" "$keychain"
+        security set-keychain-settings -lut 7200 "$keychain"
+        security unlock-keychain -p "$keychain_password" "$keychain"
+        security import "${work}/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+        security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+        # shellcheck disable=SC2046
+        security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+        rm -f "${work}/cert.p12"
+
+        identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Development|iPhone Developer/ { print $2; exit }')
+        [[ -n "$identity" ]] || { echo "::error::the .p12 holds no Apple Development identity"; exit 1; }
+
+        security cms -D -i "${work}/bench.mobileprovision" > "${work}/profile.plist"
+        pb() { /usr/libexec/PlistBuddy -c "Print :$1" "${work}/profile.plist"; }
+        uuid=$(pb UUID)
+        team=$(pb TeamIdentifier:0)
+        app_id=$(pb Entitlements:application-identifier)
+        get_task_allow=$(pb Entitlements:get-task-allow 2>/dev/null || echo false)
+        expires=$(pb ExpirationDate)
+        [[ "$get_task_allow" == "true" ]] || { echo "::error::the profile is not a development profile (get-task-allow is not true)"; exit 1; }
+        echo "::add-mask::${team}"
+        echo "::add-mask::${app_id}"
+        echo "development profile installed, expires ${expires}"
+
+        bundle_id="${app_id#"${team}".}"
+        if [[ "$bundle_id" == *'*' ]]; then
+          prefix="${bundle_id%'*'}"
+          if [[ -n "$BUNDLE_ID_VAR" ]]; then
+            [[ "$BUNDLE_ID_VAR" == "$prefix"* ]] || { echo "::error::DEVICEFARM_IOS_BUNDLE_ID ${BUNDLE_ID_VAR} does not match the wildcard ${bundle_id}"; exit 1; }
+            bundle_id="$BUNDLE_ID_VAR"
+          else
+            echo "::error::wildcard profile ${bundle_id}: set the repository variable DEVICEFARM_IOS_BUNDLE_ID"
+            exit 1
+          fi
+        fi
+
+        for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+          mkdir -p "$dir"
+          cp "${work}/bench.mobileprovision" "${dir}/${uuid}.mobileprovision"
+        done
+        {
+          echo "keychain=${keychain}"
+          echo "identity=${identity}"
+          echo "uuid=${uuid}"
+          echo "team=${team}"
+          echo "bundle_id=${bundle_id}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Setup Python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.12'
+
+    - name: Install stable Rust
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-ios --target aarch64-apple-ios-sim
+
+    - name: Validate Rust
+      id: toolchain
+      run: |
+        python3 Scripts/ci/rust_toolchain.py --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --github-path "$GITHUB_PATH"
+
+    - name: Authorize cargo against the private slipstream repository
+      uses: ./.github/actions/authorize-slipstream
+      with:
+        app-id: ${{ secrets.SLIPSTREAM_APP_ID || secrets.CARGO_PRIVATE_APP_ID }}
+        app-private-key: ${{ secrets.SLIPSTREAM_APP_PRIVATE_KEY || secrets.CARGO_PRIVATE_APP_KEY }}
+
+    # Release-profile Rust for the iOS device (and simulator) slices into LocalPackages, which
+    # Package.swift then uses instead of the released binary (that one has no benchmark code).
+    - name: Build the FFI for iOS
+      timeout-minutes: 75
+      run: ./Scripts/init-local-ffi.sh --arm-ios --device-benchmarks
+
+    - name: Install XcodeGen
+      env:
+        XCODEGEN_VERSION: 2.49.0
+        XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      run: |
+        set -euo pipefail
+        dir="${RUNNER_TEMP}/xcodegen-dl"
+        mkdir -p "$dir"
+        curl -fsSL -o "${dir}/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+        echo "${XCODEGEN_SHA256}  ${dir}/xcodegen.zip" | shasum -a 256 -c -
+        unzip -q "${dir}/xcodegen.zip" -d "${dir}"
+        echo "${dir}/xcodegen/bin" >> "$GITHUB_PATH"
+
+    - name: Build the host app and the test bundle for devices
+      timeout-minutes: 30
+      env:
+        KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        IDENTITY: ${{ steps.signing.outputs.identity }}
+        PROFILE_UUID: ${{ steps.signing.outputs.uuid }}
+        TEAM_ID: ${{ steps.signing.outputs.team }}
+        BUNDLE_ID: ${{ steps.signing.outputs.bundle_id }}
+        ITERATIONS: ${{ inputs.iterations }}
+      run: |
+        set -euo pipefail
+        (cd "$BENCH_DIR" && xcodegen generate --spec project.yml)
+        # Same dependency versions as the package itself.
+        resolved="${BENCH_DIR}/SealBenchmarkHost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
+        mkdir -p "$resolved"
+        cp Package.resolved "${resolved}/Package.resolved"
+        xcodebuild build-for-testing \
+          -project "${BENCH_DIR}/SealBenchmarkHost.xcodeproj" \
+          -scheme SealBenchmarkHost \
+          -configuration Debug \
+          -destination generic/platform=iOS \
+          -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+          BENCH_BUNDLE_ID="$BUNDLE_ID" \
+          BENCH_TEAM_ID="$TEAM_ID" \
+          BENCH_PROFILE_UUID="$PROFILE_UUID" \
+          BENCH_SIGN_IDENTITY="$IDENTITY" \
+          SEAL_BENCH_ITERATIONS="$ITERATIONS" \
+          OTHER_CODE_SIGN_FLAGS="--keychain ${KEYCHAIN}"
+
+    - name: Package for the device lab (.ipa + XCTest package)
+      run: |
+        set -euo pipefail
+        products="${RUNNER_TEMP}/DerivedData/Build/Products/Debug-iphoneos"
+        app="${products}/SealBenchmarkHost.app"
+        xctest="${app}/PlugIns/SealBenchmarkTests.xctest"
+        [[ -d "$app" && -d "$xctest" ]] || { echo "::error::build products missing"; ls -la "$products"; exit 1; }
+        codesign --verify --deep --strict "$app"
+        mkdir -p "${DF_DIR}/payload/Payload"
+        cp -R "$app" "${DF_DIR}/payload/Payload/"
+        (cd "${DF_DIR}/payload" && zip -qry "${DF_DIR}/SealBenchmarkHost.ipa" Payload)
+        (cd "$(dirname "$xctest")" && zip -qry "${DF_DIR}/SealBenchmarkTests.xctest.zip" "$(basename "$xctest")")
+        ls -la "$DF_DIR"
+
+    # A runner may lack the AWS CLI: install the official package, signature checked.
+    - name: Ensure the AWS CLI
+      run: |
+        set -euo pipefail
+        if command -v aws >/dev/null; then aws --version; exit 0; fi
+        pkg="${RUNNER_TEMP}/AWSCLIV2.pkg"
+        curl -fsSL -o "$pkg" https://awscli.amazonaws.com/AWSCLIV2.pkg
+        pkgutil --check-signature "$pkg" | grep -q 'Developer ID Installer: Amazon.com Services LLC (94KV3E626L)' \
+          || { echo "::error::unexpected signature on AWSCLIV2.pkg"; exit 1; }
+        sudo installer -pkg "$pkg" -target /
+        aws --version
+
+    - name: Credentials of the device lab
+      uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      with:
+        role-to-assume: ${{ vars.DEVICEFARM_ROLE_ARN }}
+        aws-region: ${{ vars.DEVICEFARM_REGION }}
+        role-duration-seconds: 3600
+
+    - name: Run on the devices and collect the results
+      timeout-minutes: 70
+      env:
+        PROJECT_ARN: ${{ vars.DEVICEFARM_PROJECT_ARN }}
+        POOL_ARN: ${{ vars.DEVICEFARM_IOS_POOL_ARN }}
+        RUN_NAME: seal-bench-${{ github.run_id }}-${{ github.run_attempt }}
+      run: |
+        python3 -I Scripts/ci/device_farm_seal_bench.py run \
+          --project "$PROJECT_ARN" --pool "$POOL_ARN" \
+          --ipa "${DF_DIR}/SealBenchmarkHost.ipa" --tests "${DF_DIR}/SealBenchmarkTests.xctest.zip" \
+          --out "${DF_DIR}/results" --name "$RUN_NAME" \
+          --run-arn-file "${RUNNER_TEMP}/devicefarm-run-arn" --job-timeout 20 --wait-minutes 60
+        cat "${DF_DIR}/results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Stop the device run
+      if: cancelled() || failure()
+      run: |
+        [[ -f "${RUNNER_TEMP}/devicefarm-run-arn" ]] || exit 0
+        python3 -I Scripts/ci/device_farm_seal_bench.py stop --run-arn-file "${RUNNER_TEMP}/devicefarm-run-arn" || true
+
+    - name: Upload the results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: device-farm-seal-bench
+        path: ${{ env.DF_DIR }}/results
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Remove the signing material
+      if: always()
+      env:
+        KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        PROFILE_UUID: ${{ steps.signing.outputs.uuid }}
+      run: |
+        # The keychain path is fixed, so that it is removed even when the signing step failed before
+        # it recorded its outputs.
+        keychain="${KEYCHAIN:-${RUNNER_TEMP}/signing/bench.keychain-db}"
+        if [[ -f "$keychain" ]] || security list-keychains -d user | grep -qF "$keychain"; then
+          security delete-keychain "$keychain" || true
+        fi
+        if [[ -n "$PROFILE_UUID" ]]; then
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision" \
+                "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+        fi
+        rm -rf "${RUNNER_TEMP}/signing" "${DF_DIR}/payload"

@@ -172,12 +172,21 @@ hex = "0.4"
 # The SDK and Slipstream must take it from the same source: the engine
 # takes the OHTTP configuration as this crate's `OhttpNetworks`, which a second source would make a
 # different type: both resolve to this one crates.io release.
-zodl-ohttp-client = { version = "2.6.0", default-features = false }
+# The post-quantum client (`rust/src/ohttp_pq.rs`): the hybrid suite MLKEM1024-P384, prepared
+# sender contexts, and behind `unstable-anti-rollback` the version 2 key-configuration envelope
+# with its anti-rollback state: 2.7.0, from crates.io; the engine's dependency resolves to the same
+# copy (one relay weights state per process). `unstable-relay-weights-v2`: the version 2 relay
+# weights object (Ed25519 + ML-DSA-87, per-relay exclusion) that a policy version 2 envelope
+# carries, read for a network configured with `relay_weights_pubkey_pq`.
+zodl-ohttp-client = { version = "=2.7.0", default-features = false, features = ["unstable-anti-rollback", "unstable-relay-weights-v2"] }
 
 [dev-dependencies]
 # Signs the key-configuration envelopes of the relay weights test (`rust/src/ohttp.rs`): the same
 # release `zodl-ohttp-client` verifies with, one copy in the graph.
 ed25519-dalek = "2"
+# Signs the version 2 relay weights objects of the tests (`rust/src/ohttp_weights_v2.rs`): the
+# ML-DSA-87 implementation and version `zodl-ohttp-client` verifies with.
+ml-dsa = { version = "=0.1.2", default-features = false }
 # Authenticated response fixtures exercise the real OHTTP decoder.
 aes-gcm = "0.10"
 hkdf = "0.12"
@@ -220,6 +229,12 @@ gpu = ["slipstream-core/gpu"]
 # the engine's own `client-trace` feature, so Slipstream OHTTP requests carry the
 # prefix too.
 ohttp-trace = ["slipstream-core/client-trace"]
+
+# The device benchmark entry points (`zcashlc_ohttp_seal_benchmark`,
+# `zcashlc_ohttp_envelope_v2_benchmark`) and their synthetic fixtures. Benchmark builds only
+# (init-local-ffi.sh --device-benchmarks, the device benchmark workflow); without it both entry
+# points return false and the library carries no benchmark code or fixture.
+device-benchmarks = []
 
 [lib]
 name = "zcashlc"

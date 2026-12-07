@@ -201,6 +201,12 @@ shutil.copyfile(os.environ['ARCHIVE'], dest / 'libzcashlc.xcframework.zip')
                     self.assertIn('make xcframework FFI_CARGO_FEATURES=ohttp-trace', calls)
                 else:
                     self.assertIn('cargo build --locked --target aarch64-apple-darwin --release --features ohttp-trace', calls)
+        self.log.unlink(missing_ok=True)
+        self.require_ok(self.run_script('init-local-ffi.sh', '--arm-macos', '--trace', '--device-benchmarks'))
+        self.assertIn(
+            'cargo build --locked --target aarch64-apple-darwin --release --features ohttp-trace,device-benchmarks',
+            self.log.read_text(),
+        )
         self.log.unlink()
         self.require_ok(self.run_script('rebuild-local-ffi.sh', 'macos', '--gpu', '--trace'))
         self.assertIn('--features gpu,ohttp-trace', self.log.read_text())

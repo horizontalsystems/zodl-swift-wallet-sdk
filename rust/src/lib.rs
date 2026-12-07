@@ -124,8 +124,13 @@ mod migration_plan_cache;
 mod migration_turnstile;
 mod ohttp;
 mod ohttp_config;
+#[cfg(any(test, feature = "device-benchmarks"))]
+mod ohttp_envelope_bench;
 mod ohttp_health;
 mod ohttp_hosts;
+mod ohttp_pq;
+mod ohttp_relay_sources;
+mod ohttp_weights_v2;
 mod payment_uri;
 mod pczt_txid;
 mod retained_marks;
