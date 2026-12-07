@@ -241,8 +241,10 @@ pub(crate) enum FfiError {
     /// The lengths of the DNS parts name fewer bytes than the parts hold.
     PartLengthsShort,
     /// The library was built without the device benchmarks.
+    #[cfg(not(feature = "device-benchmarks"))]
     WithoutDeviceBenchmarks,
     /// The benchmark could not run.
+    #[cfg(feature = "device-benchmarks")]
     Benchmark(String),
     /// The client refused a value (its own message, which names no value).
     Client(zodl_ohttp_client::Error),
@@ -261,7 +263,9 @@ impl std::fmt::Display for FfiError {
             Self::NoDohResolver(index) => write!(f, "no DoH resolver {index}"),
             Self::PartLengthsExceed => f.write_str("the part lengths exceed the parts"),
             Self::PartLengthsShort => f.write_str("the part lengths do not cover the parts"),
+            #[cfg(not(feature = "device-benchmarks"))]
             Self::WithoutDeviceBenchmarks => f.write_str("built without the device benchmarks"),
+            #[cfg(feature = "device-benchmarks")]
             Self::Benchmark(detail) => f.write_str(detail),
             Self::Client(error) => error.fmt(f),
         }
