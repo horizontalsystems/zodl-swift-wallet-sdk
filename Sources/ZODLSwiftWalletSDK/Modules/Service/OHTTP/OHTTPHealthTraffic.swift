@@ -143,6 +143,7 @@ final class OHTTPHealthTraffic: Sendable {
         case "cmc.zodl.com": return .exchangeRates
         case "near.zodl.com": return .swaps
         case "flexa.zodl.com": return .flexa
+        case "swapkit.zodl.com": return .swaps
         case "vote.zodl.com": return .voting
         default: return OHTTPEndpoints.isGateway(authority) ? .lightwalletd : .other
         }

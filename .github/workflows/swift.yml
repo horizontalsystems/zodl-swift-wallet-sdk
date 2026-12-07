@@ -68,7 +68,10 @@ jobs:
     # Xcode 27 ships only on this image, which GitHub still marks as a public
     # preview (https://github.com/actions/runner-images/issues/14404). If it
     # misbehaves, macos-26 with Xcode 26.6 is the fallback.
-    runs-on: xcode-27
+    # vars.MACOS_RUNNER selects the organization's self-hosted macOS runners
+    # (same Xcode 27.1 build as the hosted image, so caches are shared);
+    # without the variable the job runs on the hosted xcode-27 image.
+    runs-on: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
 
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
