@@ -286,7 +286,7 @@ fn seal_with(
 // --- The sender-context pool -------------------------------------------------------------------
 
 /// The process-wide pool of prepared sender contexts.
-pub(crate) static POOL: SenderPool = SenderPool::new(POOL_CAPACITY, POOL_TTL);
+pub(crate) static POOL: SenderPool = SenderPool::new(&SystemPoolHost, POOL_CAPACITY, POOL_TTL);
 
 /// The prepared contexts of one network's key.
 struct Bucket {
@@ -375,8 +375,8 @@ pub(crate) struct SenderPool {
     buckets: Mutex<[Option<Bucket>; 2]>,
     epochs: AtomicU64,
     refilling: AtomicBool,
-    /// The wall clock the contexts' lifetime is counted on (the system's; a test may give its
-    /// own).
+    /// The device: the wall clock the contexts' lifetime is counted on, and the threads of a
+    /// refill. Given in [`SenderPool::new`].
     host: &'static dyn PoolHost,
     /// Whether the pool may fill: set by [`SenderPool::warm`], cleared by [`SenderPool::clear`].
     warm: AtomicBool,
@@ -392,15 +392,16 @@ pub(crate) struct SenderPool {
 }
 
 impl SenderPool {
-    /// An empty pool of `capacity` contexts per network, each kept at most `ttl`.
-    pub(crate) const fn new(capacity: usize, ttl: Duration) -> Self {
+    /// An empty pool of `capacity` contexts per network, each kept at most `ttl`, on the device
+    /// `host`.
+    pub(crate) const fn new(host: &'static dyn PoolHost, capacity: usize, ttl: Duration) -> Self {
         Self {
             capacity,
             ttl,
             buckets: Mutex::new([None, None]),
             epochs: AtomicU64::new(0),
             refilling: AtomicBool::new(false),
-            host: &SystemPoolHost,
+            host,
             warm: AtomicBool::new(false),
             clears: AtomicU64::new(0),
             hits: AtomicU64::new(0),
@@ -1071,6 +1072,20 @@ pub(crate) fn configure_envelope_v2(
     Ok(())
 }
 
+/// Raises the signed floor of `verifier`'s network to `floor`, only while `verifier` is still
+/// that network's. Checked and raised under the settings' lock (then the floors', the order
+/// `configure_envelope_v2` takes them in), so that no replacement lands between the two.
+fn raise_signed_floor_under(verifier: &EnvelopeV2Verifier, floor: PqFloor) {
+    let network = verifier.network();
+    let current = ENVELOPE_V2.read().unwrap_or_else(PoisonError::into_inner);
+    if current[slot(network)]
+        .as_ref()
+        .is_some_and(|s| std::ptr::eq(Arc::as_ptr(&s.verifier), verifier))
+    {
+        raise_signed_floor(network, floor);
+    }
+}
+
 /// `network`'s verifier when it requires the version 2 envelope.
 pub(crate) fn envelope_v2(network: Network) -> Option<Arc<EnvelopeV2Verifier>> {
     ENVELOPE_V2.read().unwrap_or_else(PoisonError::into_inner)[slot(network)]
@@ -1118,11 +1133,7 @@ pub(crate) fn accept_envelope_v2(
     // Known from here on, whether or not this envelope's key is the one used; only while
     // `verifier` is still the network's (its settings may have been replaced during the fetch,
     // and the floor of the earlier ones must not land on the new ones).
-    if envelope_v2(verifier.network())
-        .is_some_and(|current| std::ptr::eq(Arc::as_ptr(&current), verifier))
-    {
-        raise_signed_floor(verifier.network(), floor);
-    }
+    raise_signed_floor_under(verifier, floor);
     let config = select_key(accepted.configs(), selection, floor)?;
     Ok(EnvelopeV2Key {
         config,
@@ -1370,7 +1381,7 @@ mod tests {
 
     #[test]
     fn a_filled_pool_hits_and_an_empty_one_misses() {
-        let pool = SenderPool::new(4, Duration::from_secs(60));
+        let pool = SenderPool::new(&SystemPoolHost, 4, Duration::from_secs(60));
         let config = hybrid_config(3);
         assert!(pool.take(&config).is_none());
         assert_eq!(pool.stats().misses, 1);
@@ -1390,7 +1401,7 @@ mod tests {
 
     #[test]
     fn a_key_change_discards_the_contexts() {
-        let pool = SenderPool::new(3, Duration::from_secs(60));
+        let pool = SenderPool::new(&SystemPoolHost, 3, Duration::from_secs(60));
         let (old, new) = (hybrid_config(4), hybrid_config(5));
         pool.install(Network::Mainnet, &old);
         pool.fill();
@@ -1408,9 +1419,58 @@ mod tests {
         assert_eq!(pool.fill(), 0);
     }
 
+    /// The system, with a wall clock that a test moves forward by whole seconds, as the clock of
+    /// a device that was suspended.
+    struct SuspendedHost(AtomicU64);
+
+    impl PoolHost for SuspendedHost {
+        fn now(&self) -> SystemTime {
+            SystemTime::now() + Duration::from_secs(self.0.load(Ordering::SeqCst))
+        }
+
+        fn cores(&self) -> usize {
+            SystemPoolHost.cores()
+        }
+
+        fn lower_priority(&self) {
+            SystemPoolHost.lower_priority();
+        }
+
+        fn spawn(
+            &self,
+            name: &str,
+            work: Box<dyn FnOnce() + Send + 'static>,
+        ) -> std::io::Result<()> {
+            SystemPoolHost.spawn(name, work)
+        }
+
+        fn spawn_scoped<'scope>(
+            &self,
+            scope: &'scope std::thread::Scope<'scope, '_>,
+            work: Box<dyn FnOnce() + Send + 'scope>,
+        ) -> std::io::Result<()> {
+            SystemPoolHost.spawn_scoped(scope, work)
+        }
+    }
+
+    #[test]
+    fn a_context_past_the_wall_clock_limit_is_never_used() {
+        static HOST: SuspendedHost = SuspendedHost(AtomicU64::new(0));
+        let pool = SenderPool::new(&HOST, 2, Duration::from_secs(60));
+        let config = hybrid_config(15);
+        pool.install(Network::Testnet, &config);
+        pool.fill();
+        assert_eq!(pool.stats().ready, 2);
+        // As after a suspend: the monotonic age is small, the wall-clock age is not.
+        HOST.0.store(120, Ordering::SeqCst);
+        assert_eq!(pool.stats().ready, 0);
+        assert_eq!(pool.stats().expired, 2);
+        assert!(pool.take(&config).is_none());
+    }
+
     #[test]
     fn a_context_of_an_earlier_key_is_never_added() {
-        let pool = SenderPool::new(2, Duration::from_secs(60));
+        let pool = SenderPool::new(&SystemPoolHost, 2, Duration::from_secs(60));
         let (old, new) = (hybrid_config(6), hybrid_config(7));
         pool.install(Network::Testnet, &old);
         let (index, epoch, _, _) = pool.wanted().remove(0);
@@ -1423,7 +1483,7 @@ mod tests {
 
     #[test]
     fn contexts_expire() {
-        let pool = SenderPool::new(2, Duration::from_millis(20));
+        let pool = SenderPool::new(&SystemPoolHost, 2, Duration::from_millis(20));
         let config = hybrid_config(8);
         pool.install(Network::Testnet, &config);
         pool.fill();
@@ -1436,7 +1496,7 @@ mod tests {
 
     #[test]
     fn clear_drops_every_context_and_keeps_the_key() {
-        let pool = SenderPool::new(2, Duration::from_secs(60));
+        let pool = SenderPool::new(&SystemPoolHost, 2, Duration::from_secs(60));
         let config = hybrid_config(10);
         pool.install(Network::Testnet, &config);
         pool.fill();
@@ -1447,7 +1507,7 @@ mod tests {
 
     #[test]
     fn pooled_and_inline_sealings_have_the_same_shape() {
-        static LOCAL: SenderPool = SenderPool::new(2, Duration::from_secs(60));
+        static LOCAL: SenderPool = SenderPool::new(&SystemPoolHost, 2, Duration::from_secs(60));
         let config = hybrid_config(11);
         let request = vec![0x41u8; 100];
         let mut pin = SuitePin::new();
@@ -1604,7 +1664,7 @@ mod tests {
 
     #[test]
     fn the_pool_fills_once_warm_and_refills_only_after_a_context_is_used() {
-        static WARM: SenderPool = SenderPool::new(3, Duration::from_secs(60));
+        static WARM: SenderPool = SenderPool::new(&SystemPoolHost, 3, Duration::from_secs(60));
         let config = hybrid_config_for_warm_test();
         WARM.install(Network::Testnet, &config);
         WARM.fill();
@@ -1935,7 +1995,7 @@ mod tests {
 
     #[test]
     fn clear_stops_a_running_refill() {
-        static CLEARED: SenderPool = SenderPool::new(16, Duration::from_secs(60));
+        static CLEARED: SenderPool = SenderPool::new(&SystemPoolHost, 16, Duration::from_secs(60));
         let config = hybrid_config(13);
         CLEARED.install(Network::Testnet, &config);
         CLEARED.warm();
@@ -1965,7 +2025,7 @@ mod tests {
 
     #[test]
     fn a_pool_warmed_right_after_a_clear_fills_again() {
-        static REWARMED: SenderPool = SenderPool::new(16, Duration::from_secs(60));
+        static REWARMED: SenderPool = SenderPool::new(&SystemPoolHost, 16, Duration::from_secs(60));
         let config = hybrid_config(16);
         REWARMED.install(Network::Testnet, &config);
         REWARMED.warm();
@@ -1994,7 +2054,7 @@ mod tests {
 
     #[test]
     fn a_key_change_during_a_refill_fills_the_new_key() {
-        static ROTATED: SenderPool = SenderPool::new(16, Duration::from_secs(60));
+        static ROTATED: SenderPool = SenderPool::new(&SystemPoolHost, 16, Duration::from_secs(60));
         let (old, new) = (hybrid_config(17), hybrid_config(18));
         ROTATED.install(Network::Testnet, &old);
         ROTATED.warm();
@@ -2024,7 +2084,7 @@ mod tests {
 
     #[test]
     fn a_refill_requested_before_a_clear_adds_nothing_after_it() {
-        let pool = SenderPool::new(4, Duration::from_secs(60));
+        let pool = SenderPool::new(&SystemPoolHost, 4, Duration::from_secs(60));
         let config = hybrid_config(15);
         pool.install(Network::Testnet, &config);
         // As a refill that was let through (the pool warm) and starts only after the clear: it

@@ -245,7 +245,7 @@ pub(crate) enum FfiError {
     WithoutDeviceBenchmarks,
     /// The benchmark could not run.
     #[cfg(feature = "device-benchmarks")]
-    Benchmark(String),
+    Benchmark(crate::ohttp_envelope_bench::EnvelopeBenchError),
     /// The client refused a value (its own message, which names no value).
     Client(zodl_ohttp_client::Error),
 }
@@ -266,7 +266,7 @@ impl std::fmt::Display for FfiError {
             #[cfg(not(feature = "device-benchmarks"))]
             Self::WithoutDeviceBenchmarks => f.write_str("built without the device benchmarks"),
             #[cfg(feature = "device-benchmarks")]
-            Self::Benchmark(detail) => f.write_str(detail),
+            Self::Benchmark(error) => error.fmt(f),
             Self::Client(error) => error.fmt(f),
         }
     }
@@ -1468,7 +1468,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_envelope_v2_benchmark(
                 verify_iterations as usize,
                 accept_iterations as usize,
             )
-            .map_err(|e| FfiError::Benchmark(e.to_string()))?;
+            .map_err(FfiError::Benchmark)?;
             unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len()) };
             Ok(true)
         }

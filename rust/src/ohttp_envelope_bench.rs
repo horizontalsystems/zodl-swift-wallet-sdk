@@ -31,30 +31,70 @@ pub const NOW: u64 = 1_796_532_960;
 /// Number of values `run` returns.
 pub const VALUES: usize = 16;
 
-fn failed(what: &str) -> String {
-    format!("envelope benchmark: {what}")
+/// Why the benchmark could not run: the step that failed.
+#[derive(Debug)]
+pub enum EnvelopeBenchError {
+    /// The scratch directory could not be created.
+    ScratchDirectory,
+    /// The benchmark's signing keys were refused.
+    Keys,
+    /// The verifier could not be built.
+    Verifier,
+    /// The envelope was not accepted.
+    Accept(zodl_ohttp_client::Error),
+    /// No key could be selected from the accepted envelope.
+    Select,
+    /// The key selected is not the hybrid one.
+    HybridKeyNotSelected,
+    /// The envelope's signatures did not verify.
+    NotVerified,
+}
+
+impl std::fmt::Display for EnvelopeBenchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("envelope benchmark: ")?;
+        match self {
+            Self::ScratchDirectory => f.write_str("scratch directory"),
+            Self::Keys => f.write_str("keys"),
+            Self::Verifier => f.write_str("verifier"),
+            Self::Accept(error) => write!(f, "accept: {error}"),
+            Self::Select => f.write_str("select"),
+            Self::HybridKeyNotSelected => f.write_str("the hybrid key was not selected"),
+            Self::NotVerified => f.write_str("the envelope did not verify"),
+        }
+    }
+}
+
+impl std::error::Error for EnvelopeBenchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Accept(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 /// One first acceptance as an app does it at a cold start without a cached envelope: the keys
 /// parsed, the state machine over the state file `file` built, the envelope verified (both
 /// signatures) and accepted (the state read, then written: temporary file, fsync, rename,
 /// directory sync), and the key selected under the effective floor.
-fn accept_once(file: &Path) -> Result<(), String> {
-    let keys = EnvelopeV2Keys::new(&[(ED25519_KEY, SLH_DSA_KEY)]).map_err(|_| failed("keys"))?;
+fn accept_once(file: &Path) -> Result<(), EnvelopeBenchError> {
+    let keys =
+        EnvelopeV2Keys::new(&[(ED25519_KEY, SLH_DSA_KEY)]).map_err(|_| EnvelopeBenchError::Keys)?;
     let rollback = AntiRollback::new(
         Network::Testnet,
         CompiledFloors::new(PqFloor::Pq1, 1),
         Box::new(FileRollbackStorage::new(file)),
     );
     let verifier = EnvelopeV2Verifier::new(Network::Testnet, keys, Arc::new(rollback))
-        .map_err(|_| failed("verifier"))?;
+        .map_err(|_| EnvelopeBenchError::Verifier)?;
     let accepted = verifier
         .accept(ENVELOPE, NOW)
-        .map_err(|e| failed(&format!("accept: {e}")))?;
+        .map_err(EnvelopeBenchError::Accept)?;
     let key = SuiteKeyConfig::select(accepted.configs(), accepted.floor())
-        .map_err(|_| failed("select"))?;
+        .map_err(|_| EnvelopeBenchError::Select)?;
     if key.suite() != Suite::MlKem1024P384HkdfSha384Aes256Gcm {
-        return Err(failed("the hybrid key was not selected"));
+        return Err(EnvelopeBenchError::HybridKeyNotSelected);
     }
     Ok(())
 }
@@ -86,12 +126,12 @@ pub fn run(
     dir: &Path,
     verify_iterations: usize,
     accept_iterations: usize,
-) -> Result<[u64; VALUES], String> {
+) -> Result<[u64; VALUES], EnvelopeBenchError> {
     let verify_iterations = verify_iterations.clamp(1, 10_000);
     let accept_iterations = accept_iterations.clamp(1, 1_000);
     let work = dir.join("ohttp-envelope-bench");
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|_| failed("scratch directory"))?;
+    std::fs::create_dir_all(&work).map_err(|_| EnvelopeBenchError::ScratchDirectory)?;
     let result = run_in(&work, verify_iterations, accept_iterations);
     let _ = std::fs::remove_dir_all(&work);
     result
@@ -101,20 +141,21 @@ fn run_in(
     work: &Path,
     verify_iterations: usize,
     accept_iterations: usize,
-) -> Result<[u64; VALUES], String> {
+) -> Result<[u64; VALUES], EnvelopeBenchError> {
     let first_file = work.join("first.bin");
     let start = Instant::now();
     accept_once(&first_file)?;
     let first = elapsed_ns(start);
 
-    let keys = EnvelopeV2Keys::new(&[(ED25519_KEY, SLH_DSA_KEY)]).map_err(|_| failed("keys"))?;
+    let keys =
+        EnvelopeV2Keys::new(&[(ED25519_KEY, SLH_DSA_KEY)]).map_err(|_| EnvelopeBenchError::Keys)?;
     let mut verify = Vec::with_capacity(verify_iterations);
     for _ in 0..verify_iterations {
         let start = Instant::now();
         let ok = bench_open_envelope_v2(ENVELOPE, &keys, Network::Testnet, NOW);
         verify.push(elapsed_ns(start));
         if !ok {
-            return Err(failed("the envelope did not verify"));
+            return Err(EnvelopeBenchError::NotVerified);
         }
     }
 
@@ -154,6 +195,7 @@ fn run_in(
         r95,
         r99,
         rmax,
+        // Lossless (all three): `usize` is at most 64 bits on every target.
         ENVELOPE.len() as u64,
         verify_iterations as u64,
         accept_iterations as u64,
