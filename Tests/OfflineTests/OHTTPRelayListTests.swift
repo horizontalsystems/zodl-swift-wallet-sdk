@@ -194,6 +194,29 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertLessThanOrEqual(recorder.getTimeouts.last ?? 99, 2, "asked briefly")
     }
 
+    func testAKeyFetchWhoseEnvelopeGaveAValidRelayWeightsObjectAsksNoOtherRelay() async throws {
+        let (a, b) = try installRelays("keysupplied")
+        let recorder = Recorder()
+        // The envelope itself decides, whatever the core would name: its key says the object was taken.
+        let verifier: OHTTPTransport.KeyVerifier = { _, _ in
+            OHTTPVerifiedKey(
+                bytes: Data(repeating: 1, count: OHTTPVerifiedKey.byteCount),
+                notAfter: UInt64.max,
+                isTestnet: true,
+                weightsSupplied: true
+            )
+        }
+        let transport = try makeAnsweringTransport(recorder: recorder, keyVerifier: verifier) { request in
+            (Data(), OHTTPTestSupport.response(for: request.url, status: 409))
+        }
+
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ ["https://\(a)/relay", "https://\(b)/relay"] }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [a], "no relay is asked for the object alone")
+    }
+
     func testNoRelayIsAskedForTheRelayWeightsObjectWhenNoneIsDue() async throws {
         let (a, _) = try installRelays("keynoweights")
         let recorder = Recorder()

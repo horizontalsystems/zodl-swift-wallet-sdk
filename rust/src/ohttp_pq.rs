@@ -953,10 +953,10 @@ pub(crate) fn accept_envelope_v2(
     config: Option<&OhttpConfig>,
 ) -> Result<EnvelopeV2Key, Error> {
     let accepted = verifier.accept(body, now)?;
-    // Whether this envelope gave a valid relay weights object: a key fetch that got none looks
-    // for the object alone elsewhere while one is due (`ohttp_relay_sources`).
+    // Whether this envelope gave a valid relay weights object goes back with its key: a key
+    // fetch that got none looks for the object alone elsewhere while one is due
+    // (`ohttp_relay_sources`).
     let supplied = crate::ohttp_weights_v2::take(config, verifier.network(), &accepted, now);
-    crate::ohttp_relay_sources::note_envelope(verifier.network(), supplied);
     let floor = accepted.floor();
     let config = select_key(accepted.configs(), selection, floor)?;
     Ok(EnvelopeV2Key {

@@ -148,6 +148,10 @@ pub struct OhttpKey {
     network: u8,
     /// The KEM id of the key's suite: `0x0020` classic, `0x0051` hybrid.
     suite: u16,
+    /// Whether the envelope gave a version 2 relay weights object that was taken (or is the one
+    /// held). A key fetch whose envelope gave none looks for the object alone elsewhere
+    /// ([`zcashlc_ohttp_relay_weights_sources`]).
+    weights_supplied: bool,
 }
 
 /// A sealed request and what opens its answer.
@@ -288,7 +292,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
         let network = profile
             .network_rule
             .network_for(&networks, &lookup_host(host))?;
-        let (config, floor, not_after) = match ohttp_pq::envelope_v2(network) {
+        let (config, floor, not_after, weights_supplied) = match ohttp_pq::envelope_v2(network) {
             // A network that requires the version 2 envelope accepts only that one.
             Some(verifier) => {
                 let key = ohttp_pq::accept_envelope_v2(
@@ -298,7 +302,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
                     &profile.key_selection,
                     networks.get(network),
                 )?;
-                (key.config, key.floor, key.not_after)
+                (key.config, key.floor, key.not_after, key.weights_supplied)
             }
             None => {
                 let signed = verify_signed_config(
@@ -315,7 +319,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
                     .map_or(PqFloor::None, |c| c.pq_floor())
                     .max(ohttp_pq::pq_floor(network));
                 let config = ohttp_pq::select_key(&signed.document, &profile.key_selection, floor)?;
-                (config, floor, signed.not_after)
+                (config, floor, signed.not_after, false)
             }
         };
         ohttp_pq::register_key_at(epoch, network, &config, floor);
@@ -330,6 +334,7 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
                 Network::Testnet => 1,
             },
             suite: ohttp_pq::suite_code(config.suite()),
+            weights_supplied,
         })))
     });
     unwrap_exc_or_null(res)
@@ -1671,9 +1676,10 @@ pub unsafe extern "C" fn zcashlc_ohttp_key_sources_for(
 }
 
 /// The relays to ask for the version 2 relay weights object alone after a key fetch for the
-/// gateway `gateway_host` succeeded, at `now_secs` (Unix time), one per line: null unless the
-/// last accepted envelope of the network gave no valid object and one is due (none in force, or
-/// the one in force in the last quarter of its validity); never an excluded relay or one of
+/// gateway `gateway_host` succeeded with an envelope that gave no valid object
+/// (`OhttpKey::weights_supplied` false), at `now_secs` (Unix time), one per line: null unless
+/// one is due (none held, or the newest one held in the last quarter of its validity); never an
+/// excluded relay or one of
 /// weight 0 (`ohttp_relay_sources::weights_only_sources`). The caller asks at most two of them,
 /// briefly, and hands each envelope to [`zcashlc_ohttp_take_relay_weights`].
 ///
@@ -1692,17 +1698,13 @@ pub unsafe extern "C" fn zcashlc_ohttp_relay_weights_sources(
     let res = catch_panic(|| {
         let gateway_host = unsafe { gateway_host_arg(gateway_host, gateway_host_len)? };
         let networks = installed_networks();
-        let Some((network, config)) = networks
+        let Some(config) = networks
             .network_of_host(&lookup_host(gateway_host))
-            .and_then(|network| Some((network, networks.get(network)?)))
+            .and_then(|network| networks.get(network))
         else {
             return Ok(ptr::null_mut());
         };
-        let sources = crate::ohttp_relay_sources::weights_only_sources(
-            config,
-            crate::ohttp_relay_sources::supplied(network),
-            now_secs,
-        );
+        let sources = crate::ohttp_relay_sources::weights_only_sources(config, now_secs);
         if sources.is_empty() {
             return Ok(ptr::null_mut());
         }

@@ -542,7 +542,7 @@ actor OHTTPTransport {
                 let key = try await fetchKeyConfigFromRelay(relay: relay, signedURL: signedURL, timeoutMS: timeoutMS, profile: profile)
                 // The key stands; the relay weights object alone is looked for further when one is due.
                 let rest = Array(zip(relays, signedURLs).dropFirst(index + 1))
-                try await lookForRelayWeights(among: rest, deadline: deadline, profile: profile)
+                try await lookForRelayWeights(after: key, among: rest, deadline: deadline, profile: profile)
                 return key
             } catch OHTTPError.httpStatusError(let status, let message) where status == 429 {
                 rateLimit = rateLimit ?? OHTTPError.httpStatusError(statusCode: status, message: message)
@@ -855,18 +855,20 @@ extension OHTTPTransport {
         return ordered.filter { listed.contains($0) }
     }
 
-    /// After a key fetch through a relay: asks up to ``maxWeightsOnlySources`` of `sources` (the ones after the
-    /// source that gave the key) for the version 2 relay weights object alone, when the core names relays for it
-    /// (the envelope gave no valid object and one is due). Each is asked for at most
+    /// After a key fetch through a relay whose envelope gave no valid relay weights object (`key`'s
+    /// ``OHTTPVerifiedKey/weightsSupplied``): asks up to ``maxWeightsOnlySources`` of `sources` (the ones after
+    /// the source that gave the key) for the object alone, when the core names relays for it (one is due). Each is asked for at most
     /// ``weightsOnlySourceTimeoutMS`` and half of what the key fetch has left, never while excluded or paused;
     /// its envelope is verified like any other and its key is not used. Nothing here fails the key fetch but the
     /// caller's own cancellation, and a diagnostics probe asks nothing more.
     private func lookForRelayWeights(
+        after key: OHTTPVerifiedKey,
         among sources: [(String, String)],
         deadline: UInt64,
         profile: OHTTPProfileInfo
     ) async throws {
-        guard !sources.isEmpty, OHTTPHealthProbe.budget == nil else { return }
+        // Decided by the fetched envelope itself: one that gave a valid object needs no lookup.
+        guard !key.weightsSupplied, !sources.isEmpty, OHTTPHealthProbe.budget == nil else { return }
         let wanted = Self.relayWeightsSourcesForTesting.map { $0() }
             ?? OHTTPNative.relayWeightsSources(for: gatewayHost, now: testNow ?? Date())
         var asked = 0

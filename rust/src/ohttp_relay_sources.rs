@@ -11,37 +11,15 @@
 //!   quarter of its validity (the crate's `Client` asks up to two, each for at most 2 s).
 //!   Never an excluded relay or one of weight 0.
 //!
-//! Whether the last accepted envelope of a network gave a valid object is kept here
-//! ([`note_envelope`], [`supplied`]): one flag per network, nothing about a request.
+//! Whether a lookup follows a key fetch is decided by that fetch's own envelope: the verified
+//! key says whether its envelope gave a valid object, and the transport asks only when it did
+//! not.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use zodl_ohttp_client::{Network, OhttpConfig, RelayWeightsStatus, SignedConfigUrlRule};
+use zodl_ohttp_client::{OhttpConfig, RelayWeightsStatus, SignedConfigUrlRule};
 
 /// How far ahead an object held but not valid yet is looked for ([`weights_only_sources`]): an
 /// object is signed with its validity starting at most a few minutes ahead.
 const HELD_LOOKAHEAD_SECS: u64 = 15 * 60;
-
-/// Per network (mainnet, testnet): the last accepted version 2 envelope gave a relay weights
-/// object that was taken (or is the one held).
-static SUPPLIED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
-
-fn slot(network: Network) -> usize {
-    match network {
-        Network::Mainnet => 0,
-        Network::Testnet => 1,
-    }
-}
-
-/// Records whether the version 2 envelope just accepted for `network` gave a valid object.
-pub(crate) fn note_envelope(network: Network, supplied: bool) {
-    SUPPLIED[slot(network)].store(supplied, Ordering::Relaxed);
-}
-
-/// Whether the last accepted version 2 envelope of `network` gave a valid object.
-pub(crate) fn supplied(network: Network) -> bool {
-    SUPPLIED[slot(network)].load(Ordering::Relaxed)
-}
 
 /// The relays of `config` to fetch the signed key configuration through, in the order to try
 /// them (module documentation). Each is still checked with `relay_permitted` right before its
@@ -71,12 +49,11 @@ pub(crate) fn key_sources(config: &OhttpConfig, rule: SignedConfigUrlRule) -> Ve
 }
 
 /// The relays of `config` to ask for the version 2 relay weights object alone at `now` (Unix
-/// seconds), in list order, after a key fetch whose envelope did or did not give a valid object
-/// (`supplied`): none when it did, when version 2 relay weights are off, or while the newest
-/// object held is not yet in the last quarter of its validity. The caller asks at most two of
-/// them.
-pub(crate) fn weights_only_sources(config: &OhttpConfig, supplied: bool, now: u64) -> Vec<String> {
-    if supplied || config.relay_weights_pq_key().is_none() {
+/// seconds), in list order, after a key fetch whose envelope gave no valid object: none when
+/// version 2 relay weights are off, or while the newest object held is not yet in the last
+/// quarter of its validity. The caller asks at most two of them.
+pub(crate) fn weights_only_sources(config: &OhttpConfig, now: u64) -> Vec<String> {
+    if config.relay_weights_pq_key().is_none() {
         return Vec::new();
     }
     let in_force = match config.relay_weights_at(now) {
@@ -146,7 +123,7 @@ mod tests {
     #[test]
     fn without_the_post_quantum_key_the_sources_are_the_list_in_order() {
         assert_eq!(key_sources(&config(false), RULE), RELAYS);
-        assert!(weights_only_sources(&config(false), false, 1_800_000_000).is_empty());
+        assert!(weights_only_sources(&config(false), 1_800_000_000).is_empty());
     }
 
     #[test]
@@ -166,11 +143,9 @@ mod tests {
     }
 
     #[test]
-    fn the_object_alone_is_looked_for_only_while_one_is_due() {
+    fn without_an_object_every_relay_may_be_asked_for_it() {
         let config = config(true);
-        // No object in force and the envelope gave none: every relay may be asked.
-        assert_eq!(weights_only_sources(&config, false, 1_800_000_000), RELAYS);
-        // The envelope gave a valid one: nothing more is asked.
-        assert!(weights_only_sources(&config, true, 1_800_000_000).is_empty());
+        // No object held: every relay may be asked.
+        assert_eq!(weights_only_sources(&config, 1_800_000_000), RELAYS);
     }
 }

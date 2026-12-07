@@ -29,6 +29,9 @@ struct OHTTPVerifiedKey: Equatable {
     let isTestnet: Bool
     /// The KEM id of the key's suite (``OHTTPSuitePin/classic``, ``OHTTPSuitePin/hybrid``), 0 when not known.
     var suite: UInt16 = 0
+    /// Whether the envelope gave a version 2 relay weights object that was taken (or is the one held). A key
+    /// fetch whose envelope gave none looks for the object alone through other relays, while one is due.
+    var weightsSupplied = false
 }
 
 /// The client's own request headers and key-cache rules, as the core's iOS profile sets them.
@@ -174,7 +177,8 @@ enum OHTTPNative {
             bytes: copyBytes(key.key, key.key_len),
             notAfter: key.not_after,
             isTestnet: key.network == 1,
-            suite: key.suite
+            suite: key.suite,
+            weightsSupplied: key.weights_supplied
         )
     }
 

@@ -466,3 +466,50 @@ fn a_storage_that_cannot_be_opened_locks_nobody_out_in_isolation() {
     );
     turn_off();
 }
+
+/// When the relay weights object alone is looked for (`ohttp_relay_sources::weights_only_sources`):
+/// by the newest object held. One in force, or coming into force within 15 minutes, is the
+/// newest: nothing is asked until its last quarter. With none (or one further ahead than that,
+/// which the client would not hold) every permitted relay above weight 0 may be asked.
+#[test]
+fn the_object_alone_is_due_by_the_newest_object_held() {
+    use crate::ohttp_relay_sources::weights_only_sources;
+    const WEEK: u64 = 7 * 86_400;
+    let config =
+        testnet_config("https://relay-a.due.example/relay,https://relay-b.due.example/relay")
+            .with_relay_weights_pq_key(1, &hex::encode(ml_key().verifying_key().encode()))
+            .unwrap();
+    let relays: Vec<String> = config.relays().iter().map(|r| r.url().to_owned()).collect();
+    // No object held: every relay.
+    let seq = now();
+    assert_eq!(weights_only_sources(&config, seq), relays);
+
+    // An object valid from `seq - 300` for a week; the first relay has all the weight.
+    config
+        .take_relay_weights_v2_for(
+            Network::Testnet,
+            &object(&config, seq, &[100, 0], &[0, 0]),
+            seq,
+        )
+        .unwrap();
+    let (not_before, not_after) = (seq - 300, seq - 300 + WEEK);
+    // In force and young: not due.
+    assert!(weights_only_sources(&config, seq).is_empty());
+    assert!(weights_only_sources(&config, not_after - WEEK / 4 - 1).is_empty());
+    // Its last quarter: due, and only the relay above weight 0 is asked.
+    assert_eq!(
+        weights_only_sources(&config, not_after - WEEK / 4),
+        relays[..1]
+    );
+    assert_eq!(weights_only_sources(&config, not_after - 100), relays[..1]);
+    // Not in force yet (the clock allowance is 300 s) but within 15 minutes: it counts.
+    assert!(weights_only_sources(&config, not_before - 300 - 600).is_empty());
+    assert!(weights_only_sources(&config, not_before - 300 - 900).is_empty());
+    // Further ahead than that: as with no object, every relay (no shares are in force).
+    assert_eq!(
+        weights_only_sources(&config, not_before - 300 - 901),
+        relays
+    );
+    // Past its end: due again, every relay.
+    assert_eq!(weights_only_sources(&config, not_after + 301), relays);
+}
