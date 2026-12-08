@@ -1147,7 +1147,7 @@ pub(crate) struct EnvelopeV2Key {
 /// budget, within the budget's window, are the state's failure too. The lock is held across an
 /// acceptance, so that what is kept is the outcome of the latest one.
 #[derive(Debug, Default)]
-pub(crate) struct StateFailure(Mutex<Option<(String, u64)>>);
+pub(crate) struct StateFailure(Mutex<Option<(RollbackError, u64)>>);
 
 /// Why a version 2 envelope gave no key.
 #[derive(Debug)]
@@ -1155,9 +1155,9 @@ pub(crate) struct StateFailure(Mutex<Option<(String, u64)>>);
 pub(crate) enum AcceptError {
     /// The anti-rollback state failed (it cannot be read, belongs to another network, or its
     /// storage fails or stays contended). This says nothing about the envelope, and no other
-    /// source can do better: only the app can repair the state. The text names the failure,
+    /// source can do better: only the app can repair the state. Its text names the failure,
     /// never a value.
-    State(String),
+    State(RollbackError),
     /// The envelope, or what it offers, was refused.
     Refused(Error),
 }
@@ -1165,7 +1165,7 @@ pub(crate) enum AcceptError {
 impl std::fmt::Display for AcceptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::State(detail) => write!(f, "{ENVELOPE_STATE_PREFIX}: {detail}"),
+            Self::State(error) => write!(f, "{ENVELOPE_STATE_PREFIX}: {error}"),
             Self::Refused(error) => error.fmt(f),
         }
     }
@@ -1174,7 +1174,7 @@ impl std::fmt::Display for AcceptError {
 impl std::error::Error for AcceptError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::State(_) => None,
+            Self::State(error) => Some(error),
             Self::Refused(error) => Some(error),
         }
     }
@@ -1191,15 +1191,13 @@ pub(crate) const ENVELOPE_STATE_PREFIX: &str = "version 2 envelope state";
 
 /// Whether `error` of an acceptance is the anti-rollback state's own failure, not a verdict on
 /// the envelope.
-fn is_state_failure(error: &Error) -> bool {
+fn is_state_failure(error: &RollbackError) -> bool {
     matches!(
         error,
-        Error::Rollback(
-            RollbackError::UnreadableState
-                | RollbackError::OtherNetwork
-                | RollbackError::Storage(_)
-                | RollbackError::Contended
-        )
+        RollbackError::UnreadableState
+            | RollbackError::OtherNetwork
+            | RollbackError::Storage(_)
+            | RollbackError::Contended
     )
 }
 
@@ -1230,19 +1228,18 @@ pub(crate) fn accept_envelope_v2(
                 *failure = None;
                 accepted
             }
-            Err(e) if is_state_failure(&e) => {
-                let detail = e.to_string();
-                *failure = Some((detail.clone(), now));
-                return Err(AcceptError::State(detail));
+            Err(Error::Rollback(e)) if is_state_failure(&e) => {
+                *failure = Some((e.clone(), now));
+                return Err(AcceptError::State(e));
             }
             // The failed writes used the verifier's budget up: still the state's failure, while
             // the verifications of that failure are in the budget's window.
             Err(e) if is_budget_refusal(&e) => {
                 return Err(match failure.as_ref() {
-                    Some((detail, at))
+                    Some((error, at))
                         if now.saturating_sub(*at) < ENVELOPE_V2_VERIFICATION_WINDOW.as_secs() =>
                     {
-                        AcceptError::State(detail.clone())
+                        AcceptError::State(error.clone())
                     }
                     _ => AcceptError::Refused(e),
                 });
@@ -1646,6 +1643,66 @@ mod tests {
         MISSED.clear();
     }
 
+    /// A state that is read but cannot be written, as on a full or read-only disk.
+    struct WriteFails;
+
+    impl RollbackStorage for WriteFails {
+        fn load(&self) -> Result<Option<Vec<u8>>, zodl_ohttp_client::StorageError> {
+            Ok(None)
+        }
+
+        fn compare_and_swap(
+            &self,
+            _: u64,
+            _: &[u8],
+        ) -> Result<zodl_ohttp_client::CasOutcome, zodl_ohttp_client::StorageError> {
+            Err(zodl_ohttp_client::StorageError("read-only".into()))
+        }
+
+        fn confirm(
+            &self,
+            _: u64,
+        ) -> Result<zodl_ohttp_client::CasOutcome, zodl_ohttp_client::StorageError> {
+            Err(zodl_ohttp_client::StorageError("read-only".into()))
+        }
+    }
+
+    #[test]
+    fn the_refusals_for_the_budget_after_a_failed_write_are_the_states_failure() {
+        use crate::ohttp_envelope_bench::{ED25519_KEY, ENVELOPE, NOW, SLH_DSA_KEY};
+        let keys = EnvelopeV2Keys::new(&[(ED25519_KEY, SLH_DSA_KEY)]).unwrap();
+        let rollback = AntiRollback::new(
+            Network::Testnet,
+            CompiledFloors::new(PqFloor::Pq1, 0),
+            Box::new(WriteFails),
+        );
+        let verifier = EnvelopeV2Verifier::new(Network::Testnet, keys, Arc::new(rollback)).unwrap();
+        let state = StateFailure::default();
+        let accept = |at: u64| {
+            accept_envelope_v2(
+                &verifier,
+                &state,
+                ENVELOPE,
+                at,
+                &KeySelection::LIBRARY,
+                None,
+            )
+        };
+        // Each failed write is charged to the verifier's budget of a window; the attempts after
+        // the budget is used up are refused for the budget, which is the state's failure still.
+        for attempt in 0..zodl_ohttp_client::ENVELOPE_V2_VERIFICATIONS_PER_WINDOW + 2 {
+            match accept(NOW) {
+                Err(AcceptError::State(RollbackError::Storage(_))) => {}
+                Err(other) => panic!("attempt {attempt}: not the state's failure: {other}"),
+                Ok(_) => panic!("attempt {attempt}: a key without its state stored"),
+            }
+        }
+        // Past the budget's window after the last failure of the state, a refusal is no longer
+        // put down to it (the verifier's own window, on the monotonic clock, still runs).
+        let later = NOW + ENVELOPE_V2_VERIFICATION_WINDOW.as_secs() + 1;
+        assert!(matches!(accept(later), Err(AcceptError::Refused(_))));
+    }
+
     #[test]
     fn a_failing_state_is_told_apart_from_a_refused_envelope() {
         use crate::ohttp_envelope_bench::{ED25519_KEY, ENVELOPE, NOW, SLH_DSA_KEY};
@@ -1661,7 +1718,7 @@ mod tests {
         std::fs::create_dir_all(rollback_state_path(&dir, Network::Testnet)).unwrap();
         let verifier = verifier_of(Network::Testnet, &dir, &values).unwrap();
         let state = StateFailure::default();
-        // More attempts than the verifier's budget of a window: each is the state's failure.
+        // Each attempt fails where the state is read, before the verifier's budget is charged.
         for attempt in 0..8 {
             match accept_envelope_v2(
                 &verifier,
@@ -1671,13 +1728,13 @@ mod tests {
                 &KeySelection::LIBRARY,
                 None,
             ) {
-                Err(AcceptError::State(detail)) => assert!(!detail.is_empty()),
+                Err(AcceptError::State(_)) => {}
                 Err(other) => panic!("attempt {attempt}: not the state's failure: {other}"),
                 Ok(_) => panic!("attempt {attempt}: a key without its state stored"),
             }
         }
         assert!(
-            AcceptError::State("x".to_owned())
+            AcceptError::State(RollbackError::UnreadableState)
                 .to_string()
                 .starts_with(ENVELOPE_STATE_PREFIX)
         );
