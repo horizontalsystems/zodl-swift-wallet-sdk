@@ -28,6 +28,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not yet cover the routes the released sync engine makes on its own (the Slipstream sync and what it carries):
   those still read the version 1 envelope and may seal classic whatever `pqFloor` says, until the engine release
   with the post-quantum client.
+  A failure of the version 2 envelope's anti-rollback state (it cannot be read or written) ends a key fetch at
+  its first source with `OHTTPError.envelopeStateError`: no other relay and no DNS resolver is asked, since only
+  the app can repair the state.
   Sender-context pool policy: up to 16 contexts per network, filled after OHTTPEndpoints.warmSenderPool() (the app's
   foreground; a sync start calls it) and refilled only when a request asks it for one, at most 2 fill
   threads on devices of up to 4 cores (else 4), contexts expire 5 minutes after their preparation by the
