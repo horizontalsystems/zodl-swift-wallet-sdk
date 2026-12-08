@@ -282,6 +282,7 @@ fn the_policy_2_envelope_object_is_taken_where_the_envelope_is_accepted_in_isola
     let verifier = crate::ohttp_pq::envelope_v2(Network::Testnet).unwrap();
     let key = crate::ohttp_pq::accept_envelope_v2(
         &verifier,
+        &crate::ohttp_pq::StateFailure::default(),
         POLICY_2,
         NOW,
         &KeySelection::LIBRARY,

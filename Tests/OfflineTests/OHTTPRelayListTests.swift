@@ -321,6 +321,36 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertEqual(recorder.posts, Array(repeating: "testnet-operator-relay.example.invalid", count: 10))
     }
 
+    // MARK: - A failing envelope state
+
+    func testAFailureOfTheEnvelopeStateEndsTheKeyFetchAtItsFirstSource() async throws {
+        let (a, _) = try installRelays("envelopestate")
+        let recorder = Recorder()
+        // The anti-rollback state refuses every source alike: only the app can repair it.
+        let transport = try makeAnsweringTransport(
+            recorder: recorder,
+            keyVerifier: { _, _ in throw OHTTPError.envelopeStateError("version 2 envelope state: storage") },
+            answer: { request in (Data(), OHTTPTestSupport.response(for: request.url, status: 409)) }
+        )
+
+        do {
+            _ = try await transport.keyConfig()
+            XCTFail("A key without its state stored")
+        } catch OHTTPError.envelopeStateError {
+            // The state's failure reaches the caller as it is.
+        }
+
+        XCTAssertEqual(recorder.gets, [a], "no other relay and no resolver is asked")
+    }
+
+    func testTheCoresStateFailureIsItsOwnError() {
+        guard case .envelopeStateError = OHTTPError.native("version 2 envelope state: storage") else {
+            return XCTFail("Expected the envelope state error")
+        }
+        XCTAssertTrue(OHTTPError.envelopeStateError("x").endsTheKeyFetch)
+        XCTAssertFalse(OHTTPError.keyConfigError("x").endsTheKeyFetch)
+    }
+
     // MARK: - The key-fetch time of a list
 
     func testTheRelaysOfAListShareTheKeyFetchTime() async throws {

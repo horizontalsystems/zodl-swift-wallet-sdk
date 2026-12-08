@@ -354,41 +354,44 @@ pub unsafe extern "C" fn zcashlc_ohttp_verify_key_config(
         let network = profile
             .network_rule
             .network_for(&networks, &lookup_host(host))?;
-        let (config, floor, not_after, weights_supplied) = match ohttp_pq::envelope_v2(network) {
-            // A network that requires the version 2 envelope accepts only that one.
-            Some(verifier) => {
-                let key = ohttp_pq::accept_envelope_v2(
-                    &verifier,
-                    json,
-                    now_secs,
-                    &profile.key_selection,
-                    networks.get(network),
-                )?;
-                (key.config, key.floor, key.not_after, key.weights_supplied)
-            }
-            None => {
-                let signed = verify_signed_config(
-                    &networks,
-                    json,
-                    network,
-                    now_secs,
-                    &profile.signed_config,
-                )?;
-                // A document without a hybrid entry is read exactly as
-                // `KeyConfig::select_with` reads it.
-                let floor = networks
-                    .get(network)
-                    .map_or(PqFloor::None, |c| c.pq_floor())
-                    .max(ohttp_pq::pq_floor(network));
-                let config = ohttp_pq::select_key(&signed.document, &profile.key_selection, floor)?;
-                (
-                    config,
-                    floor,
-                    signed.not_after,
-                    ohttp_pq::WeightsObject::NotSupplied,
-                )
-            }
-        };
+        let (config, floor, not_after, weights_supplied) =
+            match ohttp_pq::envelope_v2_with_state(network) {
+                // A network that requires the version 2 envelope accepts only that one.
+                Some((verifier, state)) => {
+                    let key = ohttp_pq::accept_envelope_v2(
+                        &verifier,
+                        &state,
+                        json,
+                        now_secs,
+                        &profile.key_selection,
+                        networks.get(network),
+                    )?;
+                    (key.config, key.floor, key.not_after, key.weights_supplied)
+                }
+                None => {
+                    let signed = verify_signed_config(
+                        &networks,
+                        json,
+                        network,
+                        now_secs,
+                        &profile.signed_config,
+                    )?;
+                    // A document without a hybrid entry is read exactly as
+                    // `KeyConfig::select_with` reads it.
+                    let floor = networks
+                        .get(network)
+                        .map_or(PqFloor::None, |c| c.pq_floor())
+                        .max(ohttp_pq::pq_floor(network));
+                    let config =
+                        ohttp_pq::select_key(&signed.document, &profile.key_selection, floor)?;
+                    (
+                        config,
+                        floor,
+                        signed.not_after,
+                        ohttp_pq::WeightsObject::NotSupplied,
+                    )
+                }
+            };
         ohttp_pq::register_key_at(epoch, network, &config, floor);
         let (key, key_len) = ptr_from_vec(config.to_bytes());
 
@@ -1820,11 +1823,12 @@ pub unsafe extern "C" fn zcashlc_ohttp_take_relay_weights(
         let network = profile
             .network_rule
             .network_for(&networks, &lookup_host(host))?;
-        let Some(verifier) = ohttp_pq::envelope_v2(network) else {
+        let Some((verifier, state)) = ohttp_pq::envelope_v2_with_state(network) else {
             return Ok(false);
         };
         let accepted = ohttp_pq::accept_envelope_v2(
             &verifier,
+            &state,
             json,
             now_secs,
             &profile.key_selection,

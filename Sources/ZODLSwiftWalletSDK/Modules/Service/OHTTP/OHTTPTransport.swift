@@ -548,7 +548,7 @@ actor OHTTPTransport {
             } catch OHTTPError.httpStatusError(let status, let message) where status == 429 {
                 rateLimit = rateLimit ?? OHTTPError.httpStatusError(statusCode: status, message: message)
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
                 let outcome = OHTTPHealthTraffic.current?.failure ?? OHTTPHealthTraffic.outcome(error)
                 switch outcome {
                 case .policyRejected, .rateLimited, .configurationFailure, .responseRejected:
@@ -945,7 +945,7 @@ extension OHTTPTransport {
                 try checkNetworkBinding(of: verified)
                 return verified
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
                 try OHTTPHealthProbe.budget?.check()
                 continue
             }
@@ -1185,7 +1185,7 @@ extension OHTTPTransport {
                 try checkNetworkBinding(of: verified)
                 return verified
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
                 try OHTTPHealthProbe.budget?.check()
                 continue
             }

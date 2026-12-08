@@ -166,9 +166,10 @@ enum OHTTPNative {
             }
         }
         guard let result else {
-            throw OHTTPError.keyConfigError(
-                lastErrorMessage(fallback: "OHTTP key configuration could not be verified")
-            )
+            let message = lastErrorMessage(fallback: "OHTTP key configuration could not be verified")
+            throw message.hasPrefix(OHTTPError.envelopeStatePrefix)
+                ? OHTTPError.envelopeStateError(message)
+                : OHTTPError.keyConfigError(message)
         }
         defer { zcashlc_free_ohttp_key(result) }
 
