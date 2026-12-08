@@ -257,8 +257,9 @@ jobs:
         role-duration-seconds: 3600
 
     # The credentials above last 60 minutes and are not refreshed. The driver counts its 40
-    # minutes from before the uploads and stops the run itself when they are up, which leaves
-    # the rest of this step's 55 minutes for collecting the results, all within the credentials.
+    # minutes from before the uploads. A run still going when they are up is stopped by the
+    # driver, which then fails the step without results; a run that ends in time has the rest
+    # of this step's 55 minutes to collect its results. Both are within the credentials.
     - name: Run on the devices and collect the results
       timeout-minutes: 55
       env:
