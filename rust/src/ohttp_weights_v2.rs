@@ -37,6 +37,7 @@ const ML_DSA_87_PUBLIC_KEY_BYTES: usize = 2592;
 /// Why a text is no post-quantum relay weights key (`ml-dsa-87:<generation>:<hex>`). The message
 /// names the rule, never the value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub(crate) enum PqWeightsKeyError {
     /// Not three parts separated by `:`.
     Form,

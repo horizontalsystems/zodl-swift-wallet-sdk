@@ -33,6 +33,7 @@ pub const VALUES: usize = 16;
 
 /// Why the benchmark could not run: the step that failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum EnvelopeBenchError {
     /// The scratch directory could not be created.
     ScratchDirectory,

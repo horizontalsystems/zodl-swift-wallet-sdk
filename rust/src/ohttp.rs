@@ -223,6 +223,7 @@ pub struct OhttpProfileInfo {
 /// to the boundary (`catch_panic`), which keeps its text as the thread's last error; no text
 /// carries an argument's value.
 #[derive(Debug)]
+#[non_exhaustive]
 pub(crate) enum FfiError {
     /// A null pointer with a length above zero.
     NullPointer,
