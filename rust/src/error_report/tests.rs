@@ -184,7 +184,12 @@ fn any_other_proposal_error_is_still_an_invalid_proposal() {
     assert_eq!(e.kind(), ErrorKind::ProposalInvalid);
 }
 
-fn take_report() -> Option<(u32, String, i64, i64)> {
+/// The last error set on this thread, as `zcashlc_take_last_error_report` reports it: the kind,
+/// the message, and the two amounts. `None` when no error is set.
+///
+/// Shared with other modules' tests, so they read the report through this one null check rather
+/// than dereferencing the pointer themselves.
+pub(crate) fn take_report() -> Option<(u32, String, i64, i64)> {
     let ptr = zcashlc_take_last_error_report();
     if ptr.is_null() {
         return None;

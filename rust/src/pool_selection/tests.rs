@@ -31,7 +31,7 @@ use zcash_primitives::block::BlockHash;
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
 
 use super::*;
-use crate::error_report::{ErrorKind, Shortfall, zcashlc_free_error_report};
+use crate::error_report::{ErrorKind, Shortfall};
 use crate::send_max::{self, SendMaxRequest};
 use crate::size_bound::TransactionSizeBound;
 
@@ -431,18 +431,9 @@ fn a_transparent_transfer_without_transparent_funds_is_insufficient_funds() {
 
 /// The classification of the last error set on this thread, read through the C entry point.
 fn take_last_error() -> (u32, String) {
-    let report = crate::error_report::zcashlc_take_last_error_report();
-    assert!(!report.is_null(), "a last error must be set");
-    let taken = unsafe {
-        (
-            (*report).kind,
-            std::ffi::CStr::from_ptr((*report).message)
-                .to_string_lossy()
-                .into_owned(),
-        )
-    };
-    unsafe { zcashlc_free_error_report(report) };
-    taken
+    let (kind, message, _, _) =
+        crate::error_report::tests::take_report().expect("a last error must be set");
+    (kind, message)
 }
 
 fn no_confirmations_override() -> ffi::ConfirmationsPolicy {
