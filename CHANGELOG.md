@@ -8,6 +8,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
+  wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
+  pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's
+  output or change have no pool entry. The payment amount is derived from the balance identity
+  (inputs minus fee minus change), exact for a step re-spending a single-payment earlier step.
 - Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
   URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
   each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
