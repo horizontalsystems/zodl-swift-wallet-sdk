@@ -9063,9 +9063,9 @@ dependencies = [
 
 [[package]]
 name = "zodl-slipstream"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0f6099b372517ca2d2021ddb51ab708b174207023333b52e6fbfc139ce2909c"
+checksum = "88e45795559b0763219af8447b6c3aff36922b738fb4601c99be0c9918df882b"
 dependencies = [
  "arti-client",
  "bytes",

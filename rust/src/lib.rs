@@ -9137,11 +9137,12 @@ pub struct FfiSlipstreamSnapshot {
     /// express the awaiting-resolution shift).
     pub tip_fresh: u8,
     /// [E-4] Monotonic version of the wallet's stored transaction set: bumps exactly when
-    /// enhancement stores/updates a tx, the mempool monitor stores a 0-conf hit, a range
-    /// boundary detects a reconcile-linkage transition, or the host pokes
-    /// [`zcashlc_slipstream_notify_tx_change`] after a submit. Host rule (one line):
-    /// version moved since the last poll → re-fetch transactions + publish
-    /// `foundTransactions`. Never reset while the handle lives.
+    /// enhancement stores/updates a tx, the mempool monitor stores a 0-conf hit, a stored tx is
+    /// mined or un-mined (a reorg or truncate), a range boundary detects a reconcile-linkage
+    /// transition, or the host pokes [`zcashlc_slipstream_notify_tx_change`] after a submit. A tx
+    /// that expires unmined bumps nothing. Host rule (one line): version moved since the last
+    /// poll → re-fetch transactions + publish `foundTransactions`. Never reset while the handle
+    /// lives.
     pub tx_set_version: u64,
 }
 

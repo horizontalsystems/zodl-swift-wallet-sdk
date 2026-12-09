@@ -153,9 +153,10 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
 # drives, published to crates.io as `zodl-slipstream` from zodl-inc/slipstream.
-# 0.7.0 reports a catch-up's own progress (MOB-2651); since 0.6.0 it sends the fixed OHTTP
-# User-Agent that every Zodl client sends.
-slipstream-core = { version = "0.7", package = "zodl-slipstream" }
+# 0.8.0 takes zodl-ohttp-client 2.6.0, the release this package uses; since 0.7.0 it reports a
+# catch-up's own progress (MOB-2651), and since 0.6.0 it sends the fixed OHTTP User-Agent that
+# every Zodl client sends.
+slipstream-core = { version = "0.8", package = "zodl-slipstream" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 base64 = "0.22"
 hex = "0.4"
@@ -262,7 +263,7 @@ strip = false
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
 # Tor hotfix: librustzcash 0.25.0 (branch michal/zcb-0.25.0-arti-0.44), moved to Arti 0.44, the
-# Arti that zodl-slipstream 0.7.0 uses. Arti 0.43's guard sampler returns no guards while the Tor
+# Arti that zodl-slipstream uses. Arti 0.43's guard sampler returns no guards while the Tor
 # consensus omits its bandwidth-weights line, so Tor never builds a circuit. Every librustzcash
 # crate in the graph is pinned to the same revision, because they depend on each other by path.
 # Remove these pins once a librustzcash release ships Arti 0.44 or later.
