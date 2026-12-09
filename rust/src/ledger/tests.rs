@@ -10,12 +10,12 @@ use pczt::roles::{
     combiner::Combiner, creator::Creator, io_finalizer::IoFinalizer, signer::Signer,
     spend_finalizer::SpendFinalizer, tx_extractor::TransactionExtractor,
 };
-use transparent::{
-    bundle::{OutPoint, TxOut},
-    keys::IncomingViewingKey as _,
-};
+use transparent::bundle::{OutPoint, TxOut};
 use zcash_address::unified::{Fvk, Revision, Ufvk, Uitem};
-use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
+use zcash_keys::keys::{
+    UnifiedFullViewingKey, UnifiedSpendingKey,
+    transparent::{AccountPrivKey, IncomingViewingKey as _},
+};
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, PcztResult},
     fees::zip317,
@@ -412,7 +412,7 @@ const PAIRING_SEED: [u8; 32] = [7u8; 32];
 /// The identity a device holding `seed` answers, built the way the device builds it: from the
 /// secret key at `m/44'/1'/0'/0/0`, through a `GET_WALLET_PUBLIC_KEY` reply.
 fn device_identity_of_seed(seed: &[u8]) -> CString {
-    let secret = transparent::keys::AccountPrivKey::from_seed(
+    let secret = AccountPrivKey::from_seed(
         &zcash_protocol::consensus::TEST_NETWORK,
         seed,
         AccountId::ZERO,
@@ -563,7 +563,7 @@ fn the_device_address_is_the_orchard_receiver_at_index_zero_alone() {
         AccountId::ZERO,
     )
     .expect("a spending key derives");
-    let receiver = FullViewingKey::from(usk.orchard())
+    let receiver = FullViewingKey::from(usk.orchard().expect("a seed-derived key holds Orchard"))
         .address_at(0u32, Scope::External)
         .to_raw_address_bytes();
     let on_device = zcash_address::unified::Address::try_from_items(
@@ -661,6 +661,7 @@ fn v5_network() -> LocalNetwork {
         nu6_2: Some(BlockHeight::from_u32(9)),
         nu6_3: None,
         nu7: None,
+        nu8: None,
     }
 }
 
@@ -871,7 +872,12 @@ impl FakeLedger<'_> {
             0x40 => wallet_public_key_reply(&device_key(DEVICE_KEY_BYTE)),
             0x57 => {
                 let index = usize::from(p2);
-                let ask = SpendAuthorizingKey::from(self.wallet.usk.orchard());
+                let ask = SpendAuthorizingKey::from(
+                    self.wallet
+                        .usk
+                        .orchard()
+                        .expect("a seed-derived key holds Orchard"),
+                );
                 let mut signer = Signer::new(self.shaped.clone()).expect("signer");
                 signer
                     .sign_orchard(crate::system_rng(), index, &ask)
@@ -895,6 +901,7 @@ impl FakeLedger<'_> {
                     .wallet
                     .usk
                     .transparent()
+                    .expect("a seed-derived key holds a transparent key")
                     .derive_external_secret_key(external_index)
                     .expect("secret key");
                 let sig = secp256k1::Secp256k1::signing_only()

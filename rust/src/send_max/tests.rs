@@ -64,7 +64,13 @@ fn unscanned_wallet() -> TestWallet {
 }
 
 fn orchard_fvk(st: &TestWallet) -> orchard::keys::FullViewingKey {
-    orchard::keys::FullViewingKey::from(st.test_account().unwrap().usk().orchard())
+    orchard::keys::FullViewingKey::from(
+        st.test_account()
+            .unwrap()
+            .usk()
+            .orchard()
+            .expect("a seed-derived key holds Orchard"),
+    )
 }
 
 /// Mines `count` empty blocks.

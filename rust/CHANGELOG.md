@@ -1166,6 +1166,38 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
+- `libzcashlc` builds against librustzcash `main` at `709c8d91` (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), with `zodl-slipstream` and `pczt_ledger`
+  built against the same revision. The header is unchanged.
+- Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
+  3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
+  it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold
+  use 1,000 zatoshis where they used 5,000. Below that height nothing changes.
+  `zcashlc_zip317_marginal_fee` still returns 5,000, the fee before the reduction.
+- `zcashlc_get_wallet_summary` reports no spendable Sapling or Orchard value, and proposals that
+  spend shielded notes fail, while the wallet's scanned height lags the chain tip by the
+  confirmations a spend requires or more, until the wallet has scanned to that depth.
+- After a chain-tip update or a rewind, `zcashlc_suggest_scan_ranges` returns the unscanned ranges
+  of the 100 blocks below the chain tip ahead of every range other than a verification range, with
+  the priority code 50 of a chain-tip range.
+- `zcashlc_scan_blocks` fails with new error text for a block whose hash differs from the hash the
+  wallet recorded at its height, and for a batch of blocks whose note commitment data conflicts
+  with the wallet's note commitment tree.
+- Every function that takes a unified spending key refuses an encoding with bytes after its last
+  key or with a typecode twice. A key without a transparent, Sapling or Orchard key is refused as
+  before, now with the last error `The provided unified spending key has no <protocol> spending
+  key`.
+- The pool migration (`zcashlc_migration_*`) sizes a plan's notes and fees at the height after the
+  chain tip, and builds each transfer for the later of its scheduled height and that height, with
+  that height's consensus branch and fee. A transfer whose funding note holds more than its
+  crossing value plus that fee returns the surplus as an Orchard change output, where it was paid
+  as fee, and its PCZT then carries two Orchard spends to sign: the real one and a zero-valued one
+  paired with the change output. An expired transfer is rebuilt the same way, at its scheduled
+  height. Committing a previewed plan whose transfer fee is not the fee in effect at the commit
+  fails with `MIGRATION_PLAN_STALE`.
+- A unified full viewing key whose P2SH viewing key item (ZIP 48) holds the same public key twice
+  no longer decodes, so `zcashlc_import_account_ufvk` and the other functions that take a UFVK
+  refuse it.
 
 ### Removed
 
@@ -1437,6 +1469,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target spacing instead of 48 to the hour, so after NU7 it no longer reads up to three times too long.
 - `zcashlc_migration_progress` keeps an unmined immediate migration with no known expiry pending for the
   default expiry delta past its record height: 40 blocks as before, 120 when NU7 is active at the next height.
+- Transparent funds received at, or spent from, an address the wallet added after it stored the
+  transaction are now found; the first open of the wallet database (`zcashlc_init_data_database`)
+  checks the transactions it already stores. When the wallet finds transparent funds that an
+  account received or spent in a block below the account's birthday, it lowers the birthday to that
+  block, and `zcashlc_suggest_scan_ranges` returns the blocks from there up, scanned ones included.
+- `v_tx_outputs.from_account_uuid` names the sending account for the outputs of a transfer between
+  two accounts of one wallet that the wallet stored before it learned that one of its accounts
+  funded it; it was `NULL`. The first open of the wallet database corrects the stored transactions.
+- A transaction or transparent output mined above the chain tip the wallet knew, or a range scanned
+  above it, no longer leaves the blocks in between out of `zcashlc_suggest_scan_ranges`.
+- An account imported from a UFVK whose transparent item is a P2SH viewing key (ZIP 48) tracks the
+  external and internal ZIP 48 gap addresses of that key; it tracked only the default address.
+- A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) recovers from
+  a scanned block whose hash differs from the hash the wallet recorded at its height, and from a
+  note commitment tree conflict, as it does from a reorg: it truncates to 10 blocks below and scans
+  again. After five such recoveries in a row the pass fails. Before, such a pass failed.
 
 ## 2.8.0-rc.2 - 2026-07-28
 

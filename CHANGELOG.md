@@ -88,6 +88,38 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
+- The Rust core builds against librustzcash `main` at `709c8d91` (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), and runs `zodl-slipstream` and
+  `pczt_ledger` built against the same revision.
+- Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
+  height 3,590,000 (testnet 4,465,026) pays 1,000 zatoshis per logical action and at least 2,000,
+  where it paid 5,000 and at least 10,000; below that height nothing changes. From that height
+  `Proposal.totalFeeRequired()` is lower, and the value at or below which note selection leaves a
+  note out, and change counts as dust, falls from 5,000 to 1,000 zatoshis. `Zip317.marginalFee`
+  still returns 5,000, the fee before the reduction, so from that height it is no longer the
+  note-selection threshold its documentation describes.
+- `getAccountsBalances()` reports no spendable Sapling or Orchard value, and proposals that spend
+  shielded notes fail, while the wallet's scanned height lags the chain tip by the confirmations a
+  spend requires or more. Both recover once the wallet has scanned to that depth; before, notes
+  could be reported spendable before the scan had reached it. To get there sooner, after a
+  chain-tip update or a rewind the wallet scans the unscanned part of the 100 blocks below the
+  chain tip ahead of every range other than a verification range.
+- The Orchard to Ironwood migration prices each transaction at the fee in effect where it is
+  expected to be mined. A plan (`proposeMigrationTransfers(accountUUID:)`,
+  `estimateMigrationRuns(accountUUID:)` and the other planning calls) sizes notes and fees at the
+  height after the chain tip, and each transfer is built for the later of its scheduled height and
+  that height, with that height's consensus branch and fee. A transfer whose funding note holds
+  more than its crossing value plus that fee returns the surplus to the Orchard pool as change,
+  where it was paid as fee, and then presents two Orchard spends to a signer: the real one and a
+  zero-valued one paired with the change output. An expired transfer is rebuilt the same way, at
+  its scheduled height. A previewed plan whose transfer fee is not the fee in effect when it is
+  committed, as across the fee reduction, throws `ZcashError.migrationPlanStale`: propose again.
+- `ZcashError.rustScanBlocks` carries new text for a block whose hash differs from the hash the
+  wallet recorded at its height, and for a batch of blocks whose note commitment data conflicts
+  with the wallet's note commitment tree. Code matching on those messages must be updated.
+- `UnifiedFullViewingKey(encoding:network:)` and
+  `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)` refuse a
+  key whose P2SH viewing key item (ZIP 48) holds the same public key twice.
 
 ## Fixed
 
@@ -96,6 +128,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds, and `syncStatus` stays `.syncing`; before, the first pass after a start could end in
   `.error(ZcashError.rustSlipstreamSyncFailed)` and recovered only 15 seconds later. Once those
   three attempts are spent, it fails as before.
+- Transparent funds received at, or spent from, an address the wallet added after it stored the
+  transaction are now found; the first open of the wallet database checks the transactions it
+  already stores. When the wallet finds transparent funds that an account received or spent in a
+  block below the account's birthday, it lowers the birthday to that block and scans from there
+  again, blocks already scanned included.
+- `ZcashTransaction.Output.fromAccount` names the sending account for the outputs of a transfer
+  between two accounts of one wallet that the wallet stored before it learned that one of its
+  accounts funded it. It was `nil`, as for a receipt from an unknown sender. The first open of the
+  wallet database corrects the transactions it already stores.
+- A transaction or transparent output mined above the chain tip the wallet knew, or a range scanned
+  above it, no longer leaves the blocks in between out of the scan.
+- An account imported from a UFVK whose transparent item is a P2SH viewing key (ZIP 48) tracks the
+  external and internal ZIP 48 gap addresses of that key; it tracked only the default address.
+- `SlipstreamSynchronizer` recovers from a scanned block whose hash differs from the hash the wallet
+  recorded at its height, and from a note commitment tree conflict, as it does from a reorg: it
+  truncates to 10 blocks below and scans again. After five such recoveries in a row the pass fails.
+  Before, such a pass failed.
 
 # 8.2.0 - 2026-11-27
 

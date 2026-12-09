@@ -33,7 +33,6 @@ use uuid::Uuid;
 use transparent::{
     address::TransparentAddress,
     bundle::{OutPoint, TxOut},
-    keys::TransparentKeyScope,
 };
 use zcash_address::ZcashAddress;
 use zcash_client_backend::{
@@ -60,7 +59,7 @@ use zcash_client_backend::{
     },
     keys::{
         DecodingError, Era, ReceiverRequirement, ReceiverRequirementError, UnifiedAddressRequest,
-        UnifiedFullViewingKey, UnifiedSpendingKey,
+        UnifiedFullViewingKey, UnifiedSpendingKey, transparent::TransparentKeyScope,
     },
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
@@ -1196,7 +1195,7 @@ pub(crate) unsafe fn decode_usk(
     let usk_bytes = unsafe { slice::from_raw_parts(usk_ptr, usk_len) };
 
     // The remainder of the function is safe.
-    UnifiedSpendingKey::from_bytes(Era::Orchard, usk_bytes).map_err(|e| match e {
+    let usk = UnifiedSpendingKey::from_bytes(Era::Orchard, usk_bytes).map_err(|e| match e {
         DecodingError::EraMismatch(era) => anyhow!(
             "Spending key was from era {:?}, but {:?} was expected.",
             era,
@@ -1206,7 +1205,24 @@ pub(crate) unsafe fn decode_usk(
             "An error occurred decoding the provided unified spending key: {:?}",
             e
         ),
-    })
+    })?;
+
+    // The encoding also carries a key for any non-empty subset of the protocols, but every key
+    // `zcashlc_create_account` and `zcashlc_derive_spending_key` return holds all three, and the
+    // callers of this function rely on it.
+    let missing = [
+        ("transparent", usk.transparent().is_none()),
+        ("Sapling", usk.sapling().is_none()),
+        ("Orchard", usk.orchard().is_none()),
+    ]
+    .into_iter()
+    .find_map(|(protocol, missing)| missing.then_some(protocol));
+    match missing {
+        Some(protocol) => Err(anyhow!(
+            "The provided unified spending key has no {protocol} spending key"
+        )),
+        None => Ok(usk),
+    }
 }
 
 /// Returns the most-recently-generated unified payment address for the specified account.
@@ -2210,6 +2226,22 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
     unwrap_exc_or_null(res)
 }
 
+// The priority code of a suggested scan range, as the Swift layer's `ScanRange.Priority` reads
+// it. That type stops on a code it does not know, so `Anchor`, which the wallet gives the queued
+// ranges of the chain-tip pruning window and orders between `ChainTip` and `Verify`, takes the
+// `ChainTip` code. The Swift layer only logs the code and scans ranges in the order returned.
+fn scan_priority_code(priority: ScanPriority) -> u8 {
+    match priority {
+        ScanPriority::Ignored => 0,
+        ScanPriority::Scanned => 10,
+        ScanPriority::Historic => 20,
+        ScanPriority::OpenAdjacent => 30,
+        ScanPriority::FoundNote => 40,
+        ScanPriority::ChainTip | ScanPriority::Anchor => 50,
+        ScanPriority::Verify => 60,
+    }
+}
+
 /// Returns a list of suggested scan ranges based upon the current wallet state.
 ///
 /// This method should only be used in cases where the `CompactBlock` data that will be
@@ -2247,15 +2279,7 @@ pub unsafe extern "C" fn zcashlc_suggest_scan_ranges(
             .map(|scan_range| ffi::ScanRange {
                 start: u32::from(scan_range.block_range().start) as i32,
                 end: u32::from(scan_range.block_range().end) as i32,
-                priority: match scan_range.priority() {
-                    ScanPriority::Ignored => 0,
-                    ScanPriority::Scanned => 10,
-                    ScanPriority::Historic => 20,
-                    ScanPriority::OpenAdjacent => 30,
-                    ScanPriority::FoundNote => 40,
-                    ScanPriority::ChainTip => 50,
-                    ScanPriority::Verify => 60,
-                },
+                priority: scan_priority_code(scan_range.priority()),
             })
             .collect::<Vec<_>>();
 
@@ -7073,6 +7097,7 @@ pub extern "C" fn zcashlc_set_custom_network(
         nu6_2: height(nu6_2),
         nu6_3: height(nu6_3),
         nu7: height(nu7),
+        nu8: None,
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7193,6 +7218,68 @@ mod tests {
         assert!(parse_ovk_policy(u32::MAX).is_err());
     }
 
+    /// Every FFI function that takes a unified spending key decodes it with `decode_usk`, and each
+    /// assumes the key holds all three spending keys, as every key the Swift layer derives does.
+    /// The key type itself now also encodes a key for any non-empty subset of the protocols, so a
+    /// key without one of them must still be refused when it is decoded.
+    #[test]
+    fn decode_usk_refuses_a_key_without_every_component() {
+        let full = UnifiedSpendingKey::from_seed(&MainNetwork, &[7u8; 32], zip32::AccountId::ZERO)
+            .expect("a spending key derives");
+        let decode = |usk: &UnifiedSpendingKey| {
+            let bytes = usk.to_bytes(Era::Orchard);
+            let bytes = bytes.expose_secret();
+            unsafe { decode_usk(bytes.as_ptr(), bytes.len()) }
+        };
+
+        assert!(decode(&full).is_ok());
+
+        let partial = [
+            UnifiedSpendingKey::from_parts(None, full.sapling().cloned(), full.orchard().cloned()),
+            UnifiedSpendingKey::from_parts(
+                full.transparent().cloned(),
+                None,
+                full.orchard().cloned(),
+            ),
+            UnifiedSpendingKey::from_parts(
+                full.transparent().cloned(),
+                full.sapling().cloned(),
+                None,
+            ),
+        ];
+        for (missing, usk) in ["transparent", "Sapling", "Orchard"]
+            .into_iter()
+            .zip(partial)
+        {
+            let usk = usk.expect("a partial key builds");
+            let err = decode(&usk).expect_err("a key without every component is refused");
+            assert!(
+                err.to_string().contains(missing),
+                "the error names the missing {missing} key: {err}"
+            );
+        }
+    }
+
+    /// The Swift layer stops on a priority code it does not know, so every priority, including
+    /// `Anchor`, must reach it as one of the seven codes it has always had. `Anchor` ranges lie in
+    /// the chain-tip window, so they take the `ChainTip` code.
+    #[test]
+    fn scan_priorities_keep_the_codes_the_swift_layer_knows() {
+        let codes = [
+            (ScanPriority::Ignored, 0),
+            (ScanPriority::Scanned, 10),
+            (ScanPriority::Historic, 20),
+            (ScanPriority::OpenAdjacent, 30),
+            (ScanPriority::FoundNote, 40),
+            (ScanPriority::ChainTip, 50),
+            (ScanPriority::Anchor, 50),
+            (ScanPriority::Verify, 60),
+        ];
+        for (priority, code) in codes {
+            assert_eq!(scan_priority_code(priority), code, "{priority:?}");
+        }
+    }
+
     /// Only the production network gets the ZIP 318 grid, whose anonymity set depends on every
     /// wallet sharing it. Testnet gets the shortened grid, so a migration passes through anchor
     /// boundaries fast enough to be exercised.
@@ -7267,6 +7354,7 @@ mod tests {
                 nu6_2: height,
                 nu6_3: height,
                 nu7: height,
+                nu8: None,
             },
         };
         assert_eq!(
@@ -8558,7 +8646,8 @@ mod tests {
             ),
             version => TransactionData::<Authorized>::from_parts(
                 version, branch, 0, expiry, None, None, None, None,
-            ),
+            )
+            .expect("an empty transaction balances"),
         };
         let mut raw = Vec::new();
         data.freeze()
@@ -11324,6 +11413,7 @@ mod slipstream_anchor_retention_tests {
             nu6_2: None,
             nu6_3: None,
             nu7: None,
+            nu8: None,
         };
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }

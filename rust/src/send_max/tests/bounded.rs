@@ -176,6 +176,7 @@ fn sapling_funded_wallet() -> TestWallet {
         .unwrap()
         .usk()
         .sapling()
+        .expect("a seed-derived key holds Sapling")
         .to_diversifiable_full_viewing_key();
     let height = st
         .generate_next_block(

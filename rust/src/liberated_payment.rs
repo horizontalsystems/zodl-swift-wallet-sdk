@@ -77,6 +77,9 @@ pub const DERIVATION_ZIP: u16 = 324;
 
 /// The fee that a payment is funded with on top of its face value so that claiming it
 /// does not reduce the face value: the ZIP 317 minimum fee (one two-action transaction).
+// librustzcash deprecates the constant for `zip317::minimum_fee`, which is lower from the ZIP 2009
+// fee reduction on. The reserve keeps the constant, so it still covers the claim at any height.
+#[allow(deprecated)]
 pub const CLAIM_FEE_RESERVE: Zatoshis = zip317::MINIMUM_FEE;
 
 /// The Bech32m human-readable part of a mainnet payment key.

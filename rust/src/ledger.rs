@@ -54,13 +54,13 @@ use pczt_ledger::{
     viewing::{AccountViewingKeys, TransparentAccountKey},
 };
 use tracing::debug;
-use transparent::{
-    address::TransparentAddress,
-    keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
-};
+use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{Account as _, WalletRead, wallet::SignerView};
-use zcash_keys::keys::UnifiedFullViewingKey;
+use zcash_keys::keys::{
+    UnifiedFullViewingKey,
+    transparent::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
+};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::Zeroize;
 use zip32::AccountId;
@@ -1477,7 +1477,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             zip32_account,
             seed_fingerprint: derivation.map(|d| d.seed_fingerprint().to_bytes()),
             orchard_fvk: ufvk.orchard().cloned(),
-            transparent_key: ufvk.transparent().cloned(),
+            transparent_key: ufvk.p2pkh().cloned(),
             caps,
         };
         let lookup = |address: &TransparentAddress| {

@@ -115,6 +115,7 @@ use zcash_client_backend::wallet::{LockOwner, OutputRef};
 use zcash_client_sqlite::AccountUuid;
 use zcash_client_sqlite::error::SqliteClientError;
 use zcash_client_sqlite::pool_migration::orchard_ironwood::Error as PoolMigrationStoreError;
+use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::{BlockHeight, Network, NetworkUpgrade, Parameters};
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::{PoolType, ShieldedPool, TxId};
@@ -1171,6 +1172,13 @@ fn encode_schedule_from_state<P: Parameters>(
 /// sequential-runs path. When the cached preview came through the immediate lane, the committed
 /// transfers' scheduled heights are rewritten to the commit tip (everything due at once;
 /// preparation mining order still gates transfers via their dependencies).
+/// The Orchard spending key of a key from [`crate::decode_usk`], which refuses a key without one,
+/// so the error is a guard rather than a path a caller can reach.
+fn usk_orchard(usk: &UnifiedSpendingKey) -> anyhow::Result<&SpendingKey> {
+    usk.orchard()
+        .ok_or_else(|| anyhow!("The unified spending key has no Orchard spending key"))
+}
+
 fn commit_or_resume(
     rng: &mut impl CryptoRng,
     ctx: &mut CallCtx,
@@ -3817,7 +3825,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
         let (mut state, _) = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk_orchard(&usk)?),
             false,
             proposal_handle,
         )?;
@@ -4190,7 +4198,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
         commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk_orchard(&usk)?),
             false,
             proposal_handle,
         )?;
@@ -4890,10 +4898,11 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
             return encode_schedule_from_state(&ctx.network, &state, tip);
         }
 
+        let sk = usk.as_ref().map(usk_orchard).transpose()?;
         let mut rng = system_rng();
         let mut backend = account_migration(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
         for id in &expired {
-            if let Some(sk) = usk.as_ref().map(|usk| usk.orchard()) {
+            if let Some(sk) = sk {
                 engine::rebuild_expired_transfer(
                     &ctx.network,
                     &backend,
@@ -5491,6 +5500,7 @@ mod tests {
             } else {
                 vec![[0u8; 32]]
             },
+            None,
             None,
         )
     }
@@ -6858,7 +6868,7 @@ mod tests {
         use zcash_client_backend::proto::compact_formats::CompactOrchardAction;
         use zcash_note_encryption::Domain;
 
-        let fvk = FullViewingKey::from(usk.orchard());
+        let fvk = FullViewingKey::from(usk.orchard().expect("a seed-derived key holds Orchard"));
         let recipient = fvk.address_at(0u32, Scope::External);
 
         let mut rng = StdRng::seed_from_u64(0x1806_0002 + seed_offset);
@@ -7190,7 +7200,7 @@ mod tests {
         let (state, unsigned) = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle,
         )
@@ -7272,7 +7282,7 @@ mod tests {
         let err = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle1,
         )
@@ -7346,7 +7356,11 @@ mod tests {
         let err = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(foreign_usk.orchard()),
+            Some(
+                foreign_usk
+                    .orchard()
+                    .expect("a seed-derived key holds Orchard"),
+            ),
             false,
             handle,
         )
@@ -8937,6 +8951,7 @@ mod tests {
             None,
             None,
         )
+        .expect("an empty transaction balances")
         .freeze()
         .expect("the fixture transaction freezes");
         let mut raw = Vec::new();
@@ -12851,8 +12866,11 @@ mod tests {
 
     /// A funded fixture wallet holding a REAL run, committed at the wallet tip `commit_tip`: the
     /// pattern of [`commit_or_resume_succeeds_with_the_cached_plans_own_handle`], which calls
-    /// `commit_or_resume` directly and so passes through no gate. Every transaction of the run is
-    /// built for the consensus branch of the block after `commit_tip`.
+    /// `commit_or_resume` directly and so passes through no gate. Its preparation is built for the
+    /// consensus branch of the block after `commit_tip`, and each transfer for the branch of the
+    /// block it is scheduled for, which comes later: a run committed shortly before the NU7
+    /// activation can have transfers built for NU7 beside a preparation built for NU6.3. For a run
+    /// built for NU6.3 throughout, see [`nu6_3_run_fixture`].
     fn committed_run_fixture(tag: &str, commit_tip: u32) -> (PathBuf, [u8; 16]) {
         let (path, account, _plan) = committed_run_and_plan_fixture(tag, commit_tip);
         (path, account)
@@ -12889,12 +12907,33 @@ mod tests {
         commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle,
         )
         .expect("the fixture run commits");
         (path, account, plan)
+    }
+
+    /// The wallet tip [`nu6_3_run_fixture`] commits its run at. The run's transfers are scheduled
+    /// within a few thousand blocks of the commit (six of them, each at most 576 blocks after the
+    /// one before), so at this distance from the NU7 activation at 3,543,405 every one of them is
+    /// scheduled, and so built, under NU6.3.
+    const NU6_3_RUN_COMMIT_TIP: u32 = 3_530_000;
+
+    /// [`committed_run_fixture`] for a run built for NU6.3 throughout, committed at
+    /// [`NU6_3_RUN_COMMIT_TIP`]. The wallet's tip stays there.
+    fn nu6_3_run_fixture(tag: &str) -> (PathBuf, [u8; 16]) {
+        let (path, account) = committed_run_fixture(tag, NU6_3_RUN_COMMIT_TIP);
+        for row in read_fixture_state(&path, &account).transactions() {
+            assert_eq!(
+                crate::migration_gate::pczt_consensus_branch_id(row.pczt()),
+                Some(u32::from(BranchId::Nu6_3)),
+                "row {} of the fixture run must be built for NU6.3",
+                u32::from(row.id())
+            );
+        }
+        (path, account)
     }
 
     /// The step discriminants are an ABI hosts may match on by number: 8 and 9 are new, and 5 is
@@ -13089,12 +13128,12 @@ mod tests {
 
     /// A run built before the activation is built for the old branch, so once the next block is the
     /// activation block no transaction of it that is not mined can be mined any more: the run is
-    /// over. The run here is REAL, committed at 3,543,000 and so built for NU6.3, with every
+    /// over. The run here is REAL, from [`nu6_3_run_fixture`] and so built for NU6.3, with every
     /// transaction of it still unmined. The block before the activation is still under NU6.3 and
     /// can hold them, so the run stands until the wallet's tip is that block.
     #[test]
     fn advance_step_interrupts_an_nu6_3_built_run_at_activation() {
-        let (path, account) = committed_run_fixture("interrupts", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("interrupts");
         let path_bytes = path.to_str().unwrap().as_bytes();
 
         // The next block, 3,543,404, is still under NU6.3.
@@ -13712,6 +13751,7 @@ mod tests {
                 nu6_2: one,
                 nu6_3: one,
                 nu7: None,
+                nu8: None,
             },
         }
     }
@@ -14079,11 +14119,11 @@ mod tests {
     /// The host's flow for a run the upgrade interrupted is to cancel it and crank again. The
     /// cancelled run is terminal, and the terminal check comes before the upgrade's verdict, so the
     /// crank after the cancel answers COMPLETE and not INTERRUPTED once more: a host that cancelled
-    /// has nothing left to be told, and the bypass changes neither answer. The run is REAL,
-    /// committed at 3,543,000 and so built for NU6.3, with every transaction of it unmined.
+    /// has nothing left to be told, and the bypass changes neither answer. The run is REAL, from
+    /// [`nu6_3_run_fixture`] and so built for NU6.3, with every transaction of it unmined.
     #[test]
     fn advance_step_reports_complete_for_a_run_cancelled_after_activation() {
-        let (path, account) = committed_run_fixture("cancelled_after_activation", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("cancelled_after_activation");
         let path_bytes = path.to_str().unwrap().as_bytes();
 
         // The next block is the activation block, which the run was not built for.
@@ -15949,11 +15989,11 @@ mod tests {
     // block is the one after the HIGHER of the wallet's chain tip and the submission server's
     // height, and a server height that is unknown fails closed.
     //
-    // The fixtures are REAL runs, committed by [`committed_run_fixture`] at 3,543,000 (every row
-    // built for NU6.3) or at 3,600,000 (NU7), so a row's branch and expiry are the engine's own. Their
-    // rows are `Signed`, which the seam itself refuses as not proved: a refusal of any other kind can
-    // only have come from the check before it, and one that is the seam's shows the check let the
-    // row through. Mainnet activates NU7 at 3,543,405.
+    // The fixtures are REAL runs, from [`nu6_3_run_fixture`] (every row built for NU6.3) or
+    // committed by [`committed_run_fixture`] at 3,600,000 (NU7), so a row's branch and expiry are
+    // the engine's own. Their rows are `Signed`, which the seam itself refuses as not proved: a
+    // refusal of any other kind can only have come from the check before it, and one that is the
+    // seam's shows the check let the row through. Mainnet activates NU7 at 3,543,405.
 
     /// What the seam says of a row that is not `Proved`.
     const SEAM_NOT_PROVED: &str = "is not proved";
@@ -16299,7 +16339,7 @@ mod tests {
     /// lifts this.
     #[test]
     fn take_broadcast_refuses_an_old_branch_transaction_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_old_branch", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_old_branch");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let spendable = spendable_fixture_orchard(&path, &account);
@@ -16329,9 +16369,10 @@ mod tests {
     /// short of it. (A wallet's tip only moves forward, so the cases run in that order.)
     #[test]
     fn take_broadcast_uses_the_higher_of_wallet_and_server_heights() {
-        let (path, account) = committed_run_fixture("take_higher_height", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_higher_height");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
+        set_fixture_tip_at(path_bytes, 3_543_000);
 
         // Neither reaches the activation: the check lets the row through to the seam.
         let error = take_broadcast_error_at(path_bytes, &account, row.id, 3_543_000, false);
@@ -16387,7 +16428,7 @@ mod tests {
     /// Valid committed work reaches the broadcast executor throughout the preactivation interval.
     #[test]
     fn take_broadcast_passes_valid_work_until_activation() {
-        let (path, account) = committed_run_fixture("take_preactivation", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_preactivation");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
@@ -16496,7 +16537,7 @@ mod tests {
     /// wrong branch and an unknown server height are refused for a preparation's txid.
     #[test]
     fn take_preparation_checks_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_prep_check", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_prep_check");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let preparation = fixture_run_row(&path, &account, true);
 
