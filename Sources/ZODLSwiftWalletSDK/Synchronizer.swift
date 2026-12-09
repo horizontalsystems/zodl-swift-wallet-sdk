@@ -331,6 +331,97 @@ public protocol Synchronizer: AnyObject {
         sizeBound: TransactionSizeBound
     ) async throws -> Proposal
 
+    /// Creates a proposal for transferring funds to the given recipient that spends notes only from
+    /// the shielded pools in `pools`, and never transparent funds.
+    ///
+    /// A payment the chosen pools cannot cover throws `ZcashError.rustProposalInsufficientFunds`
+    /// (`ZRUST0154`), even when the account's other pools could cover it; its `available` is what the
+    /// chosen pools can spend. An empty `pools` throws `ZcashError.synchronizerNoShieldedPoolSelected`
+    /// (`ZSYNCO0011`) before the wallet is read. A wallet still catching up throws
+    /// `ZcashError.rustProposalScanRequired` (`ZRUST0153`), a proposal too large for a block
+    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), and anything else the rust layer
+    /// returns surfaces as `ZcashError.rustProposeTransferFromPools` (`ZRUST0177`).
+    ///
+    /// - Parameter accountUUID: the account from which to transfer funds.
+    /// - Parameter recipient: the recipient's address.
+    /// - Parameter amount: the amount to send in Zatoshi.
+    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
+    /// - Parameter pools: the shielded pools whose notes the proposal may spend; at least one.
+    ///
+    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
+    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// propose from pools the caller did not choose.
+    @_spi(QuantumSafe)
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal
+
+    /// Creates a proposal that spends every spendable note of the shielded pools in `pools`, and none
+    /// of the others, to a single recipient.
+    ///
+    /// This is `proposeSendMax(accountUUID:recipient:memo:mode:)` over the chosen pools: `mode`
+    /// applies to their balance alone, and transparent funds are never selected. There is no
+    /// send-max over transparent funds. An empty `pools` throws
+    /// `ZcashError.synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) before the wallet is read.
+    /// Otherwise it throws as `proposeSendMax(accountUUID:recipient:memo:mode:)` does, except that
+    /// anything without its own case surfaces as `ZcashError.rustProposeSendMaxFromPools`
+    /// (`ZRUST0178`).
+    ///
+    /// - Parameter accountUUID: the account from which to spend funds.
+    /// - Parameter recipient: the recipient's address.
+    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
+    /// - Parameter mode: how much of the chosen pools' balance the proposal should target spending. See `MaxSpendMode`.
+    /// - Parameter pools: the shielded pools whose notes the proposal spends; at least one.
+    ///
+    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
+    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// propose from pools the caller did not choose.
+    @_spi(QuantumSafe)
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal
+
+    /// Creates a proposal for transferring funds to the given recipient that spends only the
+    /// account's transparent funds, never its shielded notes.
+    ///
+    /// Any non-coinbase output received by any of the account's transparent receivers may be spent;
+    /// change goes to the account's shielded pool.
+    ///
+    /// Privacy: the transaction publishes every transparent input it spends, so the addresses and
+    /// amounts spent are visible on-chain, and spending the outputs of more than one of the account's
+    /// transparent receivers links those receivers to each other on-chain. Show this before the user
+    /// confirms.
+    ///
+    /// A payment the transparent funds cannot cover throws `ZcashError.rustProposalInsufficientFunds`
+    /// (`ZRUST0154`), even when shielded notes could cover it. A wallet still catching up throws
+    /// `ZcashError.rustProposalScanRequired` (`ZRUST0153`), a proposal too large for a block
+    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), and anything else the rust layer
+    /// returns surfaces as `ZcashError.rustProposeTransparentTransfer` (`ZRUST0179`).
+    ///
+    /// - Parameter accountUUID: the account from which to transfer funds.
+    /// - Parameter recipient: the recipient's address.
+    /// - Parameter amount: the amount to send in Zatoshi.
+    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
+    ///
+    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
+    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// propose from funds the caller did not choose.
+    @_spi(QuantumSafe)
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) async throws -> Proposal
+
     /// Creates a proposal that migrates the account's entire Orchard balance into the Ironwood pool.
     ///
     /// NU6.3 introduces the Orchard turnstile: value may leave the Orchard pool but never re-enter
@@ -2495,6 +2586,41 @@ public extension Synchronizer {
     }
 }
 
+// Defaults so adding the proposals from chosen pools to the protocol leaves a conformer that
+// imports the SDK with `@_spi(QuantumSafe)` compiling. Each refuses rather than propose from funds
+// the caller did not choose.
+@_spi(QuantumSafe)
+public extension Synchronizer {
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal {
+        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)")
+    }
+
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal {
+        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)")
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) async throws -> Proposal {
+        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)")
+    }
+}
+
 public extension ClosureSynchronizer {
     // Disabled around the declaration rather than on the line before it: a
     // `disable:next` between the doc comment and the symbol detaches the two.
@@ -2617,6 +2743,79 @@ public extension ClosureSynchronizer {
             return completion(.failure(SizeBoundUnsupported(member: "ClosureSynchronizer.createPCZTFromProposal(...sizeBound:completion:)")))
         }
         createPCZTFromProposal(accountUUID: accountUUID, proposal: proposal, completion: completion)
+    }
+}
+
+// Defaults so adding the proposals from chosen pools to the protocol leaves a conformer that
+// imports the SDK with `@_spi(QuantumSafe)` compiling. Each refuses rather than propose from funds
+// the caller did not choose.
+@_spi(QuantumSafe)
+public extension ClosureSynchronizer {
+    // swiftlint:disable:next function_parameter_count
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeTransfer(...fromShieldedPools:completion:)")))
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeSendMax(...fromShieldedPools:completion:)")))
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeTransparentTransfer(...completion:)")))
+    }
+}
+
+// See the `ClosureSynchronizer` defaults above.
+@_spi(QuantumSafe)
+public extension CombineSynchronizer {
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error> {
+        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeTransfer(...fromShieldedPools:)")).eraseToAnyPublisher()
+    }
+
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error> {
+        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeSendMax(...fromShieldedPools:)")).eraseToAnyPublisher()
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) -> SinglePublisher<Proposal, Error> {
+        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeTransparentTransfer(...)")).eraseToAnyPublisher()
     }
 }
 

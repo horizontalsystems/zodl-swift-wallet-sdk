@@ -5,7 +5,7 @@
 
 import Combine
 import Foundation
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 /// A `Synchronizer` conformer that implements only the requirements without a protocol-extension default, so that a
 /// test calling any other member reaches that member's default. None of its stubs run.

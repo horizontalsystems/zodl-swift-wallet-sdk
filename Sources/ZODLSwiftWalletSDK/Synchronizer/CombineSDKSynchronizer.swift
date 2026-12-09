@@ -109,6 +109,56 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
         }
     }
 
+    @_spi(QuantumSafe)
+    public func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.proposeTransfer(
+                accountUUID: accountUUID,
+                recipient: recipient,
+                amount: amount,
+                memo: memo,
+                fromShieldedPools: pools
+            )
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.proposeSendMax(
+                accountUUID: accountUUID,
+                recipient: recipient,
+                memo: memo,
+                mode: mode,
+                fromShieldedPools: pools
+            )
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) -> SinglePublisher<Proposal, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.proposeTransparentTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: memo)
+        }
+    }
+
     public func proposefulfillingPaymentURI(
         _ uri: String,
         accountUUID: AccountUUID

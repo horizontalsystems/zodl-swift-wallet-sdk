@@ -6,7 +6,7 @@
 import Combine
 import XCTest
 @testable import TestUtils
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 final class BroadcasterTests: ZcashTestCase {
     private var cancellables: [AnyCancellable] = []
@@ -2113,6 +2113,38 @@ private final class StubTransactionEncoder: TransactionEncoder {
         recipient: String,
         memoBytes: MemoBytes?,
         mode: MaxSpendMode,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: String,
+        memoBytes: MemoBytes?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
         sizeBound: TransactionSizeBound
     ) async throws -> Proposal {
         fatalError("Unused in test")

@@ -97,6 +97,68 @@ class WalletTransactionEncoder: TransactionEncoder {
         return Proposal(inner: proposal)
     }
 
+    // swiftlint:disable:next function_parameter_count
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        let poolBits = try pools.ffiPoolBits()
+        let proposal = try await rustBackend.proposeTransferFromPools(
+            accountUUID: accountUUID,
+            to: recipient,
+            value: amount.amount,
+            memo: memoBytes,
+            pools: poolBits,
+            sizeBound: sizeBound
+        )
+
+        return Proposal(inner: proposal)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: String,
+        memoBytes: MemoBytes?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        let poolBits = try pools.ffiPoolBits()
+        let proposal = try await rustBackend.proposeSendMaxFromPools(
+            accountUUID: accountUUID,
+            to: recipient,
+            memo: memoBytes,
+            mode: mode,
+            pools: poolBits,
+            sizeBound: sizeBound
+        )
+
+        return Proposal(inner: proposal)
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        let proposal = try await rustBackend.proposeTransparentTransfer(
+            accountUUID: accountUUID,
+            to: recipient,
+            value: amount.amount,
+            memo: memoBytes,
+            sizeBound: sizeBound
+        )
+
+        return Proposal(inner: proposal)
+    }
+
     func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
         let proposal = try await rustBackend.proposeOrchardToIronwoodMigration(accountUUID: accountUUID)
 

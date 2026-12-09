@@ -211,6 +211,35 @@ public protocol CombineSynchronizer {
         sizeBound: TransactionSizeBound
     ) -> SinglePublisher<Proposal, Error>
 
+    /// Combine counterpart of `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`.
+    @_spi(QuantumSafe)
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error>
+
+    /// Combine counterpart of `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`.
+    @_spi(QuantumSafe)
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) -> SinglePublisher<Proposal, Error>
+
+    /// Combine counterpart of `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`.
+    @_spi(QuantumSafe)
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) -> SinglePublisher<Proposal, Error>
+
     /// Combine counterpart of `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`.
     func proposefulfillingPaymentURI(
         _ uri: String,

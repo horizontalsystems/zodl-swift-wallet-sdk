@@ -1,6 +1,6 @@
 import Foundation
 @testable import TestUtils
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 struct ClassicProcessorCleanupFixture {
     let rootDirectory: URL
@@ -169,6 +169,29 @@ final class ClassicProcessorCleanupEncoder: TransactionEncoder {
     func isTransactionKnownToServer(txId: Data) async -> Bool { false }
     func createdTransactions(forTxIds txIds: [Data]) async throws -> [CreatedTransaction] { createdTransactions }
     func proposeTransfer(accountUUID: AccountUUID, recipient: String, amount: Zatoshi, memoBytes: MemoBytes?, sizeBound: TransactionSizeBound) async throws -> Proposal {
+        throw ZcashError.giftCardNothingToRedeem
+    }
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        throw ZcashError.giftCardNothingToRedeem
+    }
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: String,
+        memoBytes: MemoBytes?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        throw ZcashError.giftCardNothingToRedeem
+    }
+    func proposeTransparentTransfer(accountUUID: AccountUUID, recipient: String, amount: Zatoshi, memoBytes: MemoBytes?, sizeBound: TransactionSizeBound) async throws -> Proposal {
         throw ZcashError.giftCardNothingToRedeem
     }
     func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {

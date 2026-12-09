@@ -8,7 +8,7 @@ import Foundation
 import GRPC
 import NIO
 import NIOTransportServices
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 class RecordingCompactTxStreamerService: CompactTxStreamerProvider {
     var interceptors: CompactTxStreamerServerInterceptorFactoryProtocol? { nil }
@@ -313,6 +313,38 @@ final class StubTransactionEncoder: TransactionEncoder {
         recipient: String,
         memoBytes: MemoBytes?,
         mode: MaxSpendMode,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: String,
+        memoBytes: MemoBytes?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        sizeBound: TransactionSizeBound
+    ) async throws -> Proposal {
+        fatalError("Unused in test")
+    }
+
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: String,
+        amount: Zatoshi,
+        memoBytes: MemoBytes?,
         sizeBound: TransactionSizeBound
     ) async throws -> Proposal {
         fatalError("Unused in test")

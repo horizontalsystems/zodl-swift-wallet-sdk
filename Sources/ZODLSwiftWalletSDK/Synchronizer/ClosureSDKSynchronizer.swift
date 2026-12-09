@@ -146,6 +146,61 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
         }
     }
 
+    // swiftlint:disable function_parameter_count
+    @_spi(QuantumSafe)
+    public func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.proposeTransfer(
+                accountUUID: accountUUID,
+                recipient: recipient,
+                amount: amount,
+                memo: memo,
+                fromShieldedPools: pools
+            )
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.proposeSendMax(
+                accountUUID: accountUUID,
+                recipient: recipient,
+                memo: memo,
+                mode: mode,
+                fromShieldedPools: pools
+            )
+        }
+    }
+    // swiftlint:enable function_parameter_count
+
+    @_spi(QuantumSafe)
+    public func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        completion: @escaping (Result<Proposal, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.proposeTransparentTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: memo)
+        }
+    }
+
     public func proposeShielding(
         accountUUID: AccountUUID,
         shieldingThreshold: Zatoshi,

@@ -49,7 +49,7 @@ use zcash_client_backend::{
             create_proposed_transactions, decrypt_and_store_transaction,
             extract_and_store_transaction_from_pczt,
             input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy, SpendPolicy},
-            propose_send_max_transfer, propose_shielding, propose_transfer, redact_pczt_for_signer,
+            propose_send_max_transfer, propose_shielding, redact_pczt_for_signer,
         },
     },
     encoding::AddressCodec,
@@ -64,7 +64,7 @@ use zcash_client_backend::{
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
     wallet::{Exposure, GapMetadata, NoteId, OvkPolicy, WalletTransparentOutput},
-    zip321::{Payment, TransactionRequest},
+    zip321::TransactionRequest,
 };
 use zcash_client_sqlite::{
     AccountUuid, FsBlockDb, WalletDb,
@@ -127,6 +127,7 @@ mod ohttp_health;
 mod ohttp_hosts;
 mod payment_uri;
 mod pczt_txid;
+mod pool_selection;
 mod retained_marks;
 mod sapling_prover;
 mod send_max;
@@ -2839,82 +2840,172 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
-
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
         let to = unsafe { CStr::from_ptr(to) }.to_str()?;
-        let value = Zatoshis::from_nonnegative_i64(value).map_err(|_| {
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidAmount,
-                "the requested amount is negative or out of range",
-            )
-        })?;
-
-        let to: ZcashAddress = to.parse().map_err(|e| {
-            debug!("{CONTEXT}: recipient address did not parse: {e}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidRecipient,
-                "the recipient address could not be parsed",
-            )
-        })?;
-
-        let memo = if memo.is_null() {
-            Ok(None)
-        } else {
-            MemoBytes::from_bytes(unsafe { slice::from_raw_parts(memo, 512) })
-                .map(Some)
-                .map_err(|e| {
-                    debug!("{CONTEXT}: memo rejected: {e}");
-                    ClassifiedError::new(CONTEXT, ErrorKind::InvalidMemo, "the memo was rejected")
-                })
-        }?;
-
+        let payments = unsafe { pool_selection::payment_request(to, value, memo, CONTEXT) }?;
         let account = db_data.get_account(account_uuid)?;
-        let (change_strategy, input_selector) = zip317_helper(
-            None,
-            change_split_policy(account.as_ref().map(|a| a.source())),
-        );
 
-        let req = TransactionRequest::new(vec![
-            Payment::new(to, Some(value), memo, None, None, vec![]).map_err(|e| {
-                debug!("{CONTEXT}: payment could not be constructed: {e}");
-                ClassifiedError::new(
-                    CONTEXT,
-                    ErrorKind::InvalidPaymentRequest,
-                    "the payment could not be constructed",
-                )
-            })?,
-        ])
-        .map_err(|e| {
-            debug!("{CONTEXT}: transaction request could not be constructed: {e:?}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidPaymentRequest,
-                "the transaction request could not be constructed",
-            )
-        })?;
-
-        let spend_policy = SpendPolicy::default();
-        let lock_inputs = None;
-        let proposed_version = None;
-        let proposal = propose_transfer::<_, _, _, _, Infallible>(
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: SpendPolicy::default(),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
             &mut db_data,
             &network,
             account_uuid,
-            &input_selector,
-            &change_strategy,
-            req,
-            wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
-            &spend_policy,
-            lock_inputs,
-            proposed_version,
-        )
-        .map_err(|e| {
-            debug!("{CONTEXT} failed: {e}");
-            ClassifiedError::classify_proposing(CONTEXT, &e)
-        })?;
-        size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
+            request,
+            CONTEXT,
+        )?;
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Proposes a transfer as [`zcashlc_propose_transfer`] does, spending notes only from the
+/// shielded pools `pools` chooses, and never transparent funds.
+///
+/// A payment that the chosen pools cannot cover fails as insufficient funds, even when the
+/// account's other pools could cover it. `pools` is a bit set: Sapling `1 << 0`, Orchard `1 << 1`,
+/// Ironwood `1 << 2`. An empty set fails with "no shielded pool selected", and a set with any
+/// other bit with "unknown pool", both before the wallet is read.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an alignment
+///   of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `to` must be non-null and must point to a null-terminated UTF-8 string.
+/// - `memo` must either be null (indicating an empty memo or a transparent recipient) or point to a
+///   512-byte array.
+/// - `size_bound`: as for [`zcashlc_propose_transfer`].
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zcashlc_propose_transfer_from_pools(
+    db_data: *const u8,
+    db_data_len: usize,
+    account_uuid_bytes: *const u8,
+    to: *const c_char,
+    value: i64,
+    memo: *const u8,
+    network_id: u32,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+    pools: u32,
+    size_bound: ffi::FfiTransactionSizeBound,
+) -> *mut ffi::BoxedSlice {
+    const CONTEXT: &str = "propose_transfer_from_pools";
+
+    let res = catch_panic(|| {
+        let pools = pool_selection::shielded_pools(pools, CONTEXT)?;
+        let network = parse_network(network_id)?;
+        let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let to = unsafe { CStr::from_ptr(to) }.to_str()?;
+        let payments = unsafe { pool_selection::payment_request(to, value, memo, CONTEXT) }?;
+        let account = db_data.get_account(account_uuid)?;
+
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: pool_selection::shielded_spend_policy(pools),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
+            &mut db_data,
+            &network,
+            account_uuid,
+            request,
+            CONTEXT,
+        )?;
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Proposes a transfer as [`zcashlc_propose_transfer`] does, spending transparent funds only:
+/// non-coinbase outputs received by any of the account's transparent receivers, never its
+/// shielded notes. Change is shielded.
+///
+/// The proposer chooses which receivers' outputs to spend, and spending outputs of more than one
+/// receiver in a transaction links those receivers on-chain. A payment that the account's
+/// spendable transparent funds cannot cover fails as insufficient funds, even when its shielded
+/// notes could cover it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an alignment
+///   of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `to` must be non-null and must point to a null-terminated UTF-8 string.
+/// - `memo` must either be null (indicating an empty memo or a transparent recipient) or point to a
+///   512-byte array.
+/// - `size_bound`: as for [`zcashlc_propose_transfer`].
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zcashlc_propose_transparent_transfer(
+    db_data: *const u8,
+    db_data_len: usize,
+    account_uuid_bytes: *const u8,
+    to: *const c_char,
+    value: i64,
+    memo: *const u8,
+    network_id: u32,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+    size_bound: ffi::FfiTransactionSizeBound,
+) -> *mut ffi::BoxedSlice {
+    const CONTEXT: &str = "propose_transparent_transfer";
+
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let to = unsafe { CStr::from_ptr(to) }.to_str()?;
+        let payments = unsafe { pool_selection::payment_request(to, value, memo, CONTEXT) }?;
+        let account = db_data.get_account(account_uuid)?;
+
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: pool_selection::transparent_spend_policy(),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
+            &mut db_data,
+            &network,
+            account_uuid,
+            request,
+            CONTEXT,
+        )?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
 
@@ -2971,32 +3062,9 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
         let to = unsafe { CStr::from_ptr(to) }.to_str()?;
-
-        let to: ZcashAddress = to.parse().map_err(|e| {
-            debug!("{CONTEXT}: recipient address did not parse: {e}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidRecipient,
-                "the recipient address could not be parsed",
-            )
-        })?;
-
-        let memo = if memo.is_null() {
-            Ok(None)
-        } else {
-            MemoBytes::from_bytes(unsafe { slice::from_raw_parts(memo, 512) })
-                .map(Some)
-                .map_err(|e| {
-                    debug!("{CONTEXT}: memo rejected: {e}");
-                    ClassifiedError::new(CONTEXT, ErrorKind::InvalidMemo, "the memo was rejected")
-                })
-        }?;
-
-        let mode = match mode {
-            ffi::MaxSpendMode::MaxSpendable => MaxSpendMode::MaxSpendable,
-            ffi::MaxSpendMode::Everything => MaxSpendMode::Everything,
-        };
-
+        let to = pool_selection::recipient(to, CONTEXT)?;
+        let memo = unsafe { pool_selection::memo(memo, CONTEXT) }?;
+        let mode = pool_selection::max_spend_mode(mode);
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
         let proposal = if orchard_only {
@@ -3022,6 +3090,72 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 
             send_max::propose(&mut db_data, &network, account_uuid, request, CONTEXT)?
         };
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Proposes sending the maximum as [`zcashlc_propose_send_max_transfer`] does with
+/// `orchard_only` false, spending notes only from the shielded pools `pools` chooses.
+///
+/// Every spendable note in the chosen pools is spent, and none in the others. `pools` is a bit
+/// set: Sapling `1 << 0`, Orchard `1 << 1`, Ironwood `1 << 2`. An empty set fails with "no
+/// shielded pool selected", and a set with any other bit with "unknown pool", both before the
+/// wallet is read. Transparent funds are never spent: there is no transparent send-max.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an alignment
+///   of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `to` must be non-null and must point to a null-terminated UTF-8 string.
+/// - `memo` must either be null (indicating an empty memo or a transparent recipient) or point to a
+///   512-byte array.
+/// - `size_bound`: as for [`zcashlc_propose_transfer`].
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zcashlc_propose_send_max_from_pools(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    to: *const c_char,
+    memo: *const u8,
+    mode: ffi::MaxSpendMode,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+    pools: u32,
+    size_bound: ffi::FfiTransactionSizeBound,
+) -> *mut ffi::BoxedSlice {
+    const CONTEXT: &str = "propose_send_max_from_pools";
+
+    let res = catch_panic(|| {
+        let pools = pool_selection::shielded_pools(pools, CONTEXT)?;
+        let network = parse_network(network_id)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let to = unsafe { CStr::from_ptr(to) }.to_str()?;
+
+        let request = send_max::SendMaxRequest {
+            pools,
+            mode: pool_selection::max_spend_mode(mode),
+            recipient: pool_selection::recipient(to, CONTEXT)?,
+            memo: unsafe { pool_selection::memo(memo, CONTEXT) }?,
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound: size_bound::TransactionSizeBound::try_from(size_bound)?,
+        };
+        let proposal = send_max::propose(&mut db_data, &network, account_uuid, request, CONTEXT)?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
 
@@ -3163,12 +3297,8 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
         let payment_uri_str = unsafe { CStr::from_ptr(payment_uri) }.to_str()?;
 
         let account = db_data.get_account(account_uuid)?;
-        let (change_strategy, input_selector) = zip317_helper(
-            None,
-            change_split_policy(account.as_ref().map(|a| a.source())),
-        );
 
-        let req = TransactionRequest::from_uri(payment_uri_str).map_err(|e| {
+        let payments = TransactionRequest::from_uri(payment_uri_str).map_err(|e| {
             debug!("{CONTEXT}: payment URI did not parse: {e:?}");
             ClassifiedError::new(
                 CONTEXT,
@@ -3177,26 +3307,20 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
             )
         })?;
 
-        let spend_policy = SpendPolicy::default();
-        let lock_inputs = None;
-        let proposed_version = None;
-        let proposal = propose_transfer::<_, _, _, _, Infallible>(
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: SpendPolicy::default(),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
             &mut db_data,
             &network,
             account_uuid,
-            &input_selector,
-            &change_strategy,
-            req,
-            wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
-            &spend_policy,
-            lock_inputs,
-            proposed_version,
-        )
-        .map_err(|e| {
-            debug!("{CONTEXT} failed: {e}");
-            ClassifiedError::classify_proposing(CONTEXT, &e)
-        })?;
-        size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
+            request,
+            CONTEXT,
+        )?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
 

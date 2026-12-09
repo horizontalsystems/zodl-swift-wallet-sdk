@@ -8,6 +8,27 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Proposals from chosen pools, each returning the encoded proposal as `zcashlc_propose_transfer` does
+  (free it with `zcashlc_free_boxed_slice`), or null with a last error:
+  - `zcashlc_propose_transfer_from_pools(db_data, db_data_len, account_uuid_bytes, to, value, memo,
+    network_id, confirmations_policy, uint32_t pools, size_bound)` proposes as `zcashlc_propose_transfer`
+    does, spending notes only from the shielded pools `pools` chooses and never transparent funds.
+  - `zcashlc_propose_send_max_from_pools(db_data, db_data_len, network_id, account_uuid_bytes, to, memo,
+    mode, confirmations_policy, uint32_t pools, size_bound)` proposes as `zcashlc_propose_send_max_transfer`
+    with `orchard_only` false does, spending every spendable note of the chosen pools and none of the
+    others.
+  - `zcashlc_propose_transparent_transfer(db_data, db_data_len, account_uuid_bytes, to, value, memo,
+    network_id, confirmations_policy, size_bound)` proposes as `zcashlc_propose_transfer` does, spending
+    only non-coinbase transparent outputs received by any of the account's transparent receivers, never
+    shielded notes; change is shielded. Spending the outputs of more than one receiver links those
+    receivers on-chain.
+
+  `pools` is a bit set: Sapling `1 << 0`, Orchard `1 << 1`, Ironwood `1 << 2`. A payment the chosen
+  funds cannot cover fails as `InsufficientFunds`, even when the account's other funds could cover it.
+  `pools` of `0` fails with the message `no shielded pool selected`, and any other bit with
+  `unknown pool`, both with kind `NoteSelectionFailed` and before the wallet is read. There is no
+  transparent send-max.
+
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
   recomputes a vote round id the way the vote chain derives it (Poseidon P128Pow5T3, ConstantLength<8>) and

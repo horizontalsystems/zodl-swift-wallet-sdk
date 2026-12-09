@@ -2086,6 +2086,79 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
+    @_spi(QuantumSafe)
+    public func proposeTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal {
+        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
+        // touches the engine handle, so without this check an unprepared call would reach the rust
+        // backend instead of failing with the documented `synchronizerNotPrepared`.
+        guard latestState.internalSyncStatus.isPrepared else {
+            throw ZcashError.synchronizerNotPrepared
+        }
+        try recipient.ensureMemoIsAllowed(memo)
+        return try await transactionEncoder.proposeTransfer(
+            accountUUID: accountUUID,
+            recipient: recipient.stringEncoded,
+            amount: amount,
+            memoBytes: memo?.asMemoBytes(),
+            fromShieldedPools: pools,
+            sizeBound: .consensus
+        )
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeSendMax(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        memo: Memo?,
+        mode: MaxSpendMode,
+        fromShieldedPools pools: Set<ShieldedPool>
+    ) async throws -> Proposal {
+        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
+        // touches the engine handle, so without this check an unprepared call would reach the rust
+        // backend instead of failing with the documented `synchronizerNotPrepared`.
+        guard latestState.internalSyncStatus.isPrepared else {
+            throw ZcashError.synchronizerNotPrepared
+        }
+        try recipient.ensureMemoIsAllowed(memo)
+        return try await transactionEncoder.proposeSendMax(
+            accountUUID: accountUUID,
+            recipient: recipient.stringEncoded,
+            memoBytes: memo?.asMemoBytes(),
+            mode: mode,
+            fromShieldedPools: pools,
+            sizeBound: .consensus
+        )
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        recipient: Recipient,
+        amount: Zatoshi,
+        memo: Memo?
+    ) async throws -> Proposal {
+        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
+        // touches the engine handle, so without this check an unprepared call would reach the rust
+        // backend instead of failing with the documented `synchronizerNotPrepared`.
+        guard latestState.internalSyncStatus.isPrepared else {
+            throw ZcashError.synchronizerNotPrepared
+        }
+        try recipient.ensureMemoIsAllowed(memo)
+        return try await transactionEncoder.proposeTransparentTransfer(
+            accountUUID: accountUUID,
+            recipient: recipient.stringEncoded,
+            amount: amount,
+            memoBytes: memo?.asMemoBytes(),
+            sizeBound: .consensus
+        )
+    }
+
     public func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
         // Parity with `start()`'s guard above and with `SDKSynchronizer.proposeOrchardToIronwoodMigration`'s
         // `throwIfUnprepared()`: the encoder path below never touches the engine handle, so

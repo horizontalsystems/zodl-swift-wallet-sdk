@@ -1,5 +1,37 @@
 # Migrating from previous versions to _Unreleased_
 
+## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
+
+The three protocols gain `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`,
+`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` and
+`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` (with a completion or a publisher on
+the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`. Their default
+implementations, which throw, are in that group too, so a conformer declared in a file that imports
+the SDK plainly no longer conforms.
+
+Before:
+
+```swift
+import ZODLSwiftWalletSDK
+
+final class PreviewSynchronizer: Synchronizer {
+    // ...
+}
+```
+
+After:
+
+```swift
+@_spi(QuantumSafe) import ZODLSwiftWalletSDK
+
+final class PreviewSynchronizer: Synchronizer {
+    // ...
+}
+```
+
+Nothing else changes: the conformer keeps the throwing defaults unless it implements the members.
+Callers of the SDK that do not conform to these protocols need no change.
+
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 
 `UnifiedAddress.ReceiverTypecodes` has a new case for the receiver typecode `0x04`. Before, that

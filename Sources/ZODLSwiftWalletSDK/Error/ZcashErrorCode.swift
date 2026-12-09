@@ -227,6 +227,12 @@ public enum ZcashErrorCode: String {
     case rustProposalTransparentMemo = "ZRUST0175"
     /// The recipient address has no receiver this wallet can pay.
     case rustProposalUnsupportedAddress = "ZRUST0176"
+    /// Error from rust layer when calling ZcashRustBackend.proposeTransferFromPools
+    case rustProposeTransferFromPools = "ZRUST0177"
+    /// Error from rust layer when calling ZcashRustBackend.proposeSendMaxFromPools
+    case rustProposeSendMaxFromPools = "ZRUST0178"
+    /// Error from rust layer when calling ZcashRustBackend.proposeTransparentTransfer
+    case rustProposeTransparentTransfer = "ZRUST0179"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get
@@ -595,6 +601,8 @@ public enum ZcashErrorCode: String {
     case rescanFromHeightBellowSaplingActivation = "ZSYNCO0009"
     /// The raw transaction has a different id than `txId`; it was stored but not marked as trusted.
     case synchronizerTrustedTransactionIdMismatch = "ZSYNCO0010"
+    /// A proposal from chosen shielded pools was requested with no pool chosen.
+    case synchronizerNoShieldedPoolSelected = "ZSYNCO0011"
     /// The gift card is for a different network than the one the redeemer was created for.
     case giftCardNetworkMismatch = "ZGIFT0001"
     /// Another `GiftCardRedeemer` for the same card is still active in this process. Call

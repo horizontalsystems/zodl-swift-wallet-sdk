@@ -74,7 +74,10 @@ class ZcashErrorLocalizedTests: XCTestCase {
             .rustProposeTransfer(.stub),
             .rustProposeTransferFromURI(.stub),
             .rustProposeSendMaxTransfer(.stub),
-            .rustProposeOrchardToIronwoodMigration(.stub)
+            .rustProposeOrchardToIronwoodMigration(.stub),
+            .rustProposeTransferFromPools(.stub),
+            .rustProposeSendMaxFromPools(.stub),
+            .rustProposeTransparentTransfer(.stub)
         ]
 
         for error in carriers {

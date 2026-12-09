@@ -502,6 +502,123 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
     }
 
+    // DB-READ (audited 2026-12-09): propose_transfer with lock_inputs = None — the only write
+    // branch (lock_proposal_inputs) statically skipped; input selection SELECT-only under a
+    // spend policy naming the chosen pools; the proposal is returned serialized, never stored.
+    // swiftlint:disable:next function_parameter_count
+    func proposeTransferFromPools(
+        accountUUID: AccountUUID,
+        to address: String,
+        value: Int64,
+        memo: MemoBytes?,
+        pools: UInt32,
+        sizeBound: TransactionSizeBound
+    ) async throws -> FfiProposal {
+        let proposal = zcashlc_propose_transfer_from_pools(
+            dbData.0,
+            dbData.1,
+            accountUUID.id,
+            [CChar](address.utf8CString),
+            value,
+            memo?.bytes,
+            networkType.networkId,
+            confirmationsPolicy.toBackend(),
+            pools,
+            sizeBound.ffiValue
+        )
+
+        guard let proposal else {
+            throw proposalError(
+                fallback: "`proposeTransferFromPools` failed with unknown error",
+                wrap: ZcashError.rustProposeTransferFromPools
+            )
+        }
+
+        defer { zcashlc_free_boxed_slice(proposal) }
+
+        return try FfiProposal(serializedBytes: Data(
+            bytes: proposal.pointee.ptr,
+            count: Int(proposal.pointee.len)
+        ))
+    }
+
+    // DB-READ (audited 2026-12-09): propose_send_max_transfer with lock_inputs = None — the only
+    // write branch (lock_proposal_inputs) statically skipped; selection over the chosen pools is
+    // SELECT-only; the proposal is returned serialized, never stored.
+    // swiftlint:disable:next function_parameter_count
+    func proposeSendMaxFromPools(
+        accountUUID: AccountUUID,
+        to address: String,
+        memo: MemoBytes?,
+        mode: MaxSpendMode,
+        pools: UInt32,
+        sizeBound: TransactionSizeBound
+    ) async throws -> FfiProposal {
+        let proposal = zcashlc_propose_send_max_from_pools(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            [CChar](address.utf8CString),
+            memo?.bytes,
+            mode.ffiMode,
+            confirmationsPolicy.toBackend(),
+            pools,
+            sizeBound.ffiValue
+        )
+
+        guard let proposal else {
+            throw sendMaxProposalError(
+                fallback: "`proposeSendMaxFromPools` failed with unknown error",
+                wrap: ZcashError.rustProposeSendMaxFromPools
+            )
+        }
+
+        defer { zcashlc_free_boxed_slice(proposal) }
+
+        return try FfiProposal(serializedBytes: Data(
+            bytes: proposal.pointee.ptr,
+            count: Int(proposal.pointee.len)
+        ))
+    }
+
+    // DB-READ (audited 2026-12-09): propose_transfer with lock_inputs = None — the only write
+    // branch (lock_proposal_inputs) statically skipped; transparent output selection SELECT-only;
+    // the proposal is returned serialized, never stored.
+    func proposeTransparentTransfer(
+        accountUUID: AccountUUID,
+        to address: String,
+        value: Int64,
+        memo: MemoBytes?,
+        sizeBound: TransactionSizeBound
+    ) async throws -> FfiProposal {
+        let proposal = zcashlc_propose_transparent_transfer(
+            dbData.0,
+            dbData.1,
+            accountUUID.id,
+            [CChar](address.utf8CString),
+            value,
+            memo?.bytes,
+            networkType.networkId,
+            confirmationsPolicy.toBackend(),
+            sizeBound.ffiValue
+        )
+
+        guard let proposal else {
+            throw proposalError(
+                fallback: "`proposeTransparentTransfer` failed with unknown error",
+                wrap: ZcashError.rustProposeTransparentTransfer
+            )
+        }
+
+        defer { zcashlc_free_boxed_slice(proposal) }
+
+        return try FfiProposal(serializedBytes: Data(
+            bytes: proposal.pointee.ptr,
+            count: Int(proposal.pointee.len)
+        ))
+    }
+
     // DB-READ (audited 2026-08-03): propose_send_max_transfer with lock_inputs = None — the
     // only write arm statically skipped; input selection SELECT-only; proposal returned,
     // never stored. Bypasses the migration open() preamble entirely.
@@ -3240,15 +3357,21 @@ nonisolated func pcztProposalError(for report: RedactedRustError) -> ZcashError 
 /// Maps a failed send-max proposal to the `ZcashError` the wallet should act on.
 ///
 /// On top of `proposalError(for:wrap:)`, a send-max reports a memo its recipient cannot receive
-/// and a recipient with no payable receiver as their own cases; anything else is
-/// `rustProposeSendMaxTransfer`.
-nonisolated func sendMaxProposalError(fallback: String) -> ZcashError {
-    sendMaxProposalError(for: lastErrorReport(fallback: fallback))
+/// and a recipient with no payable receiver as their own cases; anything else is the per-call-site
+/// case supplied by `wrap`, `rustProposeSendMaxTransfer` unless the call site names another.
+nonisolated func sendMaxProposalError(
+    fallback: String,
+    wrap: (RedactedRustError) -> ZcashError = ZcashError.rustProposeSendMaxTransfer
+) -> ZcashError {
+    sendMaxProposalError(for: lastErrorReport(fallback: fallback), wrap: wrap)
 }
 
-/// The mapping `sendMaxProposalError(fallback:)` applies, separated from the read of the last
+/// The mapping `sendMaxProposalError(fallback:wrap:)` applies, separated from the read of the last
 /// rust error so it can be exercised with any report.
-nonisolated func sendMaxProposalError(for report: RedactedRustError) -> ZcashError {
+nonisolated func sendMaxProposalError(
+    for report: RedactedRustError,
+    wrap: (RedactedRustError) -> ZcashError = ZcashError.rustProposeSendMaxTransfer
+) -> ZcashError {
     proposalError(for: report) { report in
         switch report.kind {
         case .transparentMemo:
@@ -3258,7 +3381,7 @@ nonisolated func sendMaxProposalError(for report: RedactedRustError) -> ZcashErr
             return .rustProposalUnsupportedAddress
 
         default:
-            return .rustProposeSendMaxTransfer(report)
+            return wrap(report)
         }
     }
 }

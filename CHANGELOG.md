@@ -11,6 +11,30 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
+- Proposals from chosen pools (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
+  `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`:
+  - `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`) names a shielded pool to spend from.
+  - `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` proposes as
+    `proposeTransfer(accountUUID:recipient:amount:memo:)` does, spending notes only from the chosen
+    pools and never transparent funds.
+  - `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` proposes as
+    `proposeSendMax(accountUUID:recipient:memo:mode:)` does, spending every spendable note of the
+    chosen pools and none of the others.
+  - `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` proposes a transfer that spends
+    only the account's transparent funds: any non-coinbase output of any of its transparent
+    receivers, never shielded notes. Change is shielded. Privacy: the transaction publishes the
+    transparent inputs it spends, and spending the outputs of more than one of the account's
+    transparent receivers links those receivers to each other on-chain; tell the user before they
+    confirm. There is no send-max over transparent funds.
+
+  A payment the chosen funds cannot cover throws `rustProposalInsufficientFunds` (`ZRUST0154`), even
+  when the account's other funds could cover it. An empty pool set throws the new
+  `ZcashError.synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) before the wallet is read. Failures
+  without their own case surface as the new `ZcashError.rustProposeTransferFromPools` (`ZRUST0177`),
+  `rustProposeSendMaxFromPools` (`ZRUST0178`) and `rustProposeTransparentTransfer` (`ZRUST0179`),
+  each carrying a `RedactedRustError`. A conformer that does not implement these members inherits
+  defaults that throw instead of proposing.
 - `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
   wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
   pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's
@@ -45,6 +69,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen pools
+  as `@_spi(QuantumSafe)` requirements with default implementations. A type that conforms to one of
+  these protocols in a file that imports the SDK without `@_spi(QuantumSafe)` stops compiling ("does
+  not conform to protocol"), because the defaults are not visible there; import the SDK with
+  `@_spi(QuantumSafe)` in that file. See `MIGRATING.md`.
 - Coinholder voting is compiled into `libzcashlc` only with its Cargo feature `voting`, which is
   off by default and in the published XCFramework. Without it, `VotingRustBackend.open(path:networkId:)`,
   `configureProving(_:)`, `warmProvingCaches()`, `extractOrchardFvk(ufvk:networkId:)`,
