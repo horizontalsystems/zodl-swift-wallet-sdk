@@ -84,11 +84,11 @@ extension SlipstreamSynchronizer {
     }
 
     /// Whether the poll tick must read the transactions again because the fully scanned height
-    /// moved to `fullyScannedHeight`, with no change to `txSetVersion`: a scan that records the
-    /// mined height of a send the wallet already stores bumps no version, and an unmined send that
-    /// is never mined expires only as the scan passes its expiry height. True only when the last
-    /// read held a transaction that was unmined and not yet expired at the height it was read at
-    /// (`lastReadHadUnexpiredUnmined`), and the scan has advanced past that height since.
+    /// moved to `fullyScannedHeight`, with no change to `txSetVersion`: an unmined send that is
+    /// never mined expires only as the scan passes its expiry height, which bumps no version. True
+    /// only when the last read held a transaction that was unmined and not yet expired at the
+    /// height it was read at (`lastReadHadUnexpiredUnmined`), and the scan has advanced past that
+    /// height since.
     static func needsTransactionReadOnScanAdvance(
         lastReadHadUnexpiredUnmined: Bool,
         lastReadScannedHeight: BlockHeight,

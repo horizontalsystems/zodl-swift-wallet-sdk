@@ -681,6 +681,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
+  server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
+  a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60
+  seconds and retried; one that failed sooner already read `0`), after an attempt of the first sync
+  fails before it refreshed the chain tip until an attempt refreshes it, and once synced, from the
+  second outstanding tip-probe or catch-up failure until the wallet is back at the server tip. `2`
+  (error) from the fifth failure is unchanged. The struct layout and every function signature are
+  unchanged.
+
+- The Slipstream engine is `zodl-slipstream` 0.8.0, on `zodl-ohttp-client` 2.6.0
+  (was 0.7.0, on 2.1.0; see its changelog, section "0.8.0"). Its own OHTTP requests are spread over
+  the relays of a relay list, by the signed relay weights where `zcashlc_ohttp_configure_v2`
+  installed a relay weights key (0.7.0 posted every request through the first relay), an outer
+  `400` or `422` fails the request instead of sending it a second time, and a relay refusal in an
+  error message shows the size of its body, never its text.
+
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
@@ -1239,6 +1255,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `migration_finalize::extract_tx`, goes with it — the FFI entry point was its only caller.
 
 ### Fixed
+
+- A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) no longer
+  fails when another connection writes to the wallet database while the pass writes to it. Such a
+  pass is retried after 5 seconds, then 15 seconds, and `FfiSlipstreamSnapshot.state` stays `1`
+  (syncing); before, the first pass after a start could read `2` (error) and recovered only 15
+  seconds later. Once those three attempts are spent, it fails as before. No caller changes are
+  needed.
+
+- `FfiSlipstreamSnapshot.tx_set_version` (from `zcashlc_slipstream_snapshot`) moves when a stored
+  transaction is mined, or un-mined by a reorg or a truncate. Before, scanning the block that mines
+  the wallet's own stored send only set its mined height, so a host that re-reads transactions
+  only when the version moves kept the send unmined, and showed it expired once the chain tip
+  passed its expiry height. A transaction that expires unmined still does not move it. The struct
+  layout and every function signature are unchanged.
 
 - `zcashlc_voting_session_open` with a null `TorRuntime` and `is_custom_server` false opens an
   OHTTP session when the round's chain or PIR endpoints include `svote.zcashlabs.com`,

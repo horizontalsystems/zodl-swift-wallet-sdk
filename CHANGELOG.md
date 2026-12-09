@@ -47,6 +47,30 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the next request fetches it afresh. An outer status does not prove that the request did not
   run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
   the old key may fail once; retry it at the call site only where sending it twice is harmless.
+- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.8.0 (was 0.7.0; see its
+  changelog, section "0.8.0"). The engine's own OHTTP requests now follow the rules above: they are
+  spread over the relays of a `relayURL` list, by the signed relay weights where a
+  `relayWeightsPublicKey` is configured (0.7.0 posted every request through the first relay), an
+  outer `400` or `422` fails the request instead of sending it a second time, and a relay refusal
+  in an error message shows the size of its body, never its text.
+- `SynchronizerState.syncStatus` on `SlipstreamSynchronizer` is
+  `.error(ZcashError.synchronizerDisconnected)` while the server cannot be reached, where it used to
+  stay `.syncing` or `.upToDate`: from 60 seconds into a Tor bootstrap attempt that has not finished
+  until Tor is up (each attempt is now cut after 60 seconds and retried; one that failed sooner
+  already showed it), when an attempt of the first sync fails before it has reached the server, and
+  once synced, from the second failure to reach it until the wallet is back at the server's tip. It
+  leaves that state once the server answers: during the first sync it returns to `.syncing`; once
+  synced it returns to `.upToDate` when the server has no new block, and is `.syncing` only while a
+  catch-up runs. From the fifth failure it is `.error(ZcashError.rustSlipstreamSyncFailed)`, as
+  before.
+
+## Fixed
+
+- A `SlipstreamSynchronizer` sync pass no longer fails when the wallet database is written from
+  another connection while the pass writes to it. Such a pass is retried after 5 seconds, then 15
+  seconds, and `syncStatus` stays `.syncing`; before, the first pass after a start could end in
+  `.error(ZcashError.rustSlipstreamSyncFailed)` and recovered only 15 seconds later. Once those
+  three attempts are spent, it fails as before.
 
 # 8.2.0 - 2026-11-27
 
