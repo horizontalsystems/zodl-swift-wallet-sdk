@@ -96,8 +96,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it paid 5,000 and at least 10,000; below that height nothing changes. From that height
   `Proposal.totalFeeRequired()` is lower, and the value at or below which note selection leaves a
   note out, and change counts as dust, falls from 5,000 to 1,000 zatoshis. `Zip317.marginalFee`
-  still returns 5,000, the fee before the reduction, so from that height it is no longer the
-  note-selection threshold its documentation describes.
+  and `NetworkConstants.defaultFee()` keep returning 5,000 and 10,000, the fees before the
+  reduction, and their documentation now says so.
 - `getAccountsBalances()` reports no spendable Sapling or Orchard value, and proposals that spend
   shielded notes fail, while the wallet's scanned height lags the chain tip by the confirmations a
   spend requires or more. Both recover once the wallet has scanned to that depth; before, notes

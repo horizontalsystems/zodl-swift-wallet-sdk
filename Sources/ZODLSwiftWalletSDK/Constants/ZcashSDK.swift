@@ -259,7 +259,9 @@ public protocol NetworkConstants {
     /// Default prefix for db filenames
     static var defaultDbNamePrefix: String { get }
 
-    /// Returns the default fee, hardcoded 10k Zatoshi is the minimum ZIP 317 fee
+    /// Returns the default fee: 10,000 zatoshis, the ZIP 317 minimum fee before the ZIP 2009 fee
+    /// reduction. From the ZIP 2009 height (mainnet 3,590,000, testnet 4,465,026) the minimum fee
+    /// is 2,000 zatoshis.
     static func defaultFee() -> Zatoshi
 }
 
