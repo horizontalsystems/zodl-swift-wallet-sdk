@@ -681,6 +681,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
+  heights, a negative value means "not activated on this network". Existing callers must pass `-1` to keep
+  their behavior.
 - Coinholder voting is compiled in only with the new Cargo feature `voting`, which is off by default.
   Without it the header and every `zcashlc_voting_*` signature are unchanged, but each of those
   functions fails with the last error `voting is disabled in this build`: a pointer return is null,

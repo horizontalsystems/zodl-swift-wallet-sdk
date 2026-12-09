@@ -30,6 +30,8 @@ public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
     public var nu6_3: BlockHeight?
     /// NU7 activation height.
     public var nu7: BlockHeight?
+    /// NU8 activation height.
+    public var nu8: BlockHeight?
 
     public init(
         overwinter: BlockHeight? = nil,
@@ -42,7 +44,8 @@ public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
         nu6_1: BlockHeight? = nil,
         nu6_2: BlockHeight? = nil,
         nu6_3: BlockHeight? = nil,
-        nu7: BlockHeight? = nil
+        nu7: BlockHeight? = nil,
+        nu8: BlockHeight? = nil
     ) {
         self.overwinter = overwinter
         self.sapling = sapling
@@ -55,9 +58,10 @@ public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
         self.nu6_2 = nu6_2
         self.nu6_3 = nu6_3
         self.nu7 = nu7
+        self.nu8 = nu8
     }
 
-    /// Every network upgrade through NU6.3 active from height 1, and NU7 not activated — the default set
+    /// Every network upgrade through NU6.3 active from height 1, and NU7 and NU8 not activated — the default set
     /// used when a regtest network is built without explicit heights
     /// (``ZcashNetworkBuilder/network(for:)`` with ``NetworkType/regtest``). Coinholder voting's built-in
     /// regtest schedule activates NU6.3 at height 10 and NU7 at height 11, so this default agrees only

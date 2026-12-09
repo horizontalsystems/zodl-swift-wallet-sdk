@@ -7076,6 +7076,7 @@ pub extern "C" fn zcashlc_set_custom_network(
     nu6_2: i64,
     nu6_3: i64,
     nu7: i64,
+    nu8: i64,
 ) -> bool {
     fn height(value: i64) -> Option<BlockHeight> {
         u32::try_from(value).ok().map(BlockHeight::from_u32)
@@ -7097,7 +7098,7 @@ pub extern "C" fn zcashlc_set_custom_network(
         nu6_2: height(nu6_2),
         nu6_3: height(nu6_3),
         nu7: height(nu7),
-        nu8: None,
+        nu8: height(nu8),
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7315,6 +7316,7 @@ mod tests {
             1,
             100,
             300,
+            -1,
         ));
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(
@@ -7330,9 +7332,53 @@ mod tests {
             BranchId::Nu7
         );
 
-        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1);
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1, -1);
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(params.activation_height(NetworkUpgrade::Nu7), None);
+    }
+
+    /// The NU8 height a host passes to `zcashlc_set_custom_network` selects the NU8 branch from
+    /// that height, a negative height leaves NU8 not activated, and neither public network has an
+    /// NU8 activation height yet.
+    #[test]
+    fn the_custom_network_takes_its_nu8_height_from_the_ffi() {
+        let _custom_network = lock_custom_network();
+
+        assert!(zcashlc_set_custom_network(
+            NETWORK_ID_REGTEST,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            100,
+            -1,
+            1_000,
+        ));
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(
+            params.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(1_000))
+        );
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(999)),
+            BranchId::Nu6_3
+        );
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(1_000)),
+            BranchId::Nu8
+        );
+
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1, -1);
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
+
+        assert_eq!(MainNetwork.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(TestNetwork.activation_height(NetworkUpgrade::Nu8), None);
     }
 
     /// A custom-parameter network is a test deployment even when it borrows mainnet's address
@@ -11668,7 +11714,7 @@ mod block_spacing_ffi_tests {
     #[test]
     fn a_registered_custom_network_answers_with_its_own_heights() {
         let _custom_network = lock_custom_network();
-        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 300);
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 300, -1);
         let (mut start, mut end, mut spacing) = (0u32, 0i64, 0u32);
         assert!(unsafe {
             zcashlc_pow_target_spacing_era(
@@ -12439,6 +12485,7 @@ mod ohttp_single_use_taddr_timing_tests {
             1,
             100,
             4_500_000,
+            -1,
         ));
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 - 2, 1_152);
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 + 1_000, 1_819);
@@ -12564,6 +12611,7 @@ mod ohttp_single_use_taddr_timing_tests {
             1,
             100,
             4_500_000,
+            -1,
         ));
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 2, 249);
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 1, 83);

@@ -8,6 +8,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
+  by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
+  branch ID of NU8.
 - `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
   wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
   pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's

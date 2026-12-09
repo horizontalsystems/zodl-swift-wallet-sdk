@@ -43,6 +43,16 @@ final class RegtestActivationHeightsTests: XCTestCase {
         XCTAssertEqual(testnet.saplingActivationHeight, 280_000)
     }
 
+    func testNU8ActivationHeightIsCarriedAndDefaultsToNotActivated() {
+        XCTAssertEqual(NetworkActivationHeights(nu8: 10).nu8, 10)
+        XCTAssertNil(NetworkActivationHeights().nu8)
+        XCTAssertNil(NetworkActivationHeights.allActiveFromGenesis.nu8)
+    }
+
+    func testNU8ConsensusBranchIDIsPublished() {
+        XCTAssertEqual(ZcashSDK.nu8ConsensusBranchID, 0x42E1_3092)
+    }
+
     // MARK: - Checkpoints
 
     func testRegtestCheckpointFloorIsEmptyTreeAtSaplingHeight() {
