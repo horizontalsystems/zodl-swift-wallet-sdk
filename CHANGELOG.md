@@ -82,6 +82,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synced it returns to `.upToDate` when the server has no new block, and is `.syncing` only while a
   catch-up runs. From the fifth failure it is `.error(ZcashError.rustSlipstreamSyncFailed)`, as
   before.
+- `UnifiedAddress.ReceiverTypecodes` has a new case `postQuantumTransparent`, returned for the
+  receiver typecode `0x04` (post-quantum pay-to-script-hash, format 0, provisional until the ZIP
+  Editors assign the typecode). That typecode was `.unknown(4)` before. An exhaustive `switch` over
+  `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
+  case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
+  rather than `.unknown(4)`.
 
 ## Fixed
 

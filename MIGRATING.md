@@ -1,5 +1,38 @@
 # Migrating from previous versions to _Unreleased_
 
+## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
+
+`UnifiedAddress.ReceiverTypecodes` has a new case for the receiver typecode `0x04`. Before, that
+typecode was reported as `.unknown(4)`; now it is `.postQuantumTransparent`.
+
+Before:
+
+```swift
+switch receiver {
+case .p2pkh, .p2sh, .sapling, .orchard:
+    handleKnownReceiver(receiver)
+case .unknown(let typecode):
+    handleUnknownReceiver(typecode)
+}
+```
+
+After:
+
+```swift
+switch receiver {
+case .p2pkh, .p2sh, .sapling, .orchard:
+    handleKnownReceiver(receiver)
+case .postQuantumTransparent:
+    handlePostQuantumTransparentReceiver()
+case .unknown(let typecode):
+    handleUnknownReceiver(typecode)
+}
+```
+
+Add the `.postQuantumTransparent` case to every exhaustive `switch`. A `switch` with a `default`
+case compiles unchanged, but must handle `.postQuantumTransparent` explicitly if it treated `.unknown(4)`
+in a special way.
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now
