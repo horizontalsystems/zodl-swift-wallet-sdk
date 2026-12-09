@@ -47,7 +47,13 @@ final class ProposalStepDetailsTests: XCTestCase {
         return change
     }
 
-    private func step(inputs: [FfiProposedInput], fee: UInt64, change: [FfiChangeValue], payments: Int = 1) -> FfiProposalStep {
+    private func step(
+        inputs: [FfiProposedInput],
+        fee: UInt64,
+        change: [FfiChangeValue],
+        payments: Int = 1,
+        request: String = ""
+    ) -> FfiProposalStep {
         var balance = FfiTransactionBalance()
         balance.feeRequired = fee
         balance.proposedChange = change
@@ -55,6 +61,7 @@ final class ProposalStepDetailsTests: XCTestCase {
         var step = FfiProposalStep()
         step.inputs = inputs
         step.balance = balance
+        step.transactionRequest = request
         step.paymentOutputPools = (0..<payments).map { index in
             var pool = FfiPaymentOutputPool()
             pool.paymentIndex = UInt32(index)
@@ -154,5 +161,59 @@ final class ProposalStepDetailsTests: XCTestCase {
             step(inputs: [receivedInput(pool: .sapling, value: 50_000)], fee: 10_000, change: [])
         ])
         XCTAssertEqual(proposal.stepDetails.count, proposal.transactionCount())
+    }
+
+    func testPriorStepOutputIsValuedFromItsPaymentIndexInTheRequest() {
+        let details = proposal([
+            step(
+                inputs: [receivedInput(pool: .orchard, value: 100_000)],
+                fee: 10_000,
+                change: [],
+                payments: 2,
+                request: "zcash:?address=u1first&amount=0.0003&address.1=u1second&amount.1=0.0002"
+            ),
+            step(inputs: [priorOutputInput(step: 0, payment: 1)], fee: 10_000, change: [])
+        ]).stepDetails
+
+        XCTAssertEqual(details[0].paymentAmount, Zatoshi(90_000))
+        XCTAssertEqual(details[1].paymentAmount, Zatoshi(10_000))
+    }
+
+    func testUnreadableRequestFallsBackToSinglePaymentStepAmount() {
+        let details = proposal([
+            step(inputs: [receivedInput(pool: .orchard, value: 100_000)], fee: 10_000, change: [], request: "not a request"),
+            step(inputs: [priorOutputInput(step: 0, payment: 0)], fee: 10_000, change: [])
+        ]).stepDetails
+
+        XCTAssertEqual(details[1].paymentAmount, Zatoshi(80_000))
+    }
+
+    func testUnreadableRequestOfMultiPaymentStepAddsNothing() {
+        let details = proposal([
+            step(inputs: [receivedInput(pool: .orchard, value: 100_000)], fee: 10_000, change: [], payments: 2),
+            step(inputs: [priorOutputInput(step: 0, payment: 1)], fee: 0, change: [])
+        ]).stepDetails
+
+        XCTAssertEqual(details[1].paymentAmount, Zatoshi(0))
+    }
+
+    func testAmountReaderValues() {
+        let valid: [(String, Int64)] = [
+            ("1", 100_000_000),
+            ("0.5", 50_000_000),
+            ("1.00000001", 100_000_001),
+            ("21000000", 2_100_000_000_000_000),
+            ("0.00000001", 1)
+        ]
+        for (text, expected) in valid {
+            XCTAssertEqual(ZIP321AmountReader.zatoshi(fromDecimal: text), Zatoshi(expected), text)
+        }
+        for text in ["1.000000001", "-1", "+1", "", "abc", "1.", ".5", "1e3", "1.2.3", "99999999999999"] {
+            XCTAssertNil(ZIP321AmountReader.zatoshi(fromDecimal: text), text)
+        }
+        let request = "zcash:u1a?amount=0.3&amount.1=0.2&memo=abc"
+        XCTAssertEqual(ZIP321AmountReader.amount(inRequest: request, paymentIndex: 0), Zatoshi(30_000_000))
+        XCTAssertEqual(ZIP321AmountReader.amount(inRequest: request, paymentIndex: 1), Zatoshi(20_000_000))
+        XCTAssertNil(ZIP321AmountReader.amount(inRequest: request, paymentIndex: 2))
     }
 }
