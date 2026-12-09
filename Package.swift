@@ -73,7 +73,13 @@ targets.append(contentsOf: [
     ),
     .testTarget(
         name: "OfflineTests",
-        dependencies: ["ZODLSwiftWalletSDK", "TestUtils"]
+        dependencies: ["ZODLSwiftWalletSDK", "TestUtils"],
+        // Voting is compiled out on this branch; remove with the `voting` feature.
+        exclude: [
+            "VotingRoundSessionTests.swift",
+            "VotingRustBackendTests.swift",
+            "VotingSessionFactoryTests.swift"
+        ]
     ),
     .testTarget(
         name: "NetworkTests",

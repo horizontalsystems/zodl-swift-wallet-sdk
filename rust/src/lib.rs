@@ -134,7 +134,17 @@ mod send_max;
 mod size_bound;
 mod tor;
 use tor::startup::*;
+#[cfg(test)]
+mod test_support;
+#[cfg(feature = "voting")]
 mod voting;
+// Without the `voting` feature, stand-ins keep every `zcashlc_voting_*` symbol exported, each
+// failing with "voting is disabled in this build". cbindgen reads the source whatever the
+// features, so the header already carries the real declarations from `voting`; it must not parse
+// the stand-ins as well, or it would emit each prototype twice.
+/// cbindgen:ignore
+#[cfg(not(feature = "voting"))]
+mod voting_disabled;
 mod zip317;
 
 #[cfg(target_vendor = "apple")]
@@ -7367,7 +7377,7 @@ mod tests {
     /// all-zero report, which is not: a caller about to change the wallet refuses on it.
     #[test]
     fn a_stop_reports_what_it_found() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         // A handle dials nothing until a pass is spawned. Port 9 is the discard port, so a stray
         // connection would fail fast.
         let host = "127.0.0.1";
@@ -7406,7 +7416,7 @@ mod tests {
             zcashlc_slipstream_stop_for_wallet_change,
         ];
         for stop in stops {
-            let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+            let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
             // A handle dials nothing until a pass is spawned. Port 9 makes a stray connection fail.
             let host = "127.0.0.1";
             let handle = unsafe {
@@ -8216,8 +8226,8 @@ mod tests {
     /// about the key either.
     #[test]
     fn import_account_ufvk_error_omits_the_input() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
-        let treestate = crate::voting::test_support::synthetic_tree_state(1_000_000);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let treestate = crate::test_support::synthetic_tree_state(1_000_000);
         let account_name = CString::new("account").expect("the name has no interior NUL");
 
         for (input, case) in undecodable_testnet_ufvks() {
@@ -8251,7 +8261,7 @@ mod tests {
     /// the key, and no part of what the decoder reports about it.
     #[test]
     fn slipstream_start_ufvk_error_omits_the_input() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         // A handle dials nothing until a pass is spawned, and a start that cannot decode its key
         // never spawns one. Port 9 is the discard port, so a stray connection would fail fast.
         let host = "127.0.0.1";
@@ -8303,7 +8313,7 @@ mod tests {
     /// A testnet wallet database holding one view-only account, with the uuid of that account.
     fn wallet_with_account() -> (tempfile::TempDir, String, [u8; 16]) {
         let (dir, db_path, account_uuid) =
-            crate::voting::test_support::temp_wallet_db_with_account(NETWORK_ID_TESTNET);
+            crate::test_support::temp_wallet_db_with_account(NETWORK_ID_TESTNET);
         let account_uuid = Uuid::parse_str(&account_uuid)
             .expect("the fixture reports a uuid")
             .into_bytes();
@@ -12238,8 +12248,7 @@ mod ohttp_single_use_taddr_timing_tests {
 
     impl Wallet {
         fn new(network_id: u32, exposed_at: u32, tip: u32) -> Self {
-            let (dir, path, account) =
-                crate::voting::test_support::temp_wallet_db_with_account(network_id);
+            let (dir, path, account) = crate::test_support::temp_wallet_db_with_account(network_id);
             let account = Uuid::parse_str(&account).unwrap().into_bytes();
             let network = parse_network(network_id).unwrap();
             let mut db = WalletDb::for_path(&path, network, SystemClock, system_rng()).unwrap();
@@ -12525,7 +12534,7 @@ mod tor_startup_ffi_tests {
     }
 
     fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
-        let (dir, db) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         let handle = unsafe {
             zcashlc_slipstream_open(
@@ -12943,7 +12952,7 @@ mod slipstream_runtime_stack_tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (_dir, db) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         unsafe {
             let handle = zcashlc_slipstream_open(

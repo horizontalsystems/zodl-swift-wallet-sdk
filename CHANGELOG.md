@@ -36,6 +36,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- Coinholder voting is compiled into `libzcashlc` only with its Cargo feature `voting`, which is
+  off by default and in the published XCFramework. Without it, `VotingRustBackend.open(path:networkId:)`,
+  `configureProving(_:)`, `warmProvingCaches()`, `extractOrchardFvk(ufvk:networkId:)`,
+  `extractNcRoot(treeState:)`,
+  `deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`,
+  `generateHotkey(networkId:)` and `hotkey(fromStoredSecret:networkId:)` throw `VotingError` with
+  `kind` `.other` and the message `voting is disabled in this build`, and
+  `validateRoundId(_:)` returns `false` for every id. No voting database then opens, so the calls that
+  need one, `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` included,
+  throw `VotingRustBackendError.databaseNotOpen` as they do before `open`. Every declaration is
+  unchanged, so nothing stops compiling; a wallet that offers voting must hide it, or build
+  `libzcashlc` with the `voting` feature.
+
 - The OHTTP core is `zodl-ohttp-client` 2.6.0 (was 2.1.0; see its changelog, sections "2.2.0"
   to "2.6.0"): relay lists and relay weights (see Added), and a relay weights key of the other
   network is refused naming `relay_weights_pubkey`.

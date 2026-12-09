@@ -144,7 +144,9 @@ xz2 = { version = "0.1", features = ["static"] }
 #
 # 5.3.0 accepts NU7 round snapshots while retaining the fixed V6 / NU6.3 TX1
 # signing profile. With `lrz` it shares this package's stable librustzcash crates.
-zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"] }
+#
+# Optional: compiled in only with the `voting` feature below.
+zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"], optional = true }
 zeroize = "1"
 
 # Used by the pool-migration engine as well as by voting.
@@ -220,6 +222,11 @@ gpu = ["slipstream-core/gpu"]
 # the engine's own `client-trace` feature, so Slipstream OHTTP requests carry the
 # prefix too.
 ohttp-trace = ["slipstream-core/client-trace"]
+
+# Coinholder voting (`rust/src/voting/`). OFF by default: without it every
+# `zcashlc_voting_*` C function is still exported, with the same signature,
+# and fails with the last error "voting is disabled in this build".
+voting = ["dep:zcash_voting"]
 
 [lib]
 name = "zcashlc"

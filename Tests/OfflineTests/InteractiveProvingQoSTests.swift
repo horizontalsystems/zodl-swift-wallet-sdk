@@ -20,9 +20,4 @@ final class InteractiveProvingQoSTests: XCTestCase {
         VotingRustBackend.endInteractiveProvingBoost()
         XCTAssertEqual(VotingRustBackend.interactiveProvingBoostCount(), 0)
     }
-
-    func testWarmProvingCachesLeavesBoostCountAtZero() throws {
-        try VotingRustBackend.warmProvingCaches()
-        XCTAssertEqual(VotingRustBackend.interactiveProvingBoostCount(), 0)
-    }
 }

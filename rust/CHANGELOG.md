@@ -681,6 +681,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Coinholder voting is compiled in only with the new Cargo feature `voting`, which is off by default.
+  Without it the header and every `zcashlc_voting_*` signature are unchanged, but each of those
+  functions fails with the last error `voting is disabled in this build`: a pointer return is null,
+  `zcashlc_voting_configure`, `zcashlc_voting_warm_proving_caches`, `zcashlc_voting_set_wallet_id`,
+  `zcashlc_voting_reset_vote_tree`, `zcashlc_voting_reset_session_state`,
+  `zcashlc_voting_delete_round`, `zcashlc_voting_delete_skipped_bundles`,
+  `zcashlc_voting_retry_blocked_combined_cast`, `zcashlc_voting_clear_ballot_intents`,
+  `zcashlc_voting_session_sync_vote_tree` and `zcashlc_voting_session_update_host_configuration`
+  return `-1`, and `zcashlc_voting_validate_round_id` returns `false`. The functions that return
+  nothing (`zcashlc_voting_free_hotkey`, `zcashlc_voting_db_free`, `zcashlc_voting_session_free`,
+  `zcashlc_voting_session_cancel`, `zcashlc_voting_session_set_epoch`) leave the same last error and
+  do nothing. That last error is plain text, not `VotingErrorView` JSON. Build with
+  `--features voting` to keep voting.
+
 - `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
   server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
   a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60

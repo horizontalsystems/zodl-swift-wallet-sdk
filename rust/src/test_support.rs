@@ -1,0 +1,129 @@
+//! Wallet fixtures shared by the crate's unit tests.
+//!
+//! They hold only wallet state, so tests outside voting use them too, including
+//! in a build without the `voting` feature; the voting fixtures build on them.
+
+use zcash_client_sqlite::WalletDb;
+use zcash_client_sqlite::util::SystemClock;
+use zcash_client_sqlite::wallet::init::WalletMigrator;
+
+/// An initialized, empty wallet database in a fresh temporary directory.
+///
+/// Returns the directory guard alongside the database path: the guard removes the
+/// directory when it drops, so a caller must hold it for as long as it uses the path.
+///
+/// The schema is the one a real wallet gets: the same migrator, the SDK's external
+/// migrations included, that [`zcashlc_init_data_database`](crate::zcashlc_init_data_database)
+/// runs. No seed is supplied, which is enough for a wallet with no derived accounts.
+pub(crate) fn temp_wallet_db(network_id: u32) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("wallet.db").to_string_lossy().into_owned();
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db =
+        WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
+    WalletMigrator::new()
+        .with_external_migrations(crate::ext_schema::external_migrations())
+        .init_or_migrate(&mut db)
+        .expect("init");
+    (dir, path)
+}
+
+/// Snapshot height every synthetic session fixture uses.
+///
+/// Not an arbitrary number: note selection resolves the voting note version
+/// from the snapshot height and `zcash_voting` accepts Ironwood notes at NU6.3 and NU7 snapshots,
+/// so a height below the Ironwood activation is refused before the wallet is
+/// read at all. This one is above NU6.3 on mainnet (3_428_143) and testnet
+/// (4_134_000) alike, so one constant serves both.
+pub(crate) const SYNTHETIC_SNAPSHOT_HEIGHT: u64 = 4_200_000;
+
+/// A prost-encoded lightwalletd `TreeState` for `height` with empty trees.
+///
+/// Empty `sapling_tree` / `orchard_tree` / `ironwood_tree` strings decode to
+/// empty commitment trees rather than failing, so this is a usable anchor and
+/// a usable account birthday without carrying real frontier bytes.
+pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
+    use prost::Message as _;
+
+    zcash_client_backend::proto::service::TreeState {
+        network: "test".to_string(),
+        height,
+        hash: "00".repeat(32),
+        time: 0,
+        sapling_tree: String::new(),
+        orchard_tree: String::new(),
+        ironwood_tree: String::new(),
+    }
+    .encode_to_vec()
+}
+
+/// [`temp_wallet_db`] plus one UFVK-only account, returning its UUID.
+///
+/// Two things the voting pipeline needs that an empty wallet cannot give it:
+/// an account to select notes for, and a fully scanned height at or above the
+/// round snapshot. The account is imported view-only from a UFVK derived off a
+/// fixed seed — voting reads through the Orchard viewing key and never spends
+/// here — and its birthday is [`SYNTHETIC_SNAPSHOT_HEIGHT`] + 1, which puts the
+/// wallet's fully scanned height exactly at the snapshot. The account holds no
+/// notes, which is the point: note selection then fails as `NoSpendableNotes`
+/// rather than as "no such account".
+pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir, String, String) {
+    use prost::Message as _;
+    use zcash_client_backend::data_api::{
+        Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
+    };
+
+    let (dir, path) = temp_wallet_db(network_id);
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db =
+        WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
+
+    let usk = zcash_keys::keys::UnifiedSpendingKey::from_seed(
+        &network,
+        &[7u8; 32],
+        zip32::AccountId::ZERO,
+    )
+    .expect("unified spending key");
+    let ufvk = usk.to_unified_full_viewing_key();
+
+    let treestate = zcash_client_backend::proto::service::TreeState::decode(
+        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
+    )
+    .expect("tree state");
+    let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
+
+    let account = db
+        .import_account_ufvk("voting", &ufvk, &birthday, AccountPurpose::ViewOnly, None)
+        .expect("import account");
+    let account_uuid = account.id().expose_uuid().to_string();
+
+    // `zcash_voting` refuses a wallet whose fully scanned height is below the
+    // round snapshot, and it derives that height the way `WalletSummary` does:
+    // the fully scanned block when there is one, otherwise the block below the
+    // wallet birthday. Asserting it here means a change to the birthday or to
+    // the synthetic tree state fails at the fixture, naming itself, instead of
+    // surfacing as an unrelated refusal in whichever test runs first.
+    //
+    // The two expressions below restate that derivation rather than call it —
+    // the crate's own is private — so this assertion is coupled to it: if a
+    // later `zcash_voting` computes the fully scanned height some other way,
+    // this fixture agrees with a rule the crate no longer applies, and the
+    // mismatch surfaces in the tests that select notes rather than here.
+    let scanned = db
+        .block_fully_scanned()
+        .expect("fully scanned block")
+        .map(|meta| meta.block_height())
+        .or_else(|| {
+            db.get_wallet_birthday()
+                .expect("wallet birthday")
+                .map(|birthday| birthday - 1)
+        })
+        .expect("an imported account gives the wallet a birthday");
+    assert_eq!(
+        u64::from(u32::from(scanned)),
+        SYNTHETIC_SNAPSHOT_HEIGHT,
+        "fixture wallet is no longer scanned exactly to the voting snapshot"
+    );
+
+    (dir, path, account_uuid)
+}
