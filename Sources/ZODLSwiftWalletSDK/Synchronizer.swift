@@ -349,7 +349,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameter pools: the shielded pools whose notes the proposal may spend; at least one.
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
     /// propose from pools the caller did not choose.
     @_spi(QuantumSafe)
     func proposeTransfer(
@@ -378,7 +378,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameter pools: the shielded pools whose notes the proposal spends; at least one.
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
     /// propose from pools the caller did not choose.
     @_spi(QuantumSafe)
     func proposeSendMax(
@@ -412,7 +412,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `SynchronizerErrors.notPrepared`. A conformer that does not override this throws rather than
+    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
     /// propose from funds the caller did not choose.
     @_spi(QuantumSafe)
     func proposeTransparentTransfer(

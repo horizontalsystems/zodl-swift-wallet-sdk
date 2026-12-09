@@ -83,12 +83,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
-- `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen pools
-  and the draft Quantum Safe API as `@_spi(QuantumSafe)` requirements with default implementations. A
-  type that conforms to one of
-  these protocols in a file that imports the SDK without `@_spi(QuantumSafe)` stops compiling ("does
-  not conform to protocol"), because the defaults are not visible there; import the SDK with
-  `@_spi(QuantumSafe)` in that file. See `MIGRATING.md`.
+- `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen
+  pools and the draft Quantum Safe API as `@_spi(QuantumSafe)` requirements with default
+  implementations. A type that conforms to one of these protocols in a file that imports the SDK
+  without `@_spi(QuantumSafe)` stops compiling ("does not conform to protocol"), because the
+  defaults are not visible there; import the SDK with `@_spi(QuantumSafe)` in that file. See
+  `MIGRATING.md`.
 - Coinholder voting is compiled into `libzcashlc` only with its Cargo feature `voting`, which is
   off by default and in the published XCFramework. Without it, `VotingRustBackend.open(path:networkId:)`,
   `configureProving(_:)`, `warmProvingCaches()`, `extractOrchardFvk(ufvk:networkId:)`,

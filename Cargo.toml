@@ -269,12 +269,14 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Tor hotfix: the librustzcash crates come from zcash/librustzcash `main` at 709c8d91, which
-# carries the Arti 0.44 fix (#3507), the Arti that zodl-slipstream uses. Arti 0.43's guard
-# sampler returns no guards while the Tor consensus omits its bandwidth-weights line, so Tor never
-# builds a circuit. Every librustzcash crate in the graph is pinned to the same revision, because
-# they depend on each other by path. Remove this section once a librustzcash release carries the
-# fix.
+# Unreleased librustzcash: the crates come from zcash/librustzcash `main` at 709c8d91 rather than
+# a release, because none of the following is released yet: the Arti 0.44 move (#3507), the Arti
+# that zodl-slipstream uses (Arti 0.43's guard sampler returns no guards while the Tor consensus
+# omits its bandwidth-weights line, so Tor never builds a circuit); NU8; the orchard 0.17.0-pre.0
+# and sapling-crypto 0.10.0-pre.0 generation that zodl-slipstream and pczt_ledger are built
+# against; and the `SpendPolicy` API the pool-selection proposals use. Every librustzcash crate in
+# the graph is pinned to the same revision, because they depend on each other by path. Remove this
+# section once a librustzcash release carries all of these.
 equihash = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
 f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
 pczt = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }

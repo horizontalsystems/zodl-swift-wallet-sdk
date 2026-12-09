@@ -10,8 +10,13 @@ use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 #[cfg(test)]
 mod tests;
 
-/// Returns the ZIP 317 marginal fee in zatoshis: the fee charged per logical action beyond the
-/// grace actions, and the value below which a note costs more to spend than it carries.
+/// Returns the ZIP 317 marginal fee before the ZIP 2009 fee reduction: 5,000 zatoshis. It is the
+/// fee charged per logical action beyond the grace actions, and the value below which a note costs
+/// more to spend than it carries.
+///
+/// From the ZIP 2009 height (mainnet 3,590,000, testnet 4,465,026) librustzcash charges 1,000
+/// zatoshis per logical action, and note selection leaves out only notes worth 1,000 or less. From
+/// that height this value overstates both.
 ///
 /// The value is librustzcash's `zcash_primitives::transaction::fees::zip317::MARGINAL_FEE`, so a
 /// caller never has to restate it. Stateless: it reads no database and cannot fail.

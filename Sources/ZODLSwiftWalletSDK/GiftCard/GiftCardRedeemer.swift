@@ -59,8 +59,9 @@ public struct GiftCardStatus: Equatable {
     /// The value still waiting for confirmations: `total - spendable`.
     public let pending: Zatoshi
     /// The preview fee for an Orchard-capable recipient, as librustzcash proposes it for the
-    /// current spendable notes and chain height (ZIP 317: potentially more than the 10,000 zatoshi
-    /// minimum). Later note or chain changes can change the actual redemption's fee and amount.
+    /// current spendable notes and chain height (the ZIP 317 fee, at least the minimum fee in
+    /// effect: 10,000 zatoshis, or 2,000 from the ZIP 2009 height, mainnet 3,590,000 and testnet
+    /// 4,465,026). Later note or chain changes can change the actual redemption's fee and amount.
     /// Set only when ``state`` is ``State/ready``; `nil` otherwise.
     public let fee: Zatoshi?
     /// The preview amount for an Orchard-capable recipient: the value the current proposal spends
