@@ -1156,6 +1156,13 @@ fn encode_schedule_from_state<P: Parameters>(
     })))
 }
 
+/// The Orchard spending key of a key from [`crate::decode_usk`], which refuses a key without one,
+/// so the error is a guard rather than a path a caller can reach.
+fn usk_orchard(usk: &UnifiedSpendingKey) -> anyhow::Result<&SpendingKey> {
+    usk.orchard()
+        .ok_or_else(|| anyhow!("The unified spending key has no Orchard spending key"))
+}
+
 /// Returns the already-committed migration state if a non-terminal one exists (resume — never
 /// rebuild over pre-signed, possibly broadcast transactions), otherwise commits the cached plan
 /// that `plan_handle` identifies — erroring with the `MIGRATION_PLAN_STALE:` prefix when no plan
@@ -1172,13 +1179,6 @@ fn encode_schedule_from_state<P: Parameters>(
 /// sequential-runs path. When the cached preview came through the immediate lane, the committed
 /// transfers' scheduled heights are rewritten to the commit tip (everything due at once;
 /// preparation mining order still gates transfers via their dependencies).
-/// The Orchard spending key of a key from [`crate::decode_usk`], which refuses a key without one,
-/// so the error is a guard rather than a path a caller can reach.
-fn usk_orchard(usk: &UnifiedSpendingKey) -> anyhow::Result<&SpendingKey> {
-    usk.orchard()
-        .ok_or_else(|| anyhow!("The unified spending key has no Orchard spending key"))
-}
-
 fn commit_or_resume(
     rng: &mut impl CryptoRng,
     ctx: &mut CallCtx,
