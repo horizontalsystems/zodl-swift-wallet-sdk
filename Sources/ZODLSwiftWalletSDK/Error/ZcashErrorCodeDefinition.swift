@@ -1292,6 +1292,12 @@ enum ZcashErrorDefinition {
     // sourcery: code="ZMODEL0002"
     case txIdInvalidHexEncoding
 
+    // MARK: - Quantum Safe
+
+    /// Quantum Safe is not supported by this librustzcash revision.
+    // sourcery: code="ZQSAFE0001"
+    case quantumSafeNotSupported
+
     // MARK: - Ledger
 
     /// The user declined on the Ledger device.

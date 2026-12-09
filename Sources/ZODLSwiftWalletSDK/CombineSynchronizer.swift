@@ -240,6 +240,33 @@ public protocol CombineSynchronizer {
         memo: Memo?
     ) -> SinglePublisher<Proposal, Error>
 
+    /// Combine counterpart of `Synchronizer.quantumSafeAvailability(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<Zatoshi, Error>
+
+    /// Combine counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<QuantumSafeMoveProposal, Error>
+
+    /// Combine counterpart of `Synchronizer.submitQuantumSafeMove(_:spendingKey:)`.
+    @_spi(QuantumSafe)
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) -> CompletablePublisher<Error>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeMoveProgress(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveProgress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMoveProgress, Error>
+
     /// Combine counterpart of `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`.
     func proposefulfillingPaymentURI(
         _ uri: String,

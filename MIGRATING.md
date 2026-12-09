@@ -5,8 +5,12 @@
 The three protocols gain `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`,
 `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` and
 `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` (with a completion or a publisher on
-the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`. Their default
-implementations, which throw, are in that group too, so a conformer declared in a file that imports
+the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`, and so do the
+draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
+`quantumSafeBalance(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)`,
+`submitQuantumSafeMove(_:spendingKey:)` and `quantumSafeMoveProgress(accountUUID:)` (again with a
+completion or a publisher on the closure and Combine protocols). Their default implementations, which
+throw or report not supported, are in that group too, so a conformer declared in a file that imports
 the SDK plainly no longer conforms.
 
 Before:
@@ -29,7 +33,7 @@ final class PreviewSynchronizer: Synchronizer {
 }
 ```
 
-Nothing else changes: the conformer keeps the throwing defaults unless it implements the members.
+Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change.
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`

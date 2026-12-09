@@ -594,6 +594,39 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        .notSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> QuantumSafeMoveProposal {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveProgress(accountUUID: AccountUUID) async throws -> QuantumSafeMoveProgress {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
     public func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
         try throwIfUnprepared()
 

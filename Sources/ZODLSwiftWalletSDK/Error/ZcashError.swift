@@ -1178,6 +1178,9 @@ public enum ZcashError: Equatable, Error {
     /// Attempt to init TxId with invalid hex encoding.
     /// ZMODEL0002
     case txIdInvalidHexEncoding
+    /// Quantum Safe is not supported by this librustzcash revision.
+    /// ZQSAFE0001
+    case quantumSafeNotSupported
     /// The user declined on the Ledger device.
     /// A fresh attempt may succeed if the user approves it.
     /// ZLEDG0001
@@ -1594,6 +1597,7 @@ public enum ZcashError: Equatable, Error {
         case .giftCardRoundExpired: return "A redemption round was not mined before it expired or the redeemer stopped waiting for it."
         case .txIdNot32Bytes: return "Attempt to init TxId with input that is not 32 bytes."
         case .txIdInvalidHexEncoding: return "Attempt to init TxId with invalid hex encoding."
+        case .quantumSafeNotSupported: return "Quantum Safe is not supported by this librustzcash revision."
         case .ledgerUserRejected: return "The user declined on the Ledger device."
         case .ledgerWrongApp: return "The Ledger device is not running the Zcash app."
         case .ledgerAppTooOld: return "The Zcash app on the Ledger device is too old for this operation."
@@ -1964,6 +1968,7 @@ public enum ZcashError: Equatable, Error {
         case .giftCardRoundExpired: return .giftCardRoundExpired
         case .txIdNot32Bytes: return .txIdNot32Bytes
         case .txIdInvalidHexEncoding: return .txIdInvalidHexEncoding
+        case .quantumSafeNotSupported: return .quantumSafeNotSupported
         case .ledgerUserRejected: return .ledgerUserRejected
         case .ledgerWrongApp: return .ledgerWrongApp
         case .ledgerAppTooOld: return .ledgerAppTooOld

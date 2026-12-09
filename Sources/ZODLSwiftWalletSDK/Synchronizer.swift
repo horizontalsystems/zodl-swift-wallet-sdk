@@ -422,6 +422,66 @@ public protocol Synchronizer: AnyObject {
         memo: Memo?
     ) async throws -> Proposal
 
+    /// Reports whether the account can hold funds under the post-quantum protections.
+    ///
+    /// Currently always `.notSupported`: the librustzcash revision this SDK builds against does not
+    /// ship the post-quantum wallet layer yet. Once it does, this reports `.available` for an
+    /// account that can use it.
+    ///
+    /// - Parameter accountUUID: the account to ask about.
+    @_spi(QuantumSafe)
+    func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
+
+    /// Returns the address that receives the account's funds under the post-quantum protections.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
+    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    ///
+    /// - Parameter accountUUID: the account whose address to return.
+    @_spi(QuantumSafe)
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
+
+    /// Returns the account's balance held under the post-quantum protections.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
+    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    ///
+    /// - Parameter accountUUID: the account whose balance to return.
+    @_spi(QuantumSafe)
+    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> Zatoshi
+
+    /// Proposes moving funds from the chosen `sources` to the account's Quantum Safe address.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
+    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    ///
+    /// - Parameter accountUUID: the account whose funds to move.
+    /// - Parameter sources: where to take funds from, and how much of each.
+    @_spi(QuantumSafe)
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> QuantumSafeMoveProposal
+
+    /// Creates and submits the transactions of a proposed Quantum Safe move.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, as the
+    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    ///
+    /// - Parameter proposal: the proposal the user confirmed.
+    /// - Parameter spendingKey: the spending key of the account the proposal moves funds of.
+    @_spi(QuantumSafe)
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws
+
+    /// Reports how far the account's Quantum Safe move has got.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
+    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    ///
+    /// - Parameter accountUUID: the account whose move to report.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveProgress(accountUUID: AccountUUID) async throws -> QuantumSafeMoveProgress
+
     /// Creates a proposal that migrates the account's entire Orchard balance into the Ironwood pool.
     ///
     /// NU6.3 introduces the Orchard turnstile: value may leave the Orchard pool but never re-enter
@@ -2621,6 +2681,39 @@ public extension Synchronizer {
     }
 }
 
+// Defaults so adding the Quantum Safe API to the protocol leaves a conformer that imports the SDK
+// with `@_spi(QuantumSafe)` compiling. A conformer that does not override them reports that
+// Quantum Safe is not supported.
+@_spi(QuantumSafe)
+public extension Synchronizer {
+    func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        .notSupported
+    }
+
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> QuantumSafeMoveProposal {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func quantumSafeMoveProgress(accountUUID: AccountUUID) async throws -> QuantumSafeMoveProgress {
+        throw ZcashError.quantumSafeNotSupported
+    }
+}
+
 public extension ClosureSynchronizer {
     // Disabled around the declaration rather than on the line before it: a
     // `disable:next` between the doc comment and the symbol detaches the two.
@@ -2816,6 +2909,73 @@ public extension CombineSynchronizer {
         memo: Memo?
     ) -> SinglePublisher<Proposal, Error> {
         Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeTransparentTransfer(...)")).eraseToAnyPublisher()
+    }
+}
+
+// See the `Synchronizer` defaults above.
+@_spi(QuantumSafe)
+public extension ClosureSynchronizer {
+    func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void) {
+        completion(.notSupported)
+    }
+
+    func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<Zatoshi, Error>) -> Void) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<QuantumSafeMoveProposal, Error>) -> Void
+    ) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey,
+        completion: @escaping (Error?) -> Void
+    ) {
+        completion(ZcashError.quantumSafeNotSupported)
+    }
+
+    func quantumSafeMoveProgress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMoveProgress, Error>) -> Void) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+}
+
+// See the `Synchronizer` defaults above.
+@_spi(QuantumSafe)
+public extension CombineSynchronizer {
+    func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never> {
+        Just(QuantumSafeAvailability.notSupported).eraseToAnyPublisher()
+    }
+
+    func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<Zatoshi, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<QuantumSafeMoveProposal, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) -> CompletablePublisher<Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func quantumSafeMoveProgress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMoveProgress, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 }
 

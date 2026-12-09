@@ -201,6 +201,56 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
         }
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void) {
+        AsyncToClosureGateway.executeAction(completion) {
+            await self.synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<Zatoshi, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeBalance(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<QuantumSafeMoveProposal, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey,
+        completion: @escaping (Error?) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveProgress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMoveProgress, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeMoveProgress(accountUUID: accountUUID)
+        }
+    }
+
     public func proposeShielding(
         accountUUID: AccountUUID,
         shieldingThreshold: Zatoshi,

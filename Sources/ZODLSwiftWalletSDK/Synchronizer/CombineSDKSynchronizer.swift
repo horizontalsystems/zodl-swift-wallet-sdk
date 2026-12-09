@@ -159,6 +159,51 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
         }
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never> {
+        AsyncToCombineGateway.executeAction() {
+            await self.synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<Zatoshi, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeBalance(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<QuantumSafeMoveProposal, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) -> CompletablePublisher<Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveProgress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMoveProgress, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeMoveProgress(accountUUID: accountUUID)
+        }
+    }
+
     public func proposefulfillingPaymentURI(
         _ uri: String,
         accountUUID: AccountUUID

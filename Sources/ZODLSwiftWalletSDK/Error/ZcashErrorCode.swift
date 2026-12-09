@@ -645,6 +645,8 @@ public enum ZcashErrorCode: String {
     case txIdNot32Bytes = "ZMODEL0001"
     /// Attempt to init TxId with invalid hex encoding.
     case txIdInvalidHexEncoding = "ZMODEL0002"
+    /// Quantum Safe is not supported by this librustzcash revision.
+    case quantumSafeNotSupported = "ZQSAFE0001"
     /// The user declined on the Ledger device.
     case ledgerUserRejected = "ZLEDG0001"
     /// The Ledger device is not running the Zcash app.

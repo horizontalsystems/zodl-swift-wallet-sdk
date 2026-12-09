@@ -1993,6 +1993,141 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
+    // MARK: - quantumSafeAvailability
+
+    var quantumSafeAvailabilityAccountUUIDCallsCount = 0
+    var quantumSafeAvailabilityAccountUUIDCalled: Bool {
+        return quantumSafeAvailabilityAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAvailabilityAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAvailabilityAccountUUIDReturnValue: QuantumSafeAvailability!
+    var quantumSafeAvailabilityAccountUUIDClosure: ((AccountUUID) async -> QuantumSafeAvailability)?
+
+    func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        quantumSafeAvailabilityAccountUUIDCallsCount += 1
+        quantumSafeAvailabilityAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAvailabilityAccountUUIDClosure {
+            return await closure(accountUUID)
+        } else {
+            return quantumSafeAvailabilityAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeAddress
+
+    var quantumSafeAddressAccountUUIDThrowableError: Error?
+    var quantumSafeAddressAccountUUIDCallsCount = 0
+    var quantumSafeAddressAccountUUIDCalled: Bool {
+        return quantumSafeAddressAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAddressAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAddressAccountUUIDReturnValue: QuantumSafeAddress!
+    var quantumSafeAddressAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeAddress)?
+
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        if let error = quantumSafeAddressAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeAddressAccountUUIDCallsCount += 1
+        quantumSafeAddressAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAddressAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeAddressAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeBalance
+
+    var quantumSafeBalanceAccountUUIDThrowableError: Error?
+    var quantumSafeBalanceAccountUUIDCallsCount = 0
+    var quantumSafeBalanceAccountUUIDCalled: Bool {
+        return quantumSafeBalanceAccountUUIDCallsCount > 0
+    }
+    var quantumSafeBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeBalanceAccountUUIDReturnValue: Zatoshi!
+    var quantumSafeBalanceAccountUUIDClosure: ((AccountUUID) async throws -> Zatoshi)?
+
+    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> Zatoshi {
+        if let error = quantumSafeBalanceAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeBalanceAccountUUIDCallsCount += 1
+        quantumSafeBalanceAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeBalanceAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeBalanceAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - proposeQuantumSafeMove
+
+    var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?
+    var proposeQuantumSafeMoveAccountUUIDSourcesCallsCount = 0
+    var proposeQuantumSafeMoveAccountUUIDSourcesCalled: Bool {
+        return proposeQuantumSafeMoveAccountUUIDSourcesCallsCount > 0
+    }
+    var proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var proposeQuantumSafeMoveAccountUUIDSourcesReturnValue: QuantumSafeMoveProposal!
+    var proposeQuantumSafeMoveAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> QuantumSafeMoveProposal)?
+
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> QuantumSafeMoveProposal {
+        if let error = proposeQuantumSafeMoveAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        proposeQuantumSafeMoveAccountUUIDSourcesCallsCount += 1
+        proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = proposeQuantumSafeMoveAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return proposeQuantumSafeMoveAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - submitQuantumSafeMove
+
+    var submitQuantumSafeMoveSpendingKeyThrowableError: Error?
+    var submitQuantumSafeMoveSpendingKeyCallsCount = 0
+    var submitQuantumSafeMoveSpendingKeyCalled: Bool {
+        return submitQuantumSafeMoveSpendingKeyCallsCount > 0
+    }
+    var submitQuantumSafeMoveSpendingKeyReceivedArguments: (proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey)?
+    var submitQuantumSafeMoveSpendingKeyClosure: ((QuantumSafeMoveProposal, UnifiedSpendingKey) async throws -> Void)?
+
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws {
+        if let error = submitQuantumSafeMoveSpendingKeyThrowableError {
+            throw error
+        }
+        submitQuantumSafeMoveSpendingKeyCallsCount += 1
+        submitQuantumSafeMoveSpendingKeyReceivedArguments = (proposal: proposal, spendingKey: spendingKey)
+        try await submitQuantumSafeMoveSpendingKeyClosure!(proposal, spendingKey)
+    }
+
+    // MARK: - quantumSafeMoveProgress
+
+    var quantumSafeMoveProgressAccountUUIDThrowableError: Error?
+    var quantumSafeMoveProgressAccountUUIDCallsCount = 0
+    var quantumSafeMoveProgressAccountUUIDCalled: Bool {
+        return quantumSafeMoveProgressAccountUUIDCallsCount > 0
+    }
+    var quantumSafeMoveProgressAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeMoveProgressAccountUUIDReturnValue: QuantumSafeMoveProgress!
+    var quantumSafeMoveProgressAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeMoveProgress)?
+
+    func quantumSafeMoveProgress(accountUUID: AccountUUID) async throws -> QuantumSafeMoveProgress {
+        if let error = quantumSafeMoveProgressAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeMoveProgressAccountUUIDCallsCount += 1
+        quantumSafeMoveProgressAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeMoveProgressAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeMoveProgressAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - proposeOrchardToIronwoodMigration
 
     var proposeOrchardToIronwoodMigrationAccountUUIDThrowableError: Error?

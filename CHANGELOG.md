@@ -35,6 +35,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rustProposeSendMaxFromPools` (`ZRUST0178`) and `rustProposeTransparentTransfer` (`ZRUST0179`),
   each carrying a `RedactedRustError`. A conformer that does not implement these members inherits
   defaults that throw instead of proposing.
+- The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
+  `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Every call currently reports not supported,
+  because the librustzcash revision the SDK builds against does not ship the post-quantum wallet layer yet:
+  - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
+    `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
+    `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
+    `QuantumSafeMoveProgress` (`.inProgress(confirmed:total:)`, `.finished`).
+  - `quantumSafeAvailability(accountUUID:)` returns `.notSupported`.
+  - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)`,
+    `proposeQuantumSafeMove(accountUUID:sources:)`, `submitQuantumSafeMove(_:spendingKey:)` and
+    `quantumSafeMoveProgress(accountUUID:)` throw the new `ZcashError.quantumSafeNotSupported`
+    (`ZQSAFE0001`).
+  - A conformer that does not implement these members inherits defaults with the same behaviour.
 - `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
   wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
   pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's
@@ -70,7 +84,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Changed
 
 - `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen pools
-  as `@_spi(QuantumSafe)` requirements with default implementations. A type that conforms to one of
+  and the draft Quantum Safe API as `@_spi(QuantumSafe)` requirements with default implementations. A
+  type that conforms to one of
   these protocols in a file that imports the SDK without `@_spi(QuantumSafe)` stops compiling ("does
   not conform to protocol"), because the defaults are not visible there; import the SDK with
   `@_spi(QuantumSafe)` in that file. See `MIGRATING.md`.
