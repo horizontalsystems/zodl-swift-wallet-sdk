@@ -702,6 +702,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_migration_prove_transactions` leaves a preparation transaction unproved for a later call while
+  the wallet cannot resolve an anchor height yet (before its first scan, or while the scan is behind the
+  chain tip), and proves the rest of the batch. The row is skipped and no error is set; it used to fail
+  with the last error set.
 - `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
   heights, a negative value means "not activated on this network". Existing callers must pass `-1` to keep
   their behavior.

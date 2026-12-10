@@ -1370,14 +1370,17 @@ fn prove_one(
         MigrationTxState::Proved => Ok(true),
         MigrationTxState::Signed => {
             // The preparation anchor is resolved LAZILY, only for the kind that proves against it:
-            // a transfer proves against its persisted boundary and must not fail just because the
-            // wallet's anchor height is not resolvable yet (a wallet with a chain tip but no
-            // scanned blocks — e.g. a restored wallet whose proving sweep runs before its first
-            // scan — has none, and `preparation_anchor_height` hard-errors there, without the
-            // proving-unavailable prefix).
+            // a transfer proves against its persisted boundary and must not wait just because the
+            // wallet's anchor height is not resolvable yet. A preparation with no anchor yet (a
+            // wallet before its first scan, or one whose scan trails the chain tip) is not
+            // provable yet, which is the same transient lane as a transfer whose anchor is not
+            // scanned: leave the row `Signed` and let a later sweep retry it.
             let preparation_anchor = match tx.kind() {
                 MigrationTxKind::Preparation { .. } => {
-                    Some(migration_finalize::preparation_anchor_height(&ctx.wallet)?)
+                    match migration_finalize::preparation_anchor_height(&ctx.wallet)? {
+                        Some(anchor) => Some(anchor),
+                        None => return Ok(false),
+                    }
                 }
                 MigrationTxKind::Transfer { .. } => None,
             };
@@ -10506,6 +10509,63 @@ mod tests {
         assert!(
             prover.calls.is_empty(),
             "the prover must never be consulted without an anchor"
+        );
+    }
+
+    /// A wallet whose scan trails the chain tip by one block has no anchor height, and that is the
+    /// everyday state rather than an error: the preparation is left `Signed` for a later sweep.
+    #[test]
+    fn prove_one_defers_a_preparation_while_the_wallet_has_no_anchor() {
+        let path = init_fixture_db("zcashlc_prove_one_defers_no_anchor");
+        let account = create_fixture_account(&path);
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        assert!(
+            unsafe {
+                crate::zcashlc_update_chain_tip(
+                    path_bytes.as_ptr(),
+                    path_bytes.len(),
+                    99,
+                    NETWORK_ID_MAINNET,
+                )
+            },
+            "chain-tip update must succeed"
+        );
+        mark_fixture_scanned_through(&path, 98);
+        let mut ctx = unsafe {
+            open(
+                system_rng(),
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account.as_ptr(),
+                NETWORK_ID_MAINNET,
+            )
+        }
+        .expect("the fixture call context opens");
+        assert!(
+            ctx.wallet
+                .get_target_and_anchor_heights(std::num::NonZeroU32::MIN)
+                .expect("the anchor lookup succeeds")
+                .is_none(),
+            "precondition: a scan one block behind the tip has no anchor"
+        );
+
+        let mut state = provable_state(
+            &[MigrationTxState::Signed],
+            &[MigrationTxState::Signed],
+            Some(h(1440)),
+        );
+        let proved = prove_one(
+            system_rng(),
+            &mut system_rng(),
+            &mut ctx,
+            &mut state,
+            MigrationTransferId::new(0),
+        )
+        .expect("a preparation without an anchor is deferred, not an error");
+        assert!(!proved, "the preparation must not report as proved");
+        assert!(
+            matches!(state.transactions()[0].state(), MigrationTxState::Signed),
+            "the preparation must stay Signed"
         );
     }
 

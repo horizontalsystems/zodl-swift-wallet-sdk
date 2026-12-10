@@ -67,12 +67,16 @@ use crate::migration_engine::MigrationWallet;
 /// sends use, via `get_target_and_anchor_heights`) — NOT "chain tip minus one", which is not
 /// necessarily checkpointed. Preparation transactions prove against this height; transfers never
 /// use it (they prove against their persisted boundary).
-pub(crate) fn preparation_anchor_height(wallet: &MigrationWallet) -> anyhow::Result<BlockHeight> {
-    wallet
+///
+/// `Ok(None)` means the wallet has no anchor yet (no scan, or a scan behind the chain tip), which
+/// is the transient "sync first" state and not an error. A failed lookup is still an `Err`.
+pub(crate) fn preparation_anchor_height(
+    wallet: &MigrationWallet,
+) -> anyhow::Result<Option<BlockHeight>> {
+    Ok(wallet
         .get_target_and_anchor_heights(std::num::NonZeroU32::MIN)
         .map_err(|e| anyhow!("anchor height lookup failed: {e}"))?
-        .map(|(_, anchor)| anchor)
-        .ok_or_else(|| anyhow!("the wallet has no anchor height yet; sync first"))
+        .map(|(_, anchor)| anchor))
 }
 
 /// How a prover failure maps onto the FFI's two lanes: transient (the wallet has not scanned or
