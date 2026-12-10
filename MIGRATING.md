@@ -34,7 +34,10 @@ final class PreviewSynchronizer: Synchronizer {
 ```
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
-Callers of the SDK that do not conform to these protocols need no change.
+Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain `rustProposeTransferFromPools`,
+`rustProposeSendMaxFromPools`, `rustProposeTransparentTransfer`, `synchronizerNoShieldedPoolSelected`
+and `quantumSafeNotSupported`, and stop compiling until those cases are handled.
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 
@@ -108,7 +111,8 @@ with kind `.invalidPaymentRequest`). The `isValid…` checks of `DerivationTool`
 `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for a stored transaction
 that paid such an address, so history code must not assume that a sent transaction has outputs.
 A wallet database written by an earlier release that holds an account imported with a UFVK that
-holds a `0x04` item fails its first open: `prepare(with:walletBirthday:name:keySource:)` throws
+holds a `0x04` item, or with a UFVK whose P2SH viewing key item (ZIP 48) holds the same public key
+twice, fails its first open: `prepare(with:walletBirthday:name:keySource:)` throws
 `ZcashError.rustInitDataDb`, so handle that error rather than treat the wallet as prepared.
 
 ## A zero-valued payment to a post-quantum-only unified address fails as an invalid payment request

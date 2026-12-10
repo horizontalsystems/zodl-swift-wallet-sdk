@@ -2226,19 +2226,30 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
     unwrap_exc_or_null(res)
 }
 
+// The priority codes below mirror the raw values of `ScanRange.Priority` in
+// `Sources/ZODLSwiftWalletSDK/Model/ScanRange.swift`, which stops on a code it does not know, so
+// they must change together with it.
+const SCAN_PRIORITY_IGNORED: u8 = 0;
+const SCAN_PRIORITY_SCANNED: u8 = 10;
+const SCAN_PRIORITY_HISTORIC: u8 = 20;
+const SCAN_PRIORITY_OPEN_ADJACENT: u8 = 30;
+const SCAN_PRIORITY_FOUND_NOTE: u8 = 40;
+const SCAN_PRIORITY_CHAIN_TIP: u8 = 50;
+const SCAN_PRIORITY_VERIFY: u8 = 60;
+
 // The priority code of a suggested scan range, as the Swift layer's `ScanRange.Priority` reads
 // it. That type stops on a code it does not know, so `Anchor`, which the wallet gives the queued
 // ranges of the chain-tip pruning window and orders between `ChainTip` and `Verify`, takes the
 // `ChainTip` code. The Swift layer only logs the code and scans ranges in the order returned.
 fn scan_priority_code(priority: ScanPriority) -> u8 {
     match priority {
-        ScanPriority::Ignored => 0,
-        ScanPriority::Scanned => 10,
-        ScanPriority::Historic => 20,
-        ScanPriority::OpenAdjacent => 30,
-        ScanPriority::FoundNote => 40,
-        ScanPriority::ChainTip | ScanPriority::Anchor => 50,
-        ScanPriority::Verify => 60,
+        ScanPriority::Ignored => SCAN_PRIORITY_IGNORED,
+        ScanPriority::Scanned => SCAN_PRIORITY_SCANNED,
+        ScanPriority::Historic => SCAN_PRIORITY_HISTORIC,
+        ScanPriority::OpenAdjacent => SCAN_PRIORITY_OPEN_ADJACENT,
+        ScanPriority::FoundNote => SCAN_PRIORITY_FOUND_NOTE,
+        ScanPriority::ChainTip | ScanPriority::Anchor => SCAN_PRIORITY_CHAIN_TIP,
+        ScanPriority::Verify => SCAN_PRIORITY_VERIFY,
     }
 }
 

@@ -1156,11 +1156,22 @@ fn encode_schedule_from_state<P: Parameters>(
     })))
 }
 
+/// The error of [`usk_orchard`] for a spending key that holds no Orchard spending key.
+#[derive(Debug)]
+struct NoOrchardSpendingKey;
+
+impl std::fmt::Display for NoOrchardSpendingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the unified spending key has no Orchard spending key")
+    }
+}
+
+impl std::error::Error for NoOrchardSpendingKey {}
+
 /// The Orchard spending key of a key from [`crate::decode_usk`], which refuses a key without one,
 /// so the error is a guard rather than a path a caller can reach.
-fn usk_orchard(usk: &UnifiedSpendingKey) -> anyhow::Result<&SpendingKey> {
-    usk.orchard()
-        .ok_or_else(|| anyhow!("The unified spending key has no Orchard spending key"))
+fn usk_orchard(usk: &UnifiedSpendingKey) -> Result<&SpendingKey, NoOrchardSpendingKey> {
+    usk.orchard().ok_or(NoOrchardSpendingKey)
 }
 
 /// Returns the already-committed migration state if a non-terminal one exists (resume — never

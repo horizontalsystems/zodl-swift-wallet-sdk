@@ -69,7 +69,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
     }
 
     func testNoTransactionIsAQuantumSafeMoveYet() {
-        var data = TestsData(networkType: .testnet)
+        let data = TestsData(networkType: .testnet)
         XCTAssertNil(data.pendingTransactionEntity.quantumSafeMoveValue)
     }
 
