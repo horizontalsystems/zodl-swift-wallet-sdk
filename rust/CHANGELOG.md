@@ -1177,8 +1177,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
 - `libzcashlc` builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), with `zodl-slipstream` and `pczt_ledger`
-  built against the same revision. The header is unchanged.
+  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), with `zodl-slipstream`, `pczt_ledger` and
+  the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
+  0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
   3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
   it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold

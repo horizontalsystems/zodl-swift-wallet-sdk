@@ -129,8 +129,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
 - The Rust core builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), and runs `zodl-slipstream` and
-  `pczt_ledger` built against the same revision.
+  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), and runs `zodl-slipstream`, `pczt_ledger`
+  and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0,
+  `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
 - Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
   height 3,590,000 (testnet 4,465,026) pays 1,000 zatoshis per logical action and at least 2,000,
   where it paid 5,000 and at least 10,000; below that height nothing changes. From that height
@@ -216,9 +217,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this release, so this applies only to a network from
   `ZcashNetworkBuilder.regtest(activationHeights:)` or
   `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
-- Coinholder voting refuses a round whose snapshot is on the NU8 consensus branch, with a
-  `VotingError` of kind `.invalidInput`. Mainnet and testnet have no NU8 activation height in
-  this release, so this applies only to a network from
+- Coinholder voting refuses a round whose snapshot is on the NU8 consensus branch:
+  `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` throws `VotingError`
+  with kind `.invalidInput`, as it does for any custom network whose activation heights select a
+  different branch from the voting schedule at the snapshot height. Mainnet and testnet have no NU8
+  activation height in this release, so this applies only to a network from
   `ZcashNetworkBuilder.regtest(activationHeights:)` or
   `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
 

@@ -240,6 +240,7 @@ mod tests {
         NetworkUpgrade::Nu6_2,
         NetworkUpgrade::Nu6_3,
         NetworkUpgrade::Nu7,
+        NetworkUpgrade::Nu8,
     ];
 
     /// The schedule a wallet runs on `base` by default, as the SDK's own
@@ -492,6 +493,35 @@ mod tests {
         for height in [11u64, 1_000] {
             require_branch_agreement(&aligned, network, height)
                 .unwrap_or_else(|e| panic!("NU7 regtest at {height} must agree: {e}"));
+        }
+    }
+
+    /// The SDK gives `zcash_voting` only the base network identity, and that
+    /// identity's schedule has no NU8 height. A custom NU8 height can therefore
+    /// never agree with it, so voting refuses the round at session open.
+    #[test]
+    fn a_custom_nu8_height_is_refused_where_the_voting_schedule_has_none() {
+        let mut params = standard(NetworkType::Regtest);
+        if let crate::NetworkParams::Custom { local, .. } = &mut params {
+            local.nu6_3 = Some(BlockHeight::from_u32(10));
+            local.nu7 = Some(BlockHeight::from_u32(11));
+            local.nu8 = Some(BlockHeight::from_u32(20));
+        } else {
+            panic!("regtest fixture must use a custom schedule");
+        }
+        let network = voting_identity(NetworkType::Regtest);
+
+        for height in [11u64, 19] {
+            require_branch_agreement(&params, network, height)
+                .unwrap_or_else(|e| panic!("NU7 regtest at {height} must agree: {e}"));
+        }
+
+        for height in [20u64, 1_000] {
+            let err = require_branch_agreement(&params, network, height)
+                .expect_err("the voting schedule has no NU8 height");
+            let message = invalid_input_message(&err);
+            assert!(message.contains("Nu8"), "registered branch: {message}");
+            assert!(message.contains("Nu7"), "assumed branch: {message}");
         }
     }
 
