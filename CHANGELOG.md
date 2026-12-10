@@ -195,6 +195,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such an address. An output the wallet already stores that paid such an address no longer
   decodes: `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for its
   transaction, and `getTransactionOutputs(for:)` over several transactions leaves that output out.
+  The first open of a wallet database written by an earlier release, in
+  `prepare(with:walletBirthday:name:keySource:)` on `SDKSynchronizer` and on
+  `SlipstreamSynchronizer`, throws `ZcashError.rustInitDataDb` when an account stored there was
+  imported with a UFVK that holds a `0x04` item.
 - A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
   transparent-only, as a P2PKH address does. A payment of zero zatoshis to it is refused before any
   note is selected, with kind `.invalidPaymentRequest` where it failed with kind

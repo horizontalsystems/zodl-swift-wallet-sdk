@@ -107,6 +107,9 @@ checks of `DerivationTool` return `false`, and `DerivationTool.getAddressMetadat
 `nil`.
 `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for a stored transaction
 that paid such an address, so history code must not assume that a sent transaction has outputs.
+A wallet database written by an earlier release that holds an account imported with a UFVK that
+holds a `0x04` item fails its first open: `prepare(with:walletBirthday:name:keySource:)` throws
+`ZcashError.rustInitDataDb`, so handle that error rather than treat the wallet as prepared.
 
 ## A zero-valued payment to a post-quantum-only unified address fails as an invalid payment request
 

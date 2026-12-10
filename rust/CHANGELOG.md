@@ -1236,6 +1236,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_import_account_ufvk` fail; `zcashlc_propose_transfer`,
   `zcashlc_propose_transfer_from_pools` and `zcashlc_propose_transparent_transfer` fail with kind
   `InvalidRecipient`, and `zcashlc_propose_transfer_from_uri` with kind `InvalidPaymentRequest`.
+  `zcashlc_init_data_database` returns `-1`, with a last error that names the account, when it
+  migrates a database written by an earlier release that holds an account imported with a UFVK
+  that holds a `0x04` item.
 - `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools`,
   `zcashlc_propose_transparent_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
   zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode

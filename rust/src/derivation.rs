@@ -1492,6 +1492,8 @@ mod tests {
 
     /// `zcashlc_get_typecodes_for_unified_address_receivers` reports a post-quantum P2SH
     /// receiver as typecode 0x04, which Swift maps to `ReceiverTypecodes.postQuantumTransparent`.
+    /// The typecodes come in the address's preference order, Orchard before the post-quantum
+    /// receiver, which Swift's `availableReceiverTypecodes()` passes on as their precedence.
     #[test]
     fn typecodes_report_a_pq_p2sh_receiver_as_0x04() {
         let ua_str = testnet_orchard_and_pq_p2sh_address();
@@ -1508,17 +1510,9 @@ mod tests {
         unsafe { zcashlc_free_typecodes(typecodes_ptr, len) };
 
         assert_eq!(
-            typecodes.len(),
-            2,
-            "one typecode per receiver: {typecodes:?}"
-        );
-        assert_eq!(
-            typecodes
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<u32>>(),
-            std::collections::BTreeSet::from([0x03, 0x04]),
-            "Orchard is 0x03 and the post-quantum P2SH receiver is 0x04: {typecodes:?}"
+            typecodes,
+            vec![0x03, 0x04],
+            "Orchard (0x03), then the post-quantum P2SH receiver (0x04)"
         );
     }
 
