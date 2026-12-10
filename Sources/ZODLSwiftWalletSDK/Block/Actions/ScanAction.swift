@@ -124,9 +124,10 @@ extension ScanAction: Action {
 }
 
 private extension ScanAction {
+    /// Whether the Rust layer classified the scan failure as a continuity failure, which it marks by
+    /// starting the message with `SCAN_CONTINUITY_PREFIX` (`rust/src/lib.rs`). Upstream decides which
+    /// failures are continuity failures, so the message text is never matched here.
     func isContinuityError(_ errorMsg: String) -> Bool {
-        errorMsg.contains("The parent hash of proposed block does not correspond to the block hash at height")
-        || errorMsg.contains("Block height discontinuity at height")
-        || errorMsg.contains("note commitment tree size provided by a compact block did not match the expected size at height")
+        errorMsg.hasPrefix("SCAN_CONTINUITY")
     }
 }

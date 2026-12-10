@@ -710,6 +710,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_get_total_transparent_balance` and `zcashlc_get_total_transparent_balance_for_account` need only a
   known chain tip. They no longer fail (returning `-1`) before the wallet's first scan, or while the scan is
   behind the tip.
+- `zcashlc_scan_blocks`'s last error starts with `SCAN_CONTINUITY:` for a continuity failure: a parent-hash
+  mismatch, a block-hash mismatch, a commitment-tree conflict, a height discontinuity or a tree-size mismatch.
+  Other scan failures keep their text.
 - `zcashlc_propose_shielding` fails while the wallet cannot resolve an anchor height, meaning while the scan
   is behind the chain tip, and goes ahead once the scan catches up.
 - `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other

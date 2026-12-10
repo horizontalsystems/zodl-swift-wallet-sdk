@@ -163,7 +163,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   committed, as across the fee reduction, throws `ZcashError.migrationPlanStale`: propose again.
 - `ZcashError.rustScanBlocks` carries new text for a block whose hash differs from the hash the
   wallet recorded at its height, and for a batch of blocks whose note commitment data conflicts
-  with the wallet's note commitment tree. Code matching on those messages must be updated.
+  with the wallet's note commitment tree. Code matching on those messages must be updated. A
+  continuity failure's message now starts with `SCAN_CONTINUITY:`, and `SDKSynchronizer` rewinds on
+  every continuity failure, the block-hash mismatch and the commitment-tree conflict included, as
+  `SlipstreamSynchronizer` does.
 - `UnifiedFullViewingKey(encoding:network:)` and
   `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)` refuse a
   key whose P2SH viewing key item (ZIP 48) holds the same public key twice. The first open of a

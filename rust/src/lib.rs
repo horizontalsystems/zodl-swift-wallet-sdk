@@ -2288,6 +2288,28 @@ pub unsafe extern "C" fn zcashlc_suggest_scan_ranges(
     unwrap_exc_or_null(res)
 }
 
+/// The stable prefix the Swift layer reads as "rewind and rescan" (see `ScanAction`).
+///
+/// Swift cannot classify a scan failure from its text without drifting from upstream, which
+/// already knows which `ScanError` variants are continuity failures, so the classification is
+/// made here and carried at the very start of the message.
+const SCAN_CONTINUITY_PREFIX: &str = "SCAN_CONTINUITY";
+
+/// Builds the error `zcashlc_scan_blocks` reports, marking continuity failures with
+/// [`SCAN_CONTINUITY_PREFIX`].
+fn scan_blocks_error<E: std::fmt::Display, B: std::fmt::Display>(
+    e: zcash_client_backend::data_api::chain::error::Error<E, B>,
+) -> anyhow::Error {
+    use zcash_client_backend::data_api::chain::error::Error as ChainError;
+
+    match e {
+        ChainError::Scan(ref scan_error) if scan_error.is_continuity_error() => {
+            anyhow!("{SCAN_CONTINUITY_PREFIX}: Error while scanning blocks: {e}")
+        }
+        e => anyhow!("Error while scanning blocks: {}", e),
+    }
+}
+
 /// Scans new blocks added to the cache for any transactions received by the tracked
 /// accounts, while checking that they form a valid chan.
 ///
@@ -2350,7 +2372,7 @@ pub unsafe extern "C" fn zcashlc_scan_blocks(
             limit,
         ) {
             Ok(scan_summary) => Ok(ffi::ScanSummary::new(scan_summary)),
-            Err(e) => Err(anyhow!("Error while scanning blocks: {}", e)),
+            Err(e) => Err(scan_blocks_error(e)),
         }
     });
     unwrap_exc_or_null(res)
@@ -7330,6 +7352,83 @@ mod tests {
     use super::*;
     use tracing::Level;
     use zcash_address::unified::{self, Container as _, Encoding as _};
+    use zcash_client_backend::data_api::chain;
+
+    /// Swift rewinds the scan on a continuity failure and surfaces every other scan failure, so
+    /// the prefix that tells them apart must follow upstream's own classification exactly. A
+    /// wallet error is never a continuity failure, whatever its text says.
+    #[test]
+    fn only_continuity_scan_errors_carry_the_continuity_prefix() {
+        use incrementalmerkletree::{Address, Level};
+        use zcash_client_backend::scanning::ScanError;
+
+        let at_height = BlockHeight::from_u32(20);
+        let scan_errors = vec![
+            ScanError::PrevHashMismatch { at_height },
+            ScanError::BlockHashMismatch {
+                at_height,
+                stored: BlockHash([1; 32]),
+                scanned: BlockHash([2; 32]),
+            },
+            ScanError::CommitmentTreeConflict {
+                pool: ShieldedPool::Orchard,
+                at_height,
+                address: Address::from_parts(Level::from(3), 0),
+            },
+            ScanError::BlockHeightDiscontinuity {
+                prev_height: at_height,
+                new_height: BlockHeight::from_u32(22),
+            },
+            ScanError::TreeSizeMismatch {
+                protocol: ShieldedPool::Sapling,
+                at_height,
+                given: 5,
+                computed: 6,
+            },
+            ScanError::TreeSizeUnknown {
+                protocol: ShieldedPool::Orchard,
+                at_height,
+            },
+            ScanError::TreeSizeInvalid {
+                protocol: ShieldedPool::Orchard,
+                at_height,
+            },
+            ScanError::TreeSizeOverflow {
+                protocol: ShieldedPool::Sapling,
+                at_height,
+            },
+            ScanError::EncodingInvalid {
+                at_height,
+                txid: TxId::from_bytes([0; 32]),
+                pool_type: ShieldedPool::Sapling,
+                index: 0,
+            },
+        ];
+
+        let mut continuity_count = 0;
+        for scan_error in scan_errors {
+            let is_continuity = scan_error.is_continuity_error();
+            continuity_count += usize::from(is_continuity);
+            let error = scan_blocks_error(chain::error::Error::<String, String>::Scan(scan_error));
+            let message = error.to_string();
+            assert_eq!(
+                message.starts_with("SCAN_CONTINUITY: "),
+                is_continuity,
+                "unexpected classification of {message}",
+            );
+            assert!(message.contains("Error while scanning blocks: "));
+        }
+        assert_eq!(continuity_count, 5);
+
+        let wallet = scan_blocks_error(chain::error::Error::<String, String>::Wallet(
+            "The parent hash of proposed block does not correspond".to_string(),
+        ));
+        assert!(!wallet.to_string().starts_with(SCAN_CONTINUITY_PREFIX));
+        let source = scan_blocks_error(chain::error::Error::<String, String>::BlockSource(
+            "missing block".to_string(),
+        ));
+        assert!(!source.to_string().starts_with(SCAN_CONTINUITY_PREFIX));
+    }
 
     /// The C callers select the outgoing viewing key policy by number; only the two documented
     /// values are accepted, so a caller asking for an unrecoverable send is never silently given

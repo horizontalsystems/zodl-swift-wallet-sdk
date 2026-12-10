@@ -131,6 +131,61 @@ final class ScanActionTests: ZcashTestCase {
         }
     }
 
+    func testScanAction_RewindsOnAContinuityError() async throws {
+        let blockScannerMock = BlockScannerMock()
+        let loggerMock = LoggerMock()
+
+        loggerMock.debugFileFunctionLineClosure = { _, _, _, _ in }
+        loggerMock.syncFileFunctionLineClosure = { _, _, _, _ in }
+
+        let scanAction = setupAction(blockScannerMock, loggerMock)
+        let syncContext = ActionContextMock.default()
+        syncContext.lastScannedHeight = 1500
+        syncContext.underlyingSyncControlData = SyncControlData(
+            latestBlockHeight: 2000,
+            latestScannedHeight: 1000,
+            firstUnenhancedHeight: nil
+        )
+        syncContext.updateRequestedRewindHeightClosure = { _ in }
+        blockScannerMock.scanBlocksAtDidScanThrowableError = ZcashError.rustScanBlocks(
+            "SCAN_CONTINUITY: Error while scanning blocks: The block at height 20 has hash 0102 but the wallet recorded 0304"
+        )
+
+        let nextContext = try await scanAction.run(with: syncContext) { _ in }
+
+        let acResult = nextContext.checkStateIs(.rewind)
+        XCTAssertTrue(acResult == .true, "Check of state failed with '\(acResult)'")
+        XCTAssertEqual(syncContext.updateRequestedRewindHeightReceivedRequestedRewindHeight, 1490)
+    }
+
+    func testScanAction_RethrowsANonContinuityScanError() async throws {
+        let blockScannerMock = BlockScannerMock()
+        let loggerMock = LoggerMock()
+
+        loggerMock.debugFileFunctionLineClosure = { _, _, _, _ in }
+        loggerMock.syncFileFunctionLineClosure = { _, _, _, _ in }
+
+        let scanAction = setupAction(blockScannerMock, loggerMock)
+        let syncContext = ActionContextMock.default()
+        syncContext.lastScannedHeight = 1500
+        syncContext.underlyingSyncControlData = SyncControlData(
+            latestBlockHeight: 2000,
+            latestScannedHeight: 1000,
+            firstUnenhancedHeight: nil
+        )
+        let message = "Error while scanning blocks: Unable to determine Orchard note commitment tree size at height 20"
+        blockScannerMock.scanBlocksAtDidScanThrowableError = ZcashError.rustScanBlocks(message)
+
+        do {
+            _ = try await scanAction.run(with: syncContext) { _ in }
+            XCTFail("A non-continuity scan error is expected to be rethrown.")
+        } catch ZcashError.rustScanBlocks(let thrownMessage) {
+            XCTAssertEqual(thrownMessage, message)
+        } catch {
+            XCTFail("Unexpected error \(error)")
+        }
+    }
+
     private func setupAction(
         _ blockScannerMock: BlockScannerMock,
         _ loggerMock: LoggerMock,
