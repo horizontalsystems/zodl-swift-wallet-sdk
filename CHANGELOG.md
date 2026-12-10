@@ -135,7 +135,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash `main` at `709c8d91` (`zcash_client_backend` 0.25.0,
+- The Rust core builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), and runs `zodl-slipstream` and
   `pczt_ledger` built against the same revision.
 - Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
@@ -166,7 +166,55 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the wallet's note commitment tree. Code matching on those messages must be updated.
 - `UnifiedFullViewingKey(encoding:network:)` and
   `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)` refuse a
-  key whose P2SH viewing key item (ZIP 48) holds the same public key twice.
+  key whose P2SH viewing key item (ZIP 48) holds the same public key twice. The first open of a
+  wallet database written by an earlier release, in `prepare(with:walletBirthday:name:keySource:)`
+  on `SDKSynchronizer` and on `SlipstreamSynchronizer`, throws `ZcashError.rustInitDataDb` when an
+  account stored there has such a UFVK.
+- Unified addresses, unified viewing keys and ZIP 321 payment URIs that hold an item of typecode
+  `0x04` (post-quantum transparent, `.postQuantumTransparent`) are decoded under the rules of
+  ZIP 273; before, the item was accepted as unknown. These are now refused:
+  - a unified address or UIVK that holds it beside a P2PKH, P2SH or Sapling item, or that is
+    encoded at ZIP 316 Revision 0;
+  - a Revision 2 unified address that holds it under the shielded-only prefix (`zu`, `zutest`);
+  - a `0x04` item that is not a well-formed post-quantum receiver;
+  - any UFVK that holds it.
+
+  For such a string `UnifiedAddress(encoding:network:)` throws
+  `ZcashError.unifiedAddressInvalidInput`, `Recipient(_:network:)` throws
+  `ZcashError.recipientInvalidInput`, `DerivationTool.isValidUnifiedAddress(_:)` returns `false`
+  and `DerivationTool.getAddressMetadata(_:)` returns `nil`.
+  `UnifiedIncomingViewingKey(encoding:network:)` throws
+  `ZcashError.unifiedIncomingViewingKeyInvalidInput` and
+  `DerivationTool.isValidUnifiedIncomingViewingKey(_:)` returns `false`.
+  `UnifiedFullViewingKey(encoding:network:)` throws `ZcashError.unifiedFullViewingKeyInvalidInput`,
+  `DerivationTool.isValidUnifiedFullViewingKey(_:)` returns `false`,
+  `DerivationTool.deriveUnifiedAddressFrom(ufvk:)` throws `ZcashError.rustDeriveAddressFromUfvk` and
+  `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)` throws
+  `ZcashError.rustImportAccountUfvk`. `proposefulfillingPaymentURI(_:accountUUID:)` throws
+  `ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest` for a URI that pays
+  such an address. An output the wallet already stores that paid such an address no longer
+  decodes: `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for its
+  transaction, and `getTransactionOutputs(for:)` over several transactions leaves that output out.
+- A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
+  transparent-only, as a P2PKH address does. A payment of zero zatoshis to it is refused before any
+  note is selected, with kind `.invalidPaymentRequest` where it failed with kind
+  `.noteSelectionFailed`: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
+  variant throw `ZcashError.rustProposeTransfer`,
+  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
+  `ZcashError.rustProposeTransferFromPools`,
+  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
+  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  throws `ZcashError.rustProposeTransferFromURI`. A payment of any other amount to such an address
+  fails at note selection as before, because the wallet cannot build a post-quantum output yet.
+- From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
+  one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw
+  `ZcashError.rustCreateToAddress` with kind `.builderFailed`, and
+  `createPCZTFromProposal(accountUUID:proposal:)` throws `ZcashError.rustCreatePCZTFromProposal`,
+  for a proposal whose Sapling outputs are worth more than its Sapling spends, such as a payment to
+  a Sapling address funded from Orchard or transparent funds. The proposal itself still succeeds.
+  Mainnet and testnet have no NU8 activation height in this release, so this applies only to a
+  network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+  `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
 
 ## Fixed
 

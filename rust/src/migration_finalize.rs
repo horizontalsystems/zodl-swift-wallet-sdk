@@ -56,6 +56,7 @@ use zcash_client_backend::data_api::locking::LockError;
 use zcash_pool_migration::engine::{
     self, MigrationProver, MigrationState, MigrationTransferId, MigrationTxKind,
 };
+use zcash_pool_migration::pools::crossing::OrchardToIronwood;
 use zcash_pool_migration::wallet::WalletProveError;
 use zcash_protocol::consensus::BlockHeight;
 
@@ -152,7 +153,7 @@ pub(crate) fn prove_due_transaction<C, P, R>(
 ) -> anyhow::Result<Option<engine::ProvedTransaction>>
 where
     C: zcash_protocol::consensus::Parameters,
-    P: MigrationProver,
+    P: MigrationProver<Crossing = OrchardToIronwood>,
     P::Error: ProveErrorClass + std::fmt::Display,
     R: rand::Rng + rand::CryptoRng,
 {

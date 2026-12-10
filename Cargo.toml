@@ -28,8 +28,8 @@ sapling = { package = "sapling-crypto", version = "=0.10.0-pre.0", default-featu
 # The scalar types in the Sapling prover traits, named by `rust/src/sapling_prover.rs`.
 bls12_381 = "0.9"
 jubjub = "0.11"
-transparent = { package = "zcash_transparent", version = "0.12", default-features = false }
-zcash_address = { version = "0.14" }
+transparent = { package = "zcash_transparent", version = "=0.13.0-pre.0", default-features = false }
+zcash_address = { version = "=0.15.0-pre.0" }
 zcash_client_backend = { version = "0.25", features = [
   "lightwalletd-tonic-tls-webpki-roots",
   "orchard",
@@ -40,11 +40,11 @@ zcash_client_backend = { version = "0.25", features = [
 ] }
 zcash_client_sqlite = { version = "0.23", features = ["orchard", "transparent-inputs", "unstable", "serde"] }
 zcash_note_encryption = "0.5.1"
-zcash_primitives = "0.31"
-zcash_proofs = "0.31"
-zcash_protocol = { version = "0.11", features = ["local-consensus"] }
+zcash_primitives = "=0.32.0-pre.0"
+zcash_proofs = "=0.32.0-pre.0"
+zcash_protocol = { version = "=0.12.0-pre.0", features = ["local-consensus"] }
 zcash_pool_migration = { version = "0.2", features = ["wallet"] }
-zcash_script = "0.6"
+zcash_script = "=0.7.0-pre.0"
 zip32 = "0.3"
 pczt = { version = "0.10", features = ["prover", "orchard", "sapling", "signer"] }
 shardtree = "0.8"
@@ -150,7 +150,7 @@ zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"]
 zeroize = "1"
 
 # Used by the pool-migration engine as well as by voting.
-zcash_keys = { version = "0.17", features = ["orchard"] }
+zcash_keys = { version = "=0.18.0-pre.0", features = ["orchard"] }
 incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
@@ -269,35 +269,37 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Unreleased librustzcash: the crates come from zcash/librustzcash `main` at 709c8d91 rather than
+# Unreleased librustzcash: the crates come from zcash/librustzcash `main` at 15e2d9cb rather than
 # a release, because none of the following is released yet: the Arti 0.44 move (#3507), the Arti
 # that zodl-slipstream uses (Arti 0.43's guard sampler returns no guards while the Tor consensus
-# omits its bandwidth-weights line, so Tor never builds a circuit); NU8; the orchard 0.17.0-pre.0
-# and sapling-crypto 0.10.0-pre.0 generation that zodl-slipstream and pczt_ledger are built
-# against; and the `SpendPolicy` API the pool-selection proposals use. Every librustzcash crate in
-# the graph is pinned to the same revision, because they depend on each other by path. Remove this
-# section once a librustzcash release carries all of these.
-equihash = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-pczt = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_client_sqlite = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
-zip321 = { git = "https://github.com/zcash/librustzcash", rev = "709c8d918dc9e4df71c8700e30178a6c78443aa9" }
+# omits its bandwidth-weights line, so Tor never builds a circuit); NU8, with its rules that move no
+# value into the Sapling pool (ZIP 219); the post-quantum P2SH receivers in unified addresses
+# (ZIP 273); the orchard 0.17.0-pre.0 and sapling-crypto 0.10.0-pre.0 generation that
+# zodl-slipstream and pczt_ledger are built against; and the `SpendPolicy` API the pool-selection
+# proposals use. Every librustzcash crate in the graph is pinned to the same revision, because they
+# depend on each other by path. Remove this section once a librustzcash release carries all of
+# these.
+equihash = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+pczt = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_client_sqlite = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
+zip321 = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865dfd14b7b76c5256d70e565afbcc" }
 
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above. Their `feature/nu8` branches
 # are; the crates.io releases (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. Remove
 # these with the librustzcash pins, once releases of both build against a librustzcash release.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "37e84ba7f24ad8470d287b91db8a7e00c8b6100c" }
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "af316f284507fc8467bd695a85be581fe9e3b128" }
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "43cef40682af2c472e3fea991f35ec074cfd7ca1" }
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "8b2b44f57fcae0b79947c99bcdf8609755804812" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

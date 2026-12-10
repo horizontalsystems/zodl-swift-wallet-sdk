@@ -26,7 +26,7 @@ use zcash_client_sqlite::{
         db::{TestDb, TestDbFactory},
     },
 };
-use zcash_keys::address::{Address, UnifiedAddress};
+use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
 use zcash_primitives::block::BlockHash;
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
 
@@ -143,7 +143,10 @@ fn transparent_wallet() -> (TestWallet, OutPoint) {
         .get_last_generated_address_matching(account, UnifiedAddressRequest::AllAvailableKeys)
         .unwrap()
         .expect("the account has an address");
-    let receiver = *address.transparent().expect("a transparent receiver");
+    let receiver = *address
+        .transparent()
+        .and_then(TransparentReceiver::legacy)
+        .expect("a transparent receiver");
     let outpoint = OutPoint::new([1; 32], 0);
     let utxo = WalletTransparentOutput::from_parts(
         outpoint.clone(),

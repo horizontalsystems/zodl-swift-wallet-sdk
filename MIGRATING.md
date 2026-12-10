@@ -69,6 +69,127 @@ Add the `.postQuantumTransparent` case to every exhaustive `switch`. A `switch` 
 case compiles unchanged, but must handle `.postQuantumTransparent` explicitly if it treated `.unknown(4)`
 in a special way.
 
+## Unified addresses and viewing keys with a post-quantum item are checked under ZIP 273
+
+An item of typecode `0x04` in a unified address, UIVK, UFVK or payment URI was accepted as an
+unknown item. It is now decoded under the rules of ZIP 273, so a string that breaks them is refused
+where it was accepted before: a unified address or UIVK that holds the item beside a P2PKH, P2SH or
+Sapling item or at ZIP 316 Revision 0, a Revision 2 unified address that holds it under the `zu`
+prefix, a malformed `0x04` item, and any UFVK that holds it. Code that stored such a string, in an
+address book or as an imported key, finds that it no longer validates.
+
+Before:
+
+```swift
+// A stored address that holds a 0x04 item beside a P2PKH receiver.
+let address = try UnifiedAddress(encoding: storedAddress, network: .mainnet)
+```
+
+After:
+
+```swift
+do {
+    let address = try UnifiedAddress(encoding: storedAddress, network: .mainnet)
+    // Use the address as before.
+} catch ZcashError.unifiedAddressInvalidInput {
+    // The address breaks the rules of ZIP 273: ask the recipient for a new one.
+}
+```
+
+The same applies to `Recipient(_:network:)` (`ZcashError.recipientInvalidInput`),
+`UnifiedIncomingViewingKey(encoding:network:)` (`ZcashError.unifiedIncomingViewingKeyInvalidInput`),
+`UnifiedFullViewingKey(encoding:network:)` (`ZcashError.unifiedFullViewingKeyInvalidInput`),
+`DerivationTool.deriveUnifiedAddressFrom(ufvk:)` (`ZcashError.rustDeriveAddressFromUfvk`),
+`importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)`
+(`ZcashError.rustImportAccountUfvk`) and `proposefulfillingPaymentURI(_:accountUUID:)`
+(`ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest`). The `isValid…`
+checks of `DerivationTool` return `false`, and `DerivationTool.getAddressMetadata(_:)` returns
+`nil`.
+`getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for a stored transaction
+that paid such an address, so history code must not assume that a sent transaction has outputs.
+
+## A zero-valued payment to a post-quantum-only unified address fails as an invalid payment request
+
+A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
+transparent-only. A payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`, before
+any note is selected, where it failed with kind `.noteSelectionFailed`. A payment of any other
+amount to such an address still fails with kind `.noteSelectionFailed`.
+
+Before:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposeTransfer(
+        accountUUID: account,
+        recipient: recipient,
+        amount: Zatoshi(0),
+        memo: nil
+    )
+} catch ZcashError.rustProposeTransfer(let report) where report.kind == .noteSelectionFailed {
+    showRecipientNotSupported()
+}
+```
+
+After:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposeTransfer(
+        accountUUID: account,
+        recipient: recipient,
+        amount: Zatoshi(0),
+        memo: nil
+    )
+} catch ZcashError.rustProposeTransfer(let report) where report.kind == .noteSelectionFailed {
+    showRecipientNotSupported()
+} catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidPaymentRequest {
+    showZeroAmountNotAllowed()
+}
+```
+
+`proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
+(`ZcashError.rustProposeTransferFromPools`),
+`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
+(`ZcashError.rustProposeTransparentTransfer`) and `proposefulfillingPaymentURI(_:accountUUID:)`
+(`ZcashError.rustProposeTransferFromURI`) change the same way.
+
+## From NU8, no transaction moves value into the Sapling pool
+
+From NU8 activation (ZIP 219), creating a transaction whose Sapling outputs are worth more than its
+Sapling spends fails, although the proposal for it succeeds: for example, a payment to a Sapling
+address funded from Orchard or transparent funds. Mainnet and testnet have no NU8 activation height
+in this release, so only a network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+`ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set is
+affected.
+
+Before:
+
+```swift
+// Built and submitted the payment to a Sapling address.
+let results = try await synchronizer.createProposedTransactions(
+    proposal: proposal,
+    spendingKey: spendingKey
+)
+```
+
+After:
+
+```swift
+do {
+    let results = try await synchronizer.createProposedTransactions(
+        proposal: proposal,
+        spendingKey: spendingKey
+    )
+    // Read the results as before.
+} catch ZcashError.rustCreateToAddress(let report) where report.kind == .builderFailed {
+    // From NU8 a Sapling address cannot be paid from Orchard or transparent funds: ask the
+    // recipient for a unified address.
+}
+```
+
+`createPCZTFromProposal(accountUUID:proposal:)` throws `ZcashError.rustCreatePCZTFromProposal` in
+the same case.
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now

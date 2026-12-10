@@ -1190,7 +1190,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `709c8d91` (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), with `zodl-slipstream` and `pczt_ledger`
   built against the same revision. The header is unchanged.
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
@@ -1221,7 +1221,31 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails with `MIGRATION_PLAN_STALE`.
 - A unified full viewing key whose P2SH viewing key item (ZIP 48) holds the same public key twice
   no longer decodes, so `zcashlc_import_account_ufvk` and the other functions that take a UFVK
-  refuse it.
+  refuse it. `zcashlc_init_data_database` returns `-1`, with a last error that names the account,
+  when it migrates a database written by an earlier release that holds an account with such a UFVK.
+- Every function that decodes a unified address, UIVK, UFVK or ZIP 321 payment URI decodes an item
+  of typecode `0x04` (post-quantum transparent) under the rules of ZIP 273, where it accepted the
+  item as unknown. It refuses a unified address or UIVK that holds the item beside a P2PKH, P2SH or
+  Sapling item, or at ZIP 316 Revision 0; a Revision 2 unified address that holds it under the
+  shielded-only prefix (`zu`, `zutest`); a `0x04` item that is not a well-formed post-quantum
+  receiver; and any UFVK that holds it. Among them, `zcashlc_get_address_metadata`,
+  `zcashlc_is_valid_unified_incoming_viewing_key` and `zcashlc_is_valid_unified_full_viewing_key`
+  return `false`; `zcashlc_get_typecodes_for_unified_address_receivers`,
+  `zcashlc_get_transparent_receiver_for_unified_address`,
+  `zcashlc_get_sapling_receiver_for_unified_address`, `zcashlc_derive_address_from_ufvk` and
+  `zcashlc_import_account_ufvk` fail; `zcashlc_propose_transfer`,
+  `zcashlc_propose_transfer_from_pools` and `zcashlc_propose_transparent_transfer` fail with kind
+  `InvalidRecipient`, and `zcashlc_propose_transfer_from_uri` with kind `InvalidPaymentRequest`.
+- `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools`,
+  `zcashlc_propose_transparent_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
+  zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
+  `0x04`) as a zero-valued transparent output, with kind `InvalidPaymentRequest`, where they failed
+  with kind `NoteSelectionFailed`. A payment of any other amount to such an address still fails with
+  kind `NoteSelectionFailed`.
+- From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
+  `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
+  than its Sapling spends (ZIP 219). Mainnet and testnet have no NU8 activation height in this
+  release; only a network set with `zcashlc_set_custom_network` and an NU8 height has one.
 
 ### Removed
 

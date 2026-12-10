@@ -22,8 +22,9 @@ use zcash_client_backend::{
         UnifiedSpendingKey,
     },
 };
-use zcash_keys::constants::{
-    hrp_sapling_extended_full_viewing_key, hrp_sapling_extended_spending_key,
+use zcash_keys::{
+    address::TransparentReceiver,
+    constants::{hrp_sapling_extended_full_viewing_key, hrp_sapling_extended_spending_key},
 };
 use zcash_protocol::consensus::{NetworkConstants, NetworkType, Parameters};
 use zip32::{ChainCode, ChildIndex, DiversifierIndex, arbitrary, registered::PathElement};
@@ -207,6 +208,7 @@ pub unsafe extern "C" fn zcashlc_get_typecodes_for_unified_address_receivers(
                 unified::Receiver::P2sh(_) => unified::Typecode::P2SH,
                 unified::Receiver::Sapling(_) => unified::Typecode::SAPLING,
                 unified::Receiver::Orchard(_) => unified::Typecode::ORCHARD,
+                unified::Receiver::PqP2sh(_) => unified::Typecode::PQ_P2SH,
                 unified::Receiver::Unknown { typecode, .. } => {
                     unified::Typecode::Data(unified::DataTypecode::Unknown(typecode))
                 }
@@ -609,7 +611,9 @@ pub unsafe extern "C" fn zcashlc_get_transparent_receiver_for_unified_address(
             Err(e) => return Err(anyhow!("Invalid Zcash address: {}", e)),
         }?;
 
-        if let Some(taddr) = ua.0.transparent() {
+        // A post-quantum P2SH receiver (ZIP 273) is not a P2PKH or P2SH address, so an address
+        // whose transparent receiver is post-quantum fails as an address without one does.
+        if let Some(taddr) = ua.0.transparent().and_then(TransparentReceiver::legacy) {
             let taddr = match taddr {
                 TransparentAddress::PublicKeyHash(data) => {
                     ZcashAddress::from_transparent_p2pkh(network, *data)
@@ -1169,6 +1173,7 @@ mod tests {
         // would not do: revision 0 accepts a transparent receiver next to an unknown data item.
         let receiver_item = match ua
             .transparent()
+            .and_then(TransparentReceiver::legacy)
             .expect("the fixture address has a transparent receiver")
         {
             TransparentAddress::PublicKeyHash(data) => unified::Receiver::P2pkh(*data),
@@ -1211,6 +1216,7 @@ mod tests {
             .expect("an address derives");
         let receiver_item = match ua
             .transparent()
+            .and_then(TransparentReceiver::legacy)
             .expect("the fixture address has a transparent receiver")
         {
             TransparentAddress::PublicKeyHash(data) => unified::Receiver::P2pkh(*data),
@@ -1358,6 +1364,7 @@ mod tests {
             .to_bytes();
         let transparent_item = match ua
             .transparent()
+            .and_then(TransparentReceiver::legacy)
             .expect("the fixture address has a transparent receiver")
         {
             TransparentAddress::PublicKeyHash(data) => unified::Receiver::P2pkh(*data),
@@ -1421,6 +1428,112 @@ mod tests {
             with_expiry_str,
             "a UFVK with expiry metadata must encode at revision 2"
         );
+    }
+
+    /// The Orchard receiver of a seed-derived testnet key's default address.
+    fn testnet_orchard_receiver() -> unified::Receiver {
+        let usk = UnifiedSpendingKey::from_seed(&TEST_NETWORK, &[7u8; 32], zip32::AccountId::ZERO)
+            .expect("a spending key derives");
+        let (ua, _) = usk
+            .to_unified_full_viewing_key()
+            .default_address(UnifiedAddressRequest::AllAvailableKeys)
+            .expect("an address derives");
+        unified::Receiver::Orchard(
+            ua.orchard()
+                .expect("the fixture address has an orchard receiver")
+                .to_raw_address_bytes(),
+        )
+    }
+
+    /// Encodes a testnet revision 2 unified address holding `receivers`.
+    fn testnet_revision_2_address(receivers: Vec<unified::Receiver>) -> String {
+        unified::Address::try_from_items(
+            unified::Revision::R2,
+            receivers.into_iter().map(unified::Uitem::Data).collect(),
+        )
+        .expect("the receivers are valid together at revision 2")
+        .encode(&TEST_NETWORK.network_type())
+    }
+
+    /// A testnet revision 2 unified address whose only transparent receiver is a post-quantum
+    /// P2SH receiver (ZIP 273), beside an Orchard receiver. ZIP 273 allows no P2PKH, P2SH or
+    /// Sapling receiver beside it.
+    fn testnet_orchard_and_pq_p2sh_address() -> String {
+        testnet_revision_2_address(vec![
+            testnet_orchard_receiver(),
+            unified::Receiver::PqP2sh(unified::PqP2shReceiver::from_parts(
+                unified::PqScheme::BONSAI,
+                [0x5A; 32],
+            )),
+        ])
+    }
+
+    /// Calls `zcashlc_get_transparent_receiver_for_unified_address`, requires it to fail, and
+    /// returns the last error's text (what Swift's `lastErrorMessage` reads) and its report.
+    fn transparent_receiver_error(ua_str: &str) -> (String, (u32, String)) {
+        ffi_helpers::error_handling::clear_last_error();
+        let ua_c = CString::new(ua_str).unwrap();
+
+        let taddr_ptr =
+            unsafe { zcashlc_get_transparent_receiver_for_unified_address(ua_c.as_ptr()) };
+        if !taddr_ptr.is_null() {
+            let taddr = unsafe { CStr::from_ptr(taddr_ptr) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { crate::zcashlc_string_free(taddr_ptr) };
+            panic!("{ua_str} must have no legacy transparent receiver, got {taddr}");
+        }
+
+        let text = ffi_helpers::error_handling::error_message().expect("a last error must be set");
+        let (kind, message, _, _) =
+            crate::error_report::tests::take_report().expect("a last error must be set");
+        (text, (kind, message))
+    }
+
+    /// `zcashlc_get_typecodes_for_unified_address_receivers` reports a post-quantum P2SH
+    /// receiver as typecode 0x04, which Swift maps to `ReceiverTypecodes.postQuantumTransparent`.
+    #[test]
+    fn typecodes_report_a_pq_p2sh_receiver_as_0x04() {
+        let ua_str = testnet_orchard_and_pq_p2sh_address();
+        let ua_c = CString::new(ua_str.as_str()).unwrap();
+        let mut len = 0usize;
+
+        let typecodes_ptr =
+            unsafe { zcashlc_get_typecodes_for_unified_address_receivers(ua_c.as_ptr(), &mut len) };
+        assert!(
+            !typecodes_ptr.is_null(),
+            "the FFI call must succeed for {ua_str}"
+        );
+        let typecodes = unsafe { slice::from_raw_parts(typecodes_ptr, len) }.to_vec();
+        unsafe { zcashlc_free_typecodes(typecodes_ptr, len) };
+
+        assert_eq!(
+            typecodes.len(),
+            2,
+            "one typecode per receiver: {typecodes:?}"
+        );
+        assert_eq!(
+            typecodes
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<u32>>(),
+            std::collections::BTreeSet::from([0x03, 0x04]),
+            "Orchard is 0x03 and the post-quantum P2SH receiver is 0x04: {typecodes:?}"
+        );
+    }
+
+    /// A unified address whose only transparent receiver is a post-quantum P2SH receiver has no
+    /// P2PKH or P2SH address to give. The FFI fails exactly as it does for an address with no
+    /// transparent receiver at all.
+    #[test]
+    fn a_pq_only_unified_address_has_no_legacy_transparent_receiver() {
+        let pq_ua_str = testnet_orchard_and_pq_p2sh_address();
+        let orchard_only_ua_str = testnet_revision_2_address(vec![testnet_orchard_receiver()]);
+
+        let pq_error = transparent_receiver_error(&pq_ua_str);
+        let orchard_only_error = transparent_receiver_error(&orchard_only_ua_str);
+
+        assert_eq!(pq_error, orchard_only_error);
     }
 
     /// A mainnet UFVK with a P2SH viewing-key item and an Orchard item: the first vector with a

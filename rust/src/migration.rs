@@ -2835,7 +2835,7 @@ fn remaining_orchard(ctx: &mut CallCtx) -> anyhow::Result<Zatoshis> {
     let backend = account_migration(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
     use zcash_pool_migration::engine::MigrationBackend;
     let values = backend
-        .spendable_orchard_note_values()
+        .spendable_source_note_values()
         .map_err(|e| anyhow!("reading the account's spendable Orchard notes failed: {e}"))?;
     values
         .into_iter()
@@ -7075,12 +7075,12 @@ mod tests {
 
         // The adapter's index space as the ENGINE addresses it: one entry per selected note, in
         // selection order, each read through BOTH public accessors — the value from
-        // `spendable_orchard_note_values` and the note itself from `resolve_wallet_note(i)`,
+        // `spendable_source_note_values` and the note itself from `resolve_wallet_note(i)`,
         // asserted to agree. That agreement is the index-space stability the engine's
         // `PrepInput::Wallet { index }` depends on.
         let snapshot = |backend: &AccountMigration<'_>| -> Vec<(u64, [u8; 32])> {
             let values = backend
-                .spendable_orchard_note_values()
+                .spendable_source_note_values()
                 .expect("selection must succeed");
             values
                 .iter()
@@ -10000,6 +10000,7 @@ mod tests {
     // ----- prove dispatch (kind routing + transient/hard error mapping) -----
 
     use zcash_pool_migration::engine::MigrationProver;
+    use zcash_pool_migration::pools::crossing::OrchardToIronwood;
     use zcash_pool_migration::wallet::WalletProveError;
     use zcash_protocol::consensus::BranchId;
 
@@ -10022,6 +10023,7 @@ mod tests {
 
     impl MigrationProver for RecordingProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10064,6 +10066,7 @@ mod tests {
 
     impl MigrationProver for FailingProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10113,7 +10116,7 @@ mod tests {
         preparation_anchor: Option<BlockHeight>,
     ) -> anyhow::Result<Option<()>>
     where
-        P: MigrationProver,
+        P: MigrationProver<Crossing = OrchardToIronwood>,
         P::Error: migration_finalize::ProveErrorClass + std::fmt::Display,
     {
         // The proof comes out as a value now (nothing says `Proved` until it is consumed); these
@@ -10156,6 +10159,7 @@ mod tests {
 
     impl MigrationProver for FirstFailsProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10574,7 +10578,7 @@ mod tests {
         id: MigrationTransferId,
     ) -> anyhow::Result<bool>
     where
-        P: MigrationProver,
+        P: MigrationProver<Crossing = OrchardToIronwood>,
         P::Error: ProveErrorClass + std::fmt::Display,
     {
         let tx_state = state
