@@ -116,7 +116,11 @@ holds a `0x04` item fails its first open: `prepare(with:walletBirthday:name:keyS
 A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
 transparent-only. A payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`, before
 any note is selected, where it failed with kind `.noteSelectionFailed`. A payment of any other
-amount to such an address still fails with kind `.noteSelectionFailed`.
+amount to such an address, through `proposeTransfer(accountUUID:recipient:amount:memo:)` or the
+other methods named below, still fails with kind `.noteSelectionFailed`.
+`proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant still throw
+`ZcashError.rustProposalUnsupportedAddress` for such an address, as before, and so does
+`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`.
 
 Before:
 

@@ -1243,8 +1243,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_propose_transparent_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
   zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
   `0x04`) as a zero-valued transparent output, with kind `InvalidPaymentRequest`, where they failed
-  with kind `NoteSelectionFailed`. A payment of any other amount to such an address still fails with
-  kind `NoteSelectionFailed`.
+  with kind `NoteSelectionFailed`. A payment of any other amount through these functions still
+  fails with kind `NoteSelectionFailed`.
 - From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
   `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
   than its Sapling spends (ZIP 219). Mainnet and testnet have no NU8 activation height in this

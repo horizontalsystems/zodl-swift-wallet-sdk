@@ -3,14 +3,17 @@
 //! The wallet tests run against `zcash_client_backend`'s synthetic test wallet, so every
 //! category a real wallet can reach is produced by a real proposal: insufficient funds, a memo
 //! for a transparent or TEX recipient, a wallet that has not scanned, and a send-max of more
-//! notes than fit in a block. A recipient with no payable receiver cannot be produced that way
-//! (with the `orchard` feature enabled every unified address has one), so that category, and the
-//! alternative forms the others can take, are covered with constructed errors.
+//! notes than fit in a block. A unified address whose only receiver is post-quantum is refused
+//! by a real proposal too, since [`super::propose`] refuses it itself. Upstream's own refusal of
+//! a recipient with no payable receiver cannot be produced that way (with the `orchard` feature
+//! enabled it can pay every other unified address), so that form, and the alternative forms the
+//! other categories can take, are covered with constructed errors.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use transparent::address::TransparentAddress;
+use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{
     Account as _,
     testing::{AddressType, FakeCompactOutput, TestBuilder, TestState},
@@ -141,6 +144,20 @@ fn transparent_recipient(st: &TestWallet) -> ZcashAddress {
 /// A ZIP 320 (TEX) address that belongs to nobody in the test wallet.
 fn tex_recipient(st: &TestWallet) -> ZcashAddress {
     Address::Tex(OUTSIDE_TRANSPARENT).to_zcash_address(st.network())
+}
+
+/// A revision 2 unified address whose only receiver is a post-quantum P2SH receiver (ZIP 273),
+/// decoded from its encoding as the FFI decodes a recipient.
+fn post_quantum_only_recipient(st: &TestWallet) -> ZcashAddress {
+    let ua = unified::Address::try_from_items(
+        unified::Revision::R2,
+        vec![unified::Uitem::Data(unified::Receiver::PqP2sh(
+            unified::PqP2shReceiver::from_parts(unified::PqScheme::BONSAI, [0x5A; 32]),
+        ))],
+    )
+    .expect("a post-quantum P2SH receiver alone is valid at revision 2");
+    let encoded = ua.encode(&st.network().network_type());
+    crate::pool_selection::recipient(&encoded, CONTEXT).expect("the address decodes")
 }
 
 fn memo() -> Option<MemoBytes> {
@@ -292,6 +309,38 @@ fn a_memo_to_a_tex_recipient_is_rejected() {
 
     assert_eq!(e.kind(), ErrorKind::TransparentMemo);
     assert_redacted(&e, &[&encoded, "gift"]);
+}
+
+/// A unified address whose only receiver is post-quantum is refused when the send-max is
+/// proposed, exactly as any other recipient with no receiver this wallet can pay, whichever
+/// pools the send-max spends from.
+#[test]
+fn a_post_quantum_only_recipient_is_unsupported() {
+    let mut st = funded_wallet();
+    let recipient = post_quantum_only_recipient(&st);
+    let encoded = recipient.encode();
+    let Address::Unified(ua) = Address::try_from_zcash_address(st.network(), recipient.clone())
+        .expect("decodes the test address")
+    else {
+        unreachable!("the test recipient is a unified address");
+    };
+    let unpayable: BackendError =
+        DataApiError::NoteSelection(GreedyInputSelectorError::UnsupportedAddress(ua));
+    let expected = classify(CONTEXT, &unpayable);
+
+    let all_pools = user_send_max(recipient.clone(), None);
+    let orchard_only = SendMaxRequest {
+        pools: &[ShieldedPool::Orchard],
+        ..user_send_max(recipient, None)
+    };
+    for request in [all_pools, orchard_only] {
+        let pools = request.pools;
+        let e = refusal(&mut st, request);
+
+        assert_eq!(e.kind(), ErrorKind::NoSupportedReceivers, "{pools:?}");
+        assert_eq!(e.to_string(), expected.to_string(), "{pools:?}");
+        assert_redacted(&e, &[&encoded]);
+    }
 }
 
 #[test]

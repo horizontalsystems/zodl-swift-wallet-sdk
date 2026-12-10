@@ -208,8 +208,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.rustProposeTransferFromPools`,
   `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
   `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
-  throws `ZcashError.rustProposeTransferFromURI`. A payment of any other amount to such an address
-  fails at note selection as before, because the wallet cannot build a post-quantum output yet.
+  throws `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these
+  methods fails at note selection as before, because the wallet cannot build a post-quantum output
+  yet.
 - From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
   one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw
   `ZcashError.rustCreateToAddress` with kind `.builderFailed`, and
