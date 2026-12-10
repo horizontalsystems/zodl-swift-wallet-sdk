@@ -713,8 +713,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_scan_blocks`'s last error starts with `SCAN_CONTINUITY:` for a continuity failure: a parent-hash
   mismatch, a block-hash mismatch, a commitment-tree conflict, a height discontinuity or a tree-size mismatch.
   Other scan failures keep their text.
-- `zcashlc_propose_shielding` fails while the wallet cannot resolve an anchor height, meaning while the scan
-  is behind the chain tip, and goes ahead once the scan catches up.
+- `zcashlc_propose_shielding` fails when there are funds to shield while the scan is behind the chain tip,
+  and goes ahead once the scan catches up. A call with nothing to shield still returns no proposal.
 - `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
   heights, a negative value means "not activated on this network". Existing callers must pass `-1` to keep
   their behavior.

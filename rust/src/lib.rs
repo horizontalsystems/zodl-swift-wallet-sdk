@@ -3614,23 +3614,18 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
 
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
+        // The target is the block after the chain tip, which includes unconfirmed funds. It needs
+        // no anchor, so a call with nothing to shield returns no proposal while the scan trails the
+        // tip. Upstream `propose_shielding` still refuses when there are funds to shield.
+        let target_height = transparent_target_height(&db_data)?;
         let account_receivers = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))
-            .and_then(|opt| {
-                opt.map(|(target, _)| target) // Include unconfirmed funds.
-                    .ok_or_else(|| anyhow!("height not available; scan required."))
-            })
-            .and_then(|target_height| {
-                db_data
-                    .get_transparent_balances(account_uuid, target_height, confirmations_policy)
-                    .map_err(|e| {
-                        anyhow!(
-                            "Error while fetching transparent balances for {:?}: {}",
-                            account_uuid,
-                            e,
-                        )
-                    })
+            .get_transparent_balances(account_uuid, target_height, confirmations_policy)
+            .map_err(|e| {
+                anyhow!(
+                    "Error while fetching transparent balances for {:?}: {}",
+                    account_uuid,
+                    e,
+                )
             })?;
 
         // If a specific address is specified, or balance only exists for one address, select the
