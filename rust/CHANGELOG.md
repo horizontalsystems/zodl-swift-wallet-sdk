@@ -706,6 +706,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the wallet cannot resolve an anchor height yet (before its first scan, or while the scan is behind the
   chain tip), and proves the rest of the batch. The row is skipped and no error is set; it used to fail
   with the last error set.
+- `zcashlc_get_verified_transparent_balance`, `zcashlc_get_verified_transparent_balance_for_account`,
+  `zcashlc_get_total_transparent_balance` and `zcashlc_get_total_transparent_balance_for_account` need only a
+  known chain tip. They no longer fail (returning `-1`) before the wallet's first scan, or while the scan is
+  behind the tip.
+- `zcashlc_propose_shielding` fails while the wallet cannot resolve an anchor height, meaning while the scan
+  is behind the chain tip, and goes ahead once the scan catches up.
 - `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
   heights, a negative value means "not activated on this network". Existing callers must pass `-1` to keep
   their behavior.

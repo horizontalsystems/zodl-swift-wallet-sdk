@@ -93,6 +93,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call while the wallet cannot resolve an anchor height yet (before its first scan, or while the scan is
   behind the chain tip), and proves the rest of the batch; it used to throw
   `ZcashError.rustMigrationProveTransactions`.
+- `proposeShielding` throws `ZcashError.rustShieldFunds` while the wallet cannot resolve an anchor height,
+  meaning while the scan is behind the chain tip, and goes ahead once the scan catches up.
 - `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen
   pools and the draft Quantum Safe API as `@_spi(QuantumSafe)` requirements with default
   implementations. A type that conforms to one of these protocols in a file that imports the SDK

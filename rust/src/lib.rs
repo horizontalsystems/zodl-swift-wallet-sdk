@@ -136,6 +136,8 @@ mod tor;
 use tor::startup::*;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod transparent_balance_tests;
 mod voting;
 mod zip317;
 
@@ -1478,6 +1480,23 @@ pub unsafe extern "C" fn zcashlc_list_transparent_receivers(
     unwrap_exc_or_null(res)
 }
 
+/// The height a transparent balance is read at: the block after the chain tip.
+///
+/// The wallet's `get_target_and_anchor_heights` also resolves an anchor, and returns nothing until
+/// every block from the newest checkpoint up to the policy depth is scanned. A balance never uses
+/// the anchor, so asking for it would fail every read while the scan trails the tip, which is the
+/// everyday case. This takes the same chain tip plus one that the wallet uses for its target.
+fn transparent_target_height<DbT>(db: &DbT) -> anyhow::Result<wallet::TargetHeight>
+where
+    DbT: WalletRead,
+    DbT::Error: std::fmt::Display,
+{
+    db.chain_height()
+        .map_err(|e| anyhow!("Error while fetching chain height: {}", e))?
+        .map(|tip| wallet::TargetHeight::from(tip + 1))
+        .context("Target height not available; scan required.")
+}
+
 /// Returns the verified transparent balance for `address`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
 ///
@@ -1505,10 +1524,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
         let taddr = TransparentAddress::decode(&network, addr)?;
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(confirmations_policy.untrusted())
-            .map_err(|e| anyhow!("Error while fetching target height: {}", e))?
-            .context("Target height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         let utxos = db_data
             .get_spendable_transparent_outputs(
                 &taddr,
@@ -1556,10 +1572,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))?
-            .context("Target height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         // Zashi does not support standalone keys, so we do not request standalone receivers.
         let receivers = db_data
             .get_transparent_receivers(account_uuid, true, false)
@@ -1622,10 +1635,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
         let taddr = TransparentAddress::decode(&network, addr)?;
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching target height: {}", e))?
-            .context("Target height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         let amount = db_data
             .get_spendable_transparent_outputs(
                 &taddr,
@@ -1671,10 +1681,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))?
-            .context("height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         let confirmations_policy =
             wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true);
         let balances = db_data
