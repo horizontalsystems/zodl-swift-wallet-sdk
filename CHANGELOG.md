@@ -190,7 +190,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DerivationTool.isValidUnifiedFullViewingKey(_:)` returns `false`,
   `DerivationTool.deriveUnifiedAddressFrom(ufvk:)` throws `ZcashError.rustDeriveAddressFromUfvk` and
   `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)` throws
-  `ZcashError.rustImportAccountUfvk`. `proposefulfillingPaymentURI(_:accountUUID:)` throws
+  `ZcashError.rustImportAccountUfvk`. `proposefulfillingPaymentURI(_:accountUUID:)` and
+  `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
   `ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest` for a URI that pays
   such an address. An output the wallet already stores that paid such an address no longer
   decodes: `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for its
@@ -208,17 +209,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.rustProposeTransferFromPools`,
   `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
   `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
-  throws `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these
-  methods fails at note selection as before, because the wallet cannot build a post-quantum output
-  yet.
+  and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
+  `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these methods
+  fails at note selection as before, because the wallet cannot build a post-quantum output yet.
 - From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
   one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw
   `ZcashError.rustCreateToAddress` with kind `.builderFailed`, and
-  `createPCZTFromProposal(accountUUID:proposal:)` throws `ZcashError.rustCreatePCZTFromProposal`,
-  for a proposal whose Sapling outputs are worth more than its Sapling spends, such as a payment to
-  a Sapling address funded from Orchard or transparent funds. The proposal itself still succeeds.
-  Mainnet and testnet have no NU8 activation height in this release, so this applies only to a
-  network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+  `createPCZTFromProposal(accountUUID:proposal:)` and
+  `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
+  `ZcashError.rustCreatePCZTFromProposal`, for a proposal whose Sapling outputs are worth more than
+  its Sapling spends, such as a payment to a Sapling address funded from Orchard or transparent
+  funds. The proposal itself still succeeds. Mainnet and testnet have no NU8 activation height in
+  this release, so this applies only to a network from
+  `ZcashNetworkBuilder.regtest(activationHeights:)` or
   `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
 
 ## Fixed

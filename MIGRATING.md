@@ -101,10 +101,10 @@ The same applies to `Recipient(_:network:)` (`ZcashError.recipientInvalidInput`)
 `UnifiedFullViewingKey(encoding:network:)` (`ZcashError.unifiedFullViewingKeyInvalidInput`),
 `DerivationTool.deriveUnifiedAddressFrom(ufvk:)` (`ZcashError.rustDeriveAddressFromUfvk`),
 `importAccount(ufvk:seedFingerprint:zip32AccountIndex:purpose:name:keySource:birthday:)`
-(`ZcashError.rustImportAccountUfvk`) and `proposefulfillingPaymentURI(_:accountUUID:)`
-(`ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest`). The `isValid…`
-checks of `DerivationTool` return `false`, and `DerivationTool.getAddressMetadata(_:)` returns
-`nil`.
+(`ZcashError.rustImportAccountUfvk`), and `proposefulfillingPaymentURI(_:accountUUID:)` and
+`proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` (`ZcashError.rustProposeTransferFromURI`
+with kind `.invalidPaymentRequest`). The `isValid…` checks of `DerivationTool` return `false`, and
+`DerivationTool.getAddressMetadata(_:)` returns `nil`.
 `getTransactionOutputs(for:)` and `getRecipients(for:)` return no entries for a stored transaction
 that paid such an address, so history code must not assume that a sent transaction has outputs.
 A wallet database written by an earlier release that holds an account imported with a UFVK that
@@ -157,7 +157,8 @@ do {
 `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
 (`ZcashError.rustProposeTransferFromPools`),
 `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
-(`ZcashError.rustProposeTransparentTransfer`) and `proposefulfillingPaymentURI(_:accountUUID:)`
+(`ZcashError.rustProposeTransparentTransfer`), and `proposefulfillingPaymentURI(_:accountUUID:)`
+and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
 (`ZcashError.rustProposeTransferFromURI`) change the same way.
 
 ## From NU8, no transaction moves value into the Sapling pool
@@ -194,8 +195,9 @@ do {
 }
 ```
 
-`createPCZTFromProposal(accountUUID:proposal:)` throws `ZcashError.rustCreatePCZTFromProposal` in
-the same case.
+`createPCZTFromProposal(accountUUID:proposal:)` and
+`createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
+`ZcashError.rustCreatePCZTFromProposal` in the same case.
 
 ## ARM64-only platform support
 
