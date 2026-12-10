@@ -14,7 +14,7 @@ public enum QuantumSafeAvailability: Equatable, Sendable {
     case notSupported
 }
 
-/// An address that receives funds under the post-quantum protections.
+/// An account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
 @_spi(QuantumSafe)
 public struct QuantumSafeAddress: Equatable, Sendable, StringEncoded {
     let encoding: String
@@ -50,7 +50,7 @@ public enum QuantumSafeMoveAmount: Hashable, Sendable {
 public enum QuantumSafeMoveSource: Hashable, Sendable {
     /// Funds of a shielded pool.
     case shielded(ShieldedPool, QuantumSafeMoveAmount)
-    /// The account's transparent funds.
+    /// The account's transparent funds, never its post-quantum transparent funds.
     case transparent
 }
 
@@ -61,7 +61,7 @@ public struct QuantumSafeMoveProposal: Equatable, Sendable {
     public let amountsBySource: [QuantumSafeMoveSource: Zatoshi]
     /// The network fee of the move.
     public let networkFee: Zatoshi
-    /// The amount that arrives at the account's Quantum Safe address.
+    /// The amount that arrives at the account's post-quantum transparent address.
     public let amountReceived: Zatoshi
 
     public init(

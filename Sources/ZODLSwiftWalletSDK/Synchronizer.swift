@@ -432,7 +432,7 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
-    /// Returns the address that receives the account's funds under the post-quantum protections.
+    /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
     /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
@@ -444,9 +444,12 @@ public protocol Synchronizer: AnyObject {
     /// Returns the account's post-quantum transparent balance.
     ///
     /// These funds are reported only here: `AccountBalance.unshielded` never includes them, and
-    /// shielding never spends them. A submitted Quantum Safe move counts in this balance from the
-    /// moment it is submitted, as value pending confirmation, so the moved value never leaves the
-    /// account's total.
+    /// shielding never spends them. A Quantum Safe move counts in this balance, as
+    /// `valuePendingSpendability` until it is confirmed, from the moment
+    /// `submitQuantumSafeMove(_:spendingKey:)` returns, whatever its submission stream later reports.
+    /// A move that expires unmined leaves this balance, and its value returns to the pools it came
+    /// from. The moved value therefore never leaves the account's total, provided this balance is
+    /// read after the `SynchronizerState` whose `accountsBalances` it is added to.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
     /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
@@ -472,9 +475,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// The move is always a single transaction. `.amount(_:)` takes exactly that amount from its pool,
     /// `.max` takes the pool's whole spendable value, and `.transparent` takes all of the account's
-    /// transparent funds. The network fee is paid out of the moved total, so `amountReceived` is the
-    /// sum of `amountsBySource` less `networkFee`. Any change returns to the Ironwood pool. The moved
-    /// amount, and the address's balance and later payments, are public on the blockchain.
+    /// transparent funds, never its post-quantum transparent funds. The network fee is paid out of the
+    /// moved total, so `amountReceived` is the sum of `amountsBySource` less `networkFee`. Any change
+    /// returns to the Ironwood pool. The moved amount, and the address's balance and later payments,
+    /// are public on the blockchain.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
     /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
@@ -490,7 +494,8 @@ public protocol Synchronizer: AnyObject {
     /// Creates and submits the transaction of a proposed Quantum Safe move.
     ///
     /// Returns the submission result as `createProposedTransactions(proposal:spendingKey:)` does, so a
-    /// pending or failed move is handled like any other transaction.
+    /// pending or failed move is handled like any other transaction: the transaction is created and
+    /// stored in the wallet before this returns, and iterating the stream submits it to the network.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, as the
     /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
