@@ -7409,6 +7409,13 @@ mod tests {
                 pool_type: ShieldedPool::Sapling,
                 index: 0,
             },
+            // The manifest always enables `transparent-inputs` on `zcash_client_backend`, which is
+            // what defines this variant, so it needs no cfg here.
+            ScanError::TransparentPrevoutInvalid {
+                at_height,
+                txid: TxId::from_bytes([0; 32]),
+                index: 0,
+            },
         ];
 
         let mut continuity_count = 0;

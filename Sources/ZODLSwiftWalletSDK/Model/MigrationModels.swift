@@ -207,6 +207,9 @@ public struct MigrationProveTarget: Equatable, Sendable {
     /// again rather than wait for the next wake-up. Informational either way — the batch is
     /// discharged whole, and the engine, not the host, decides what a later crank offers.
     ///
+    /// If a call proves nothing, wait for the next sync wake-up rather than cranking again; a due
+    /// preparation is offered again until the wallet has scanned to the chain tip.
+    ///
     /// Unlike ``id`` and ``kind`` this is not an upstream `ProveTarget` field but the SDK's
     /// reading of the row against the same dueness targets the advance judged with.
     public let isScheduleDue: Bool

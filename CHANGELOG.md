@@ -89,10 +89,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
-- `OrchardMigration.proveTransactions(_:maxProofs:)` leaves a preparation transaction unproved for a later
-  call while the wallet cannot resolve an anchor height yet (before its first scan, or while the scan is
-  behind the chain tip), and proves the rest of the batch; it used to throw
-  `ZcashError.rustMigrationProveTransactions`.
+- `Synchronizer.proveMigrationTransactions(accountUUID:_:maxProofs:)` no longer throws
+  `ZcashError.rustMigrationProveTransactions` before the wallet's first scan: it leaves the preparation
+  for a later call. While the scan is behind the chain tip, it proves a preparation only once the scan
+  reaches the tip, and leaves it for a later call until then; release 8.2.0 proved it at once against an
+  older checkpoint. The rest of the batch is proved either way.
 - `proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` throws
   `ZcashError.rustShieldFunds` when there are funds to shield while the scan is behind the chain tip, and
   goes ahead once the scan catches up. A call with nothing to shield still returns `nil`.

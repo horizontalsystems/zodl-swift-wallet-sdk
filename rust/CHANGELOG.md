@@ -702,17 +702,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `zcashlc_migration_prove_transactions` leaves a preparation transaction unproved for a later call while
-  the wallet cannot resolve an anchor height yet (before its first scan, or while the scan is behind the
-  chain tip), and proves the rest of the batch. The row is skipped and no error is set; it used to fail
-  with the last error set.
+- `zcashlc_migration_prove_transactions` leaves a preparation transaction unproved for a later call when
+  the wallet has not scanned yet, and no longer fails with the last error set; the rest of the batch is
+  proved. While the scan is behind the chain tip, it proves a preparation only once the scan reaches the
+  tip, and leaves it for a later call until then; release 8.2.0 proved it at once against an older
+  checkpoint. A skipped row sets no error.
 - `zcashlc_get_verified_transparent_balance`, `zcashlc_get_verified_transparent_balance_for_account`,
   `zcashlc_get_total_transparent_balance` and `zcashlc_get_total_transparent_balance_for_account` need only a
-  known chain tip. They no longer fail (returning `-1`) before the wallet's first scan, or while the scan is
-  behind the tip.
-- `zcashlc_scan_blocks`'s last error starts with `SCAN_CONTINUITY:` for a continuity failure: a parent-hash
-  mismatch, a block-hash mismatch, a commitment-tree conflict, a height discontinuity or a tree-size mismatch.
-  Other scan failures keep their text.
+  known chain tip. They no longer fail (returning `-1`) before the wallet's first scan, while the chain tip
+  is known.
 - `zcashlc_propose_shielding` fails when there are funds to shield while the scan is behind the chain tip,
   and goes ahead once the scan catches up. A call with nothing to shield still returns no proposal.
 - `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
@@ -1206,7 +1204,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the priority code 50 of a chain-tip range.
 - `zcashlc_scan_blocks` fails with new error text for a block whose hash differs from the hash the
   wallet recorded at its height, and for a batch of blocks whose note commitment data conflicts
-  with the wallet's note commitment tree.
+  with the wallet's note commitment tree. The last error starts with `SCAN_CONTINUITY:` for a continuity
+  failure: a parent-hash mismatch, a block-hash mismatch, a commitment-tree conflict, a height
+  discontinuity or a tree-size mismatch. Other scan failures keep their text.
 - Every function that takes a unified spending key refuses an encoding with bytes after its last
   key or with a typecode twice. A key without a transparent, Sapling or Orchard key is refused as
   before, now with the last error `The provided unified spending key has no <protocol> spending

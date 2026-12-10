@@ -1317,6 +1317,8 @@ public protocol Synchronizer: AnyObject {
     ///   afterwards and discharges the next instruction. Each entry's `kind` decides what follows
     ///   for that transaction: a `.preparation` entry may be proved and broadcast at the same
     ///   wake-up, while a `.transfer` entry's broadcast follows in its own later session.
+    ///   If a call proves nothing, wait for the next sync wake-up rather than cranking again; a due
+    ///   preparation is offered again until the wallet has scanned to the chain tip.
     /// - `.rebuild` → ``refreshStaleMigrationTransfers(accountUUID:usk:)`` (needs spend
     ///   authority).
     /// - `.waiting` → register OS wake-ups from ``migrationSyncWakeups(accountUUID:)`` plus each

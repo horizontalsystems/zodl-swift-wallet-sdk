@@ -35,9 +35,43 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain `rustProposeTransferFromPools`,
-`rustProposeSendMaxFromPools`, `rustProposeTransparentTransfer`, `synchronizerNoShieldedPoolSelected`
-and `quantumSafeNotSupported`, and stop compiling until those cases are handled.
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain five cases, listed in the next section,
+and stop compiling until those cases are handled.
+
+## `ZcashError` gained cases — proposals from chosen pools and the draft Quantum Safe API
+
+`ZcashError` and `ZcashErrorCode` have five new cases, which only `@_spi(QuantumSafe)` members throw. An
+exhaustive `switch` over either type stops compiling until they are handled.
+
+- `rustProposeTransferFromPools` (`ZRUST0177`): `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
+  failed in the rust layer with an error that has no case of its own.
+- `rustProposeSendMaxFromPools` (`ZRUST0178`): `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`
+  failed in the rust layer with an error that has no case of its own.
+- `rustProposeTransparentTransfer` (`ZRUST0179`): `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
+  failed in the rust layer with an error that has no case of its own.
+- `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`): either `fromShieldedPools` proposal was given an
+  empty set of pools. It throws before the wallet is read.
+- `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeAddress(accountUUID:)`,
+  `quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
+  `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` throw it for
+  every account, because the librustzcash revision the SDK builds against has no post-quantum wallet
+  layer yet. `quantumSafeAvailability(accountUUID:)` does not throw: it reports `.notSupported`.
+
+The payloads of the first three are the rust layer's message, which never contains a key or a seed.
+Cases the rust layer reports itself keep their own codes: an insufficient balance is still
+`rustProposalInsufficientFunds`, and a wallet still catching up is still `rustProposalScanRequired`.
+
+```swift
+case .synchronizerNoShieldedPoolSelected:
+    // The caller chose no pool: ask the user to choose at least one.
+    break
+case .rustProposeTransferFromPools, .rustProposeSendMaxFromPools, .rustProposeTransparentTransfer:
+    // The proposal could not be built: say so, and offer another attempt.
+    break
+case .quantumSafeNotSupported:
+    // Quantum Safe is not available in this SDK yet: keep the feature hidden.
+    break
+```
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 
