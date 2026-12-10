@@ -2,8 +2,8 @@
 
 use zip32::AccountId;
 
-// The wallet fixtures live with the crate's other tests, which use them in builds without voting
-// as well; the voting tests keep reaching them through this module.
+// The wallet fixtures live in the crate-level module because other tests use them too; the voting
+// tests reach them through this re-export.
 pub(crate) use crate::test_support::{
     SYNTHETIC_SNAPSHOT_HEIGHT, synthetic_tree_state, temp_wallet_db, temp_wallet_db_with_account,
 };
@@ -83,7 +83,10 @@ pub(crate) fn keystone_request_signed_under(
         AccountId::ZERO,
     )
     .expect("unified spending key");
-    let randomized = orchard::keys::SpendAuthorizingKey::from(usk.orchard()).randomize(alpha);
+    let randomized = orchard::keys::SpendAuthorizingKey::from(
+        usk.orchard().expect("seed-derived key includes Orchard"),
+    )
+    .randomize(alpha);
     let rk = <[u8; 32]>::from(&orchard::primitives::redpallas::VerificationKey::from(
         &randomized,
     ));

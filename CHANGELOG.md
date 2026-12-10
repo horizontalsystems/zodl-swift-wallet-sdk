@@ -95,19 +95,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `@_spi(QuantumSafe)` stops compiling ("does not conform to protocol"), because the
   defaults are not visible there; import the SDK with `@_spi(QuantumSafe)` in that file. See
   `MIGRATING.md`.
-- Coinholder voting is compiled into `libzcashlc` only with its Cargo feature `voting`, which is
-  off by default and in the published XCFramework. Without it, `VotingRustBackend.open(path:networkId:)`,
-  `configureProving(_:)`, `warmProvingCaches()`, `extractOrchardFvk(ufvk:networkId:)`,
-  `extractNcRoot(treeState:)`,
-  `deriveRoundId(createdAtHeight:snapshotBlockhash:proposalsHash:voteEndTime:nullifierImtRoot:ncRoot:)`,
-  `generateHotkey(networkId:)` and `hotkey(fromStoredSecret:networkId:)` throw `VotingError` with
-  `kind` `.other` and the message `voting is disabled in this build`, and
-  `validateRoundId(_:)` returns `false` for every id. No voting database then opens, so the calls that
-  need one, `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` included,
-  throw `VotingRustBackendError.databaseNotOpen` as they do before `open`. Every declaration is
-  unchanged, so nothing stops compiling; a wallet that offers voting must hide it, or build
-  `libzcashlc` with the `voting` feature.
-
 - The OHTTP core is `zodl-ohttp-client` 2.6.0 (was 2.1.0; see its changelog, sections "2.2.0"
   to "2.6.0"): relay lists and relay weights (see Added), and a relay weights key of the other
   network is refused naming `relay_weights_pubkey`.
@@ -226,6 +213,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.rustCreatePCZTFromProposal`, for a proposal whose Sapling outputs are worth more than
   its Sapling spends, such as a payment to a Sapling address funded from Orchard or transparent
   funds. The proposal itself still succeeds. Mainnet and testnet have no NU8 activation height in
+  this release, so this applies only to a network from
+  `ZcashNetworkBuilder.regtest(activationHeights:)` or
+  `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
+- Coinholder voting refuses a round whose snapshot is on the NU8 consensus branch, with a
+  `VotingError` of kind `.invalidInput`. Mainnet and testnet have no NU8 activation height in
   this release, so this applies only to a network from
   `ZcashNetworkBuilder.regtest(activationHeights:)` or
   `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.

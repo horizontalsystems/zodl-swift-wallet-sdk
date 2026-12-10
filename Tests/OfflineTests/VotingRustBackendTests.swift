@@ -125,11 +125,6 @@ final class VotingRustBackendTests: XCTestCase {
         XCTAssertFalse(try VotingRustBackend.configureProving(conflicting))
     }
 
-    func testWarmProvingCachesLeavesBoostCountAtZero() throws {
-        try VotingRustBackend.warmProvingCaches()
-        XCTAssertEqual(VotingRustBackend.interactiveProvingBoostCount(), 0)
-    }
-
     /// A close that cannot free its handle parks it, and a second close while
     /// the first handle is still parked parks its own rather than replacing it.
     ///

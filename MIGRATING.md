@@ -310,16 +310,6 @@ The legacy `httpRequestOverTor(for:retryLimit:)` remains Tor-only and does not s
 for external services. Call the appropriate OHTTP member when that service requires gateway
 routing, independently of the wallet's lightwalletd server mode.
 
-## Voting is compiled out by default
-
-`libzcashlc` builds coinholder voting only with its Cargo feature `voting`, which is off by default
-and in the published XCFramework. The voting API still compiles, but at runtime
-`VotingRustBackend.open(path:networkId:)` and the throwing static `VotingRustBackend` helpers throw
-`VotingError` with `kind` `.other` and the message `voting is disabled in this build`, and
-`VotingRustBackend.validateRoundId(_:)` returns `false`. A wallet that offers voting should hide it in such a build.
-To keep voting, build the FFI with the feature, for example
-`make ffi-macos FFI_CARGO_FEATURES=voting`.
-
 ## Voting custom-server selection
 
 `makeVotingRoundSession` now requires `isCustomServer: Bool` between `route` and `epoch`.

@@ -142,13 +142,9 @@ xz2 = { version = "0.1", features = ["static"] }
 # used by SDK builds.
 #
 # 5.3.0 accepts NU7 round snapshots while retaining the fixed V6 / NU6.3 TX1
-# signing profile. The off-by-default `voting` feature resolves its own crates.io
-# generation of zcash_protocol, zcash_keys and zcash_primitives, through
-# zcash_voting and zakura-wallet-lib, so it does not build against the
-# librustzcash pin below.
-#
-# Optional: compiled in only with the `voting` feature below.
-zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"], optional = true }
+# signing profile. Its `lrz` backend comes from the voting stack's NU8 branch
+# (see `[patch.crates-io]` below), which builds against the librustzcash pin.
+zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"] }
 zeroize = "1"
 
 # Used by the pool-migration engine as well as by voting.
@@ -225,11 +221,6 @@ gpu = ["slipstream-core/gpu"]
 # prefix too.
 ohttp-trace = ["slipstream-core/client-trace"]
 
-# Coinholder voting (`rust/src/voting/`). OFF by default: without it every
-# `zcashlc_voting_*` C function is still exported, with the same signature,
-# and fails with the last error "voting is disabled in this build".
-voting = ["dep:zcash_voting"]
-
 [lib]
 name = "zcashlc"
 path = "rust/src/lib.rs"
@@ -302,6 +293,17 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "15e2d9cbcd865df
 # these with the librustzcash pins, once releases of both build against a librustzcash release.
 zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "43cef40682af2c472e3fea991f35ec074cfd7ca1" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "8b2b44f57fcae0b79947c99bcdf8609755804812" }
+
+# The coinholder voting stack, built against the same librustzcash revision. The crates.io
+# releases (zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
+# zakura-wallet-lib 0.1.0-rc9.6) take the stable librustzcash generation, orchard 0.16 among
+# it, which cannot share a build with the pins above. These revisions move their `lrz` backend
+# to this generation with no version change. Remove them with the librustzcash pins, once
+# releases of the voting stack build against a librustzcash release.
+zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "23f3e09c30914837857062519571273d939651e0" }
+voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "60cafc3137db6a2fa527aa1e491cdc27c37ac15d" }
+voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "60cafc3137db6a2fa527aa1e491cdc27c37ac15d" }
+zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "38d3d9ddf02c07377c183b6446b9bc29e8e8dff3" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

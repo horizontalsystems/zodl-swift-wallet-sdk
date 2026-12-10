@@ -3248,7 +3248,7 @@ dependencies = [
  "log-panics",
  "nonempty",
  "once_cell",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pasta_curves",
  "payment_uri",
  "pczt",
@@ -3259,7 +3259,7 @@ dependencies = [
  "rayon",
  "rusqlite",
  "rust_decimal",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "schemerz",
  "schemerz-rusqlite",
  "secp256k1",
@@ -3279,17 +3279,17 @@ dependencies = [
  "ur-registry",
  "uuid",
  "xz2",
- "zcash_address 0.15.0-pre.0",
+ "zcash_address",
  "zcash_client_backend",
  "zcash_client_sqlite",
- "zcash_keys 0.18.0-pre.0",
+ "zcash_keys",
  "zcash_note_encryption",
  "zcash_pool_migration",
- "zcash_primitives 0.32.0-pre.0",
+ "zcash_primitives",
  "zcash_proofs",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
  "zcash_voting",
  "zeroize",
  "zip32",
@@ -3803,43 +3803,6 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orchard"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae7ceb7b5387bd76cf3c0712f57708795c925cecf097036cedb60b5c3706e8f"
-dependencies = [
- "aes 0.9.3",
- "bitvec",
- "blake2b_simd",
- "corez",
- "ff 0.14.0",
- "fpe",
- "getset",
- "group 0.14.0",
- "halo2_gadgets",
- "halo2_poseidon",
- "halo2_proofs",
- "hex",
- "incrementalmerkletree 0.9.2",
- "lazy_static",
- "memuse",
- "nonempty",
- "pasta_curves",
- "rand 0.10.3",
- "rand_core 0.10.1",
- "reddsa",
- "serde",
- "sinsemilla",
- "subtle",
- "tracing",
- "visibility",
- "zcash_note_encryption",
- "zcash_spec",
- "zeroize",
- "zip32",
-]
-
-[[package]]
-name = "orchard"
 version = "0.17.0-pre.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bda3cdbc7c0aacfcfaa4d540f572923f7c4bd38098448a567625f83a373114ca"
@@ -4054,21 +4017,21 @@ dependencies = [
  "getset",
  "jubjub",
  "nonempty",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pasta_curves",
  "postcard",
  "rand_core 0.10.1",
  "redjubjub",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "secp256k1",
  "serde",
  "serde_with",
  "subtle",
  "zcash_note_encryption",
- "zcash_primitives 0.32.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_primitives",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
  "zeroize",
 ]
 
@@ -4079,15 +4042,15 @@ source = "git+https://github.com/zodl-inc/pczt-ledger?rev=8b2b44f57fcae0b79947c9
 dependencies = [
  "blake2b_simd",
  "ff 0.14.0",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pczt",
  "secp256k1",
  "subtle",
- "zcash_address 0.15.0-pre.0",
- "zcash_encoding 0.6.0-pre.0",
- "zcash_keys 0.18.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_address",
+ "zcash_encoding",
+ "zcash_keys",
+ "zcash_protocol",
+ "zcash_transparent",
  "zeroize",
  "zip32",
 ]
@@ -5198,36 +5161,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc984f4f9ceb736a7bb755c3e3bd17dc56370af2600c9780dcc48c66453da34d"
 dependencies = [
  "regex",
-]
-
-[[package]]
-name = "sapling-crypto"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a2cbdcfeef20006adf72699cd466f21fe349674277cc05d3fc9b7302db7b182"
-dependencies = [
- "aes 0.9.3",
- "bitvec",
- "blake2b_simd",
- "blake2s_simd",
- "bls12_381",
- "corez",
- "ff 0.14.0",
- "fpe",
- "getset",
- "group 0.14.0",
- "hex",
- "incrementalmerkletree 0.9.2",
- "jubjub",
- "lazy_static",
- "memuse",
- "rand 0.10.3",
- "rand_core 0.10.1",
- "redjubjub",
- "subtle",
- "zcash_note_encryption",
- "zcash_spec",
- "zip32",
 ]
 
 [[package]]
@@ -7727,8 +7660,7 @@ checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
 [[package]]
 name = "vote-commitment-tree"
 version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92e48a22097f7675c4bfea3815d0c9b050f5f9d5044650e54d57fc49a7254557"
+source = "git+https://github.com/zodl-inc/zcash_voting?rev=23f3e09c30914837857062519571273d939651e0#23f3e09c30914837857062519571273d939651e0"
 dependencies = [
  "imt-tree",
  "incrementalmerkletree 0.8.2",
@@ -7739,8 +7671,7 @@ dependencies = [
 [[package]]
 name = "vote-commitment-tree-client"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a5272d046d27a827e1a5c1641209c33944bb1d2d30caf62281b7197465bd0ed"
+source = "git+https://github.com/zodl-inc/zcash_voting?rev=23f3e09c30914837857062519571273d939651e0#23f3e09c30914837857062519571273d939651e0"
 dependencies = [
  "base64",
  "hex",
@@ -7754,8 +7685,7 @@ dependencies = [
 [[package]]
 name = "voting-circuits"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1c88ee79ee1dc06daa89ffdb7a0db92aa7e0da8c4337dc24b83156a4a362bfa"
+source = "git+https://github.com/zodl-inc/voting-circuits?rev=60cafc3137db6a2fa527aa1e491cdc27c37ac15d#60cafc3137db6a2fa527aa1e491cdc27c37ac15d"
 dependencies = [
  "blake2b_simd",
  "itertools 0.14.0",
@@ -7766,14 +7696,13 @@ dependencies = [
 [[package]]
 name = "voting-crypto-deps"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22e0f4e392a7c2f5ff79dbcfe4aca3eed58ffaf3cd7e84c700d1ac62d707f984"
+source = "git+https://github.com/zodl-inc/voting-circuits?rev=60cafc3137db6a2fa527aa1e491cdc27c37ac15d#60cafc3137db6a2fa527aa1e491cdc27c37ac15d"
 dependencies = [
  "halo2_gadgets",
  "halo2_poseidon",
  "halo2_proofs",
  "incrementalmerkletree 0.9.2",
- "orchard 0.16.0",
+ "orchard",
  "pasta_curves",
  "rand 0.10.3",
  "sinsemilla",
@@ -8597,29 +8526,14 @@ dependencies = [
 [[package]]
 name = "zakura-wallet-lib"
 version = "0.1.0-rc9.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947e8c57f2ee59a24efb2dd3e19b2361a9bd7a38fc2ee0f877605c5467c99130"
+source = "git+https://github.com/zodl-inc/zakura-wallet-libraries?rev=38d3d9ddf02c07377c183b6446b9bc29e8e8dff3#38d3d9ddf02c07377c183b6446b9bc29e8e8dff3"
 dependencies = [
- "orchard 0.16.0",
+ "orchard",
  "pczt",
  "zcash_client_backend",
  "zcash_client_sqlite",
- "zcash_keys 0.17.0",
- "zcash_primitives 0.31.1",
-]
-
-[[package]]
-name = "zcash_address"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e78a27a095a3f44b25e265bf31c70fd475182b335e3dd17fe8b10e9ec598a61"
-dependencies = [
- "bech32",
- "bs58",
- "corez",
- "f4jumble",
- "zcash_encoding 0.5.1",
- "zcash_protocol 0.11.0",
+ "zcash_keys",
+ "zcash_primitives",
 ]
 
 [[package]]
@@ -8631,8 +8545,8 @@ dependencies = [
  "bs58",
  "corez",
  "f4jumble",
- "zcash_encoding 0.6.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
+ "zcash_encoding",
+ "zcash_protocol",
 ]
 
 [[package]]
@@ -8664,7 +8578,7 @@ dependencies = [
  "jubjub",
  "memuse",
  "nonempty",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pasta_curves",
  "pczt",
  "percent-encoding",
@@ -8676,7 +8590,7 @@ dependencies = [
  "rand_core 0.10.1",
  "rayon",
  "rust_decimal",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "secp256k1",
  "secrecy",
  "serde",
@@ -8695,15 +8609,15 @@ dependencies = [
  "trait-variant",
  "webpki-roots 1.0.10",
  "which 8.0.5",
- "zcash_address 0.15.0-pre.0",
- "zcash_encoding 0.6.0-pre.0",
- "zcash_keys 0.18.0-pre.0",
+ "zcash_address",
+ "zcash_encoding",
+ "zcash_keys",
  "zcash_note_encryption",
- "zcash_primitives 0.32.0-pre.0",
+ "zcash_primitives",
  "zcash_proofs",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
  "zip32",
  "zip321",
 ]
@@ -8725,7 +8639,7 @@ dependencies = [
  "jubjub",
  "maybe-rayon",
  "nonempty",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pastey",
  "pczt",
  "prost 0.14.4",
@@ -8735,7 +8649,7 @@ dependencies = [
  "rand_distr",
  "regex",
  "rusqlite",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "schemerz",
  "schemerz-rusqlite",
  "secp256k1",
@@ -8748,27 +8662,16 @@ dependencies = [
  "time",
  "tracing",
  "uuid",
- "zcash_address 0.15.0-pre.0",
+ "zcash_address",
  "zcash_client_backend",
- "zcash_encoding 0.6.0-pre.0",
- "zcash_keys 0.18.0-pre.0",
+ "zcash_encoding",
+ "zcash_keys",
  "zcash_pool_migration",
- "zcash_primitives 0.32.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_primitives",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
  "zip32",
-]
-
-[[package]]
-name = "zcash_encoding"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5296e1755890ada7684e80cd75963b55f361aa895ebe1a0763eb534dc504bc9"
-dependencies = [
- "corez",
- "hex",
- "nonempty",
 ]
 
 [[package]]
@@ -8779,32 +8682,6 @@ dependencies = [
  "corez",
  "hex",
  "nonempty",
-]
-
-[[package]]
-name = "zcash_keys"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e35ad8dafd173b0465e5963b520b241f497d978319faed46547bd81f403fa98"
-dependencies = [
- "bech32",
- "blake2b_simd",
- "bls12_381",
- "bs58",
- "corez",
- "group 0.14.0",
- "memuse",
- "nonempty",
- "orchard 0.16.0",
- "rand_core 0.10.1",
- "secrecy",
- "subtle",
- "tracing",
- "zcash_address 0.14.1",
- "zcash_encoding 0.5.1",
- "zcash_protocol 0.11.0",
- "zcash_transparent 0.11.1",
- "zip32",
 ]
 
 [[package]]
@@ -8823,20 +8700,20 @@ dependencies = [
  "group 0.14.0",
  "memuse",
  "nonempty",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "proptest",
  "rand_core 0.10.1",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "secp256k1",
  "secrecy",
  "subtle",
  "tracing",
- "zcash_address 0.15.0-pre.0",
- "zcash_encoding 0.6.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
+ "zcash_address",
+ "zcash_encoding",
+ "zcash_protocol",
+ "zcash_script",
  "zcash_spec",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_transparent",
  "zip32",
 ]
 
@@ -8863,42 +8740,15 @@ dependencies = [
  "getset",
  "incrementalmerkletree 0.9.2",
  "libm",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pczt",
  "rand_core 0.10.1",
  "shardtree 0.8.2",
  "zcash_client_backend",
- "zcash_keys 0.18.0-pre.0",
- "zcash_primitives 0.32.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
+ "zcash_keys",
+ "zcash_primitives",
+ "zcash_protocol",
  "zip32",
-]
-
-[[package]]
-name = "zcash_primitives"
-version = "0.31.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94ea929da9f67bbfc75ae719f8a302ae45827bc040a8e44086838a6ce1ff2371"
-dependencies = [
- "blake2b_simd",
- "corez",
- "equihash",
- "ff 0.14.0",
- "hex",
- "incrementalmerkletree 0.9.2",
- "jubjub",
- "memuse",
- "nonempty",
- "orchard 0.16.0",
- "rand_core 0.10.1",
- "redjubjub",
- "sapling-crypto 0.9.0",
- "sha2 0.10.9",
- "zcash_encoding 0.5.1",
- "zcash_note_encryption",
- "zcash_protocol 0.11.0",
- "zcash_script 0.6.1",
- "zcash_transparent 0.11.1",
 ]
 
 [[package]]
@@ -8916,18 +8766,18 @@ dependencies = [
  "jubjub",
  "memuse",
  "nonempty",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "proptest",
  "rand_core 0.10.1",
  "redjubjub",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "secp256k1",
  "sha2 0.10.9",
- "zcash_encoding 0.6.0-pre.0",
+ "zcash_encoding",
  "zcash_note_encryption",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
 ]
 
 [[package]]
@@ -8946,23 +8796,10 @@ dependencies = [
  "known-folders",
  "rand_core 0.10.1",
  "redjubjub",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "tracing",
  "wagyu-zcash-parameters",
  "xdg",
-]
-
-[[package]]
-name = "zcash_protocol"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "266da226b6be42545b9fc299f1def9f5e525764845b8afa874f167155de943ba"
-dependencies = [
- "corez",
- "document-features",
- "hex",
- "memuse",
- "zcash_encoding 0.5.1",
 ]
 
 [[package]]
@@ -8977,24 +8814,7 @@ dependencies = [
  "incrementalmerkletree-testing",
  "memuse",
  "proptest",
- "zcash_encoding 0.6.0-pre.0",
-]
-
-[[package]]
-name = "zcash_script"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6944ad759dda9a90e8f004cd9cc52987c563d176b9fd80d1c93cace3bf775eda"
-dependencies = [
- "bip32",
- "bitflags",
- "bounded-vec",
- "hex",
- "ripemd 0.1.3",
- "secp256k1",
- "sha1",
- "sha2 0.10.9",
- "thiserror 2.0.19",
+ "zcash_encoding",
 ]
 
 [[package]]
@@ -9026,28 +8846,6 @@ dependencies = [
 
 [[package]]
 name = "zcash_transparent"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eccd0d4a493ea01190eddf834f9ebb8a2009fc6f5ea9364cc10f22a480146530"
-dependencies = [
- "bip32",
- "bs58",
- "corez",
- "getset",
- "hex",
- "nonempty",
- "ripemd 0.1.3",
- "sha2 0.10.9",
- "subtle",
- "zcash_encoding 0.5.1",
- "zcash_protocol 0.11.0",
- "zcash_script 0.6.1",
- "zcash_spec",
- "zip32",
-]
-
-[[package]]
-name = "zcash_transparent"
 version = "0.13.0-pre.0"
 source = "git+https://github.com/zcash/librustzcash?rev=15e2d9cbcd865dfd14b7b76c5256d70e565afbcc#15e2d9cbcd865dfd14b7b76c5256d70e565afbcc"
 dependencies = [
@@ -9060,14 +8858,13 @@ dependencies = [
  "ripemd 0.1.3",
  "secp256k1",
  "sha2 0.10.9",
- "zcash_script 0.7.0-pre.0",
+ "zcash_script",
 ]
 
 [[package]]
 name = "zcash_voting"
 version = "5.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7236863e4595fd9be1234ffe6329148974003ce93298fa7b9e2c8176218445b7"
+source = "git+https://github.com/zodl-inc/zcash_voting?rev=23f3e09c30914837857062519571273d939651e0#23f3e09c30914837857062519571273d939651e0"
 dependencies = [
  "anyhow",
  "base64",
@@ -9105,7 +8902,7 @@ dependencies = [
  "voting-circuits",
  "voting-crypto-deps",
  "zakura-wallet-lib",
- "zcash_protocol 0.11.0",
+ "zcash_protocol",
  "zeroize",
 ]
 
@@ -9226,8 +9023,8 @@ dependencies = [
  "base64",
  "nom",
  "percent-encoding",
- "zcash_address 0.15.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
+ "zcash_address",
+ "zcash_protocol",
 ]
 
 [[package]]
@@ -9274,14 +9071,14 @@ dependencies = [
  "hyper-util",
  "incrementalmerkletree 0.9.2",
  "libc",
- "orchard 0.17.0-pre.0",
+ "orchard",
  "pasta_curves",
  "prost 0.14.4",
  "rand 0.10.3",
  "rayon",
  "rusqlite",
  "rustls",
- "sapling-crypto 0.10.0-pre.0",
+ "sapling-crypto",
  "schemerz",
  "schemerz-rusqlite",
  "secrecy",
@@ -9299,15 +9096,15 @@ dependencies = [
  "tracing",
  "uuid",
  "webpki-roots 0.26.11",
- "zcash_address 0.15.0-pre.0",
+ "zcash_address",
  "zcash_client_backend",
  "zcash_client_sqlite",
- "zcash_keys 0.18.0-pre.0",
+ "zcash_keys",
  "zcash_note_encryption",
- "zcash_primitives 0.32.0-pre.0",
- "zcash_protocol 0.12.0-pre.0",
- "zcash_script 0.7.0-pre.0",
- "zcash_transparent 0.13.0-pre.0",
+ "zcash_primitives",
+ "zcash_protocol",
+ "zcash_script",
+ "zcash_transparent",
  "zip32",
  "zodl-ohttp-client",
  "zodl-slipstream-gpuhash",

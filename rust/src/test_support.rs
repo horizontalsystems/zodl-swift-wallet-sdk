@@ -1,7 +1,7 @@
 //! Wallet fixtures shared by the crate's unit tests.
 //!
-//! They hold only wallet state, so tests outside voting use them too, including
-//! in a build without the `voting` feature; the voting fixtures build on them.
+//! They hold only wallet state, so tests outside voting use them too; the
+//! voting fixtures build on them.
 
 use zcash_client_sqlite::WalletDb;
 use zcash_client_sqlite::util::SystemClock;

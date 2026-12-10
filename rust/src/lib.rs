@@ -136,15 +136,7 @@ mod tor;
 use tor::startup::*;
 #[cfg(test)]
 mod test_support;
-#[cfg(feature = "voting")]
 mod voting;
-// Without the `voting` feature, stand-ins keep every `zcashlc_voting_*` symbol exported, each
-// failing with "voting is disabled in this build". cbindgen reads the source whatever the
-// features, so the header already carries the real declarations from `voting`; it must not parse
-// the stand-ins as well, or it would emit each prototype twice.
-/// cbindgen:ignore
-#[cfg(not(feature = "voting"))]
-mod voting_disabled;
 mod zip317;
 
 #[cfg(target_vendor = "apple")]
