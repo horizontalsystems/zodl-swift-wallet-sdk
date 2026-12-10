@@ -275,7 +275,11 @@ public protocol ClosureSynchronizer {
 
     /// Closure counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
     @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<Zatoshi, Error>) -> Void)
+    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void)
 
     /// Closure counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)
@@ -290,12 +294,8 @@ public protocol ClosureSynchronizer {
     func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,
         spendingKey: UnifiedSpendingKey,
-        completion: @escaping (Error?) -> Void
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
     )
-
-    /// Closure counterpart of `Synchronizer.quantumSafeMoveProgress(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeMoveProgress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMoveProgress, Error>) -> Void)
 
     /// Closure counterpart of `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`.
     func proposefulfillingPaymentURI(

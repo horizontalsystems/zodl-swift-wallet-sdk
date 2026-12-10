@@ -250,7 +250,11 @@ public protocol CombineSynchronizer {
 
     /// Combine counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
     @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<Zatoshi, Error>
+    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error>
 
     /// Combine counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)
@@ -261,11 +265,10 @@ public protocol CombineSynchronizer {
 
     /// Combine counterpart of `Synchronizer.submitQuantumSafeMove(_:spendingKey:)`.
     @_spi(QuantumSafe)
-    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) -> CompletablePublisher<Error>
-
-    /// Combine counterpart of `Synchronizer.quantumSafeMoveProgress(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeMoveProgress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMoveProgress, Error>
+    func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>
 
     /// Combine counterpart of `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`.
     func proposefulfillingPaymentURI(

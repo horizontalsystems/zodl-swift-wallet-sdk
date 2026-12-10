@@ -48,6 +48,8 @@ public struct AccountBalance: Equatable {
     /// Orchard receiver. Non-zero only on NU6.3-active networks served by an Ironwood-aware
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
+    /// The account's transparent balance. It never includes post-quantum transparent funds, which
+    /// `Synchronizer.quantumSafeBalance(accountUUID:)` reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.

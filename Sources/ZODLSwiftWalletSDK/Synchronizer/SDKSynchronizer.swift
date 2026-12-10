@@ -605,7 +605,12 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> Zatoshi {
+    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
         throw ZcashError.quantumSafeNotSupported
     }
 
@@ -618,12 +623,10 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws {
-        throw ZcashError.quantumSafeNotSupported
-    }
-
-    @_spi(QuantumSafe)
-    public func quantumSafeMoveProgress(accountUUID: AccountUUID) async throws -> QuantumSafeMoveProgress {
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
         throw ZcashError.quantumSafeNotSupported
     }
 

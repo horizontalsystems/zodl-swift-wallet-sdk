@@ -59,30 +59,34 @@ public enum QuantumSafeMoveSource: Hashable, Sendable {
 public struct QuantumSafeMoveProposal: Equatable, Sendable {
     /// The amount taken from each source.
     public let amountsBySource: [QuantumSafeMoveSource: Zatoshi]
-    /// The total network fee of the move's transactions.
+    /// The network fee of the move.
     public let networkFee: Zatoshi
-    /// How many transactions the move takes.
-    public let transactionCount: Int
     /// The amount that arrives at the account's Quantum Safe address.
     public let amountReceived: Zatoshi
 
     public init(
         amountsBySource: [QuantumSafeMoveSource: Zatoshi],
         networkFee: Zatoshi,
-        transactionCount: Int,
         amountReceived: Zatoshi
     ) {
         self.amountsBySource = amountsBySource
         self.networkFee = networkFee
-        self.transactionCount = transactionCount
         self.amountReceived = amountReceived
     }
 }
 
-/// How far a Quantum Safe move has got.
+/// The funds a Quantum Safe move can take, by source.
 @_spi(QuantumSafe)
-public enum QuantumSafeMoveProgress: Equatable, Sendable {
-    /// `confirmed` of the move's `total` transactions are confirmed.
-    case inProgress(confirmed: Int, total: Int)
-    case finished
+public struct QuantumSafeMovableFunds: Equatable, Sendable {
+    /// The spendable value of each shielded pool whose funds can be moved. A pool is absent when it
+    /// holds nothing that can be moved.
+    public let shieldedPools: [ShieldedPool: Zatoshi]
+    /// The transparent value a move takes in full, or `nil` when the transparent funds are too small
+    /// to move.
+    public let transparent: Zatoshi?
+
+    public init(shieldedPools: [ShieldedPool: Zatoshi], transparent: Zatoshi?) {
+        self.shieldedPools = shieldedPools
+        self.transparent = transparent
+    }
 }

@@ -29,7 +29,6 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         QuantumSafeMoveProposal(
             amountsBySource: [.transparent: Zatoshi(10_000)],
             networkFee: Zatoshi(10_000),
-            transactionCount: 1,
             amountReceived: Zatoshi(0)
         )
     }
@@ -60,6 +59,18 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let address = QuantumSafeAddress(encoding: "encoded")
         XCTAssertEqual(address.stringEncoded, "encoded")
         XCTAssertEqual(address, QuantumSafeAddress(encoding: "encoded"))
+    }
+
+    func testMovableFundsHoldWhatTheyWereGiven() {
+        let funds = QuantumSafeMovableFunds(shieldedPools: [.orchard: Zatoshi(3_100_000)], transparent: nil)
+        XCTAssertEqual(funds.shieldedPools, [.orchard: Zatoshi(3_100_000)])
+        XCTAssertNil(funds.transparent)
+        XCTAssertEqual(funds, QuantumSafeMovableFunds(shieldedPools: [.orchard: Zatoshi(3_100_000)], transparent: nil))
+    }
+
+    func testNoTransactionIsAQuantumSafeMoveYet() {
+        var data = TestsData(networkType: .testnet)
+        XCTAssertNil(data.pendingTransactionEntity.quantumSafeMoveValue)
     }
 
     // MARK: - SDKSynchronizer
@@ -94,20 +105,20 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         }
         assertFailure(balance)
 
+        let movableFunds = await withCheckedContinuation { continuation in
+            synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID) { continuation.resume(returning: $0) }
+        }
+        assertFailure(movableFunds)
+
         let move = await withCheckedContinuation { continuation in
             synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources) { continuation.resume(returning: $0) }
         }
         assertFailure(move)
 
-        let submission: Error? = await withCheckedContinuation { continuation in
+        let submission = await withCheckedContinuation { continuation in
             synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey) { continuation.resume(returning: $0) }
         }
-        XCTAssertEqual(submission as? ZcashError, .quantumSafeNotSupported)
-
-        let progress = await withCheckedContinuation { continuation in
-            synchronizer.quantumSafeMoveProgress(accountUUID: accountUUID) { continuation.resume(returning: $0) }
-        }
-        assertFailure(progress)
+        assertFailure(submission)
     }
 
     /// The Combine adapter publishes through a hot subject, so each publisher is subscribed before
@@ -130,17 +141,17 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
             await gate.wait()
             return try await underlying.quantumSafeBalance(accountUUID: uuid)
         }
+        mock.quantumSafeMovableFundsAccountUUIDClosure = { uuid in
+            await gate.wait()
+            return try await underlying.quantumSafeMovableFunds(accountUUID: uuid)
+        }
         mock.proposeQuantumSafeMoveAccountUUIDSourcesClosure = { uuid, sources in
             await gate.wait()
             return try await underlying.proposeQuantumSafeMove(accountUUID: uuid, sources: sources)
         }
         mock.submitQuantumSafeMoveSpendingKeyClosure = { proposal, key in
             await gate.wait()
-            try await underlying.submitQuantumSafeMove(proposal, spendingKey: key)
-        }
-        mock.quantumSafeMoveProgressAccountUUIDClosure = { uuid in
-            await gate.wait()
-            return try await underlying.quantumSafeMoveProgress(accountUUID: uuid)
+            return try await underlying.submitQuantumSafeMove(proposal, spendingKey: key)
         }
         let synchronizer = CombineSDKSynchronizer(synchronizer: mock)
 
@@ -170,9 +181,9 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         }
         record(synchronizer.quantumSafeAddress(accountUUID: accountUUID))
         record(synchronizer.quantumSafeBalance(accountUUID: accountUUID))
+        record(synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID))
         record(synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources))
-        record(synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey).map { _ in () }.eraseToAnyPublisher())
-        record(synchronizer.quantumSafeMoveProgress(accountUUID: accountUUID))
+        record(synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey))
 
         await gate.open()
         await fulfillment(of: [availability, failures], timeout: 3)
@@ -201,10 +212,10 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         await assertThrowsNotSupported {
             _ = try await synchronizer.proposeQuantumSafeMove(accountUUID: self.accountUUID, sources: self.sources)
         }
+        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
         await assertThrowsNotSupported {
-            try await synchronizer.submitQuantumSafeMove(self.proposal, spendingKey: self.spendingKey)
+            _ = try await synchronizer.submitQuantumSafeMove(self.proposal, spendingKey: self.spendingKey)
         }
-        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeMoveProgress(accountUUID: self.accountUUID) }
     }
 
     private func assertThrowsNotSupported(

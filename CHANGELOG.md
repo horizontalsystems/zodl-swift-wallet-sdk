@@ -42,13 +42,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
-    `QuantumSafeMoveProgress` (`.inProgress(confirmed:total:)`, `.finished`).
+    `QuantumSafeMovableFunds`.
   - `quantumSafeAvailability(accountUUID:)` returns `.notSupported`.
-  - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)`,
-    `proposeQuantumSafeMove(accountUUID:sources:)`, `submitQuantumSafeMove(_:spendingKey:)` and
-    `quantumSafeMoveProgress(accountUUID:)` throw the new `ZcashError.quantumSafeNotSupported`
-    (`ZQSAFE0001`).
+  - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
+    `quantumSafeMovableFunds(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+    `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of
+    `TransactionSubmitResult` as `createProposedTransactions`) throw the new
+    `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+  - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults with the same behaviour.
+  - Once supported, a move is a single transaction that pays its network fee out of the moved
+    total and makes the moved amount public on the blockchain. Post-quantum transparent funds are
+    reported only by `quantumSafeBalance(accountUUID:)`, never in `AccountBalance.unshielded`, and
+    shielding never spends them.
 - `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
   wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
   pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's

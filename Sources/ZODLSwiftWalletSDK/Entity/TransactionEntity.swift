@@ -135,6 +135,15 @@ public enum ZcashTransaction {
         /// migration this account made.
         public let zip318Kind: ZIP318Kind
         public var state: State?
+
+        /// The value that arrived at the account's post-quantum transparent address when this
+        /// transaction is a Quantum Safe move; `nil` when it is not one.
+        ///
+        /// For such a transaction `value` is just the negated fee, so this is the amount to present
+        /// to a user rather than the balance delta. Currently always `nil`: the librustzcash revision
+        /// this SDK builds against cannot build a Quantum Safe move yet.
+        @_spi(QuantumSafe)
+        public var quantumSafeMoveValue: Zatoshi? { nil }
     }
 
     public struct Output: Equatable, Identifiable {

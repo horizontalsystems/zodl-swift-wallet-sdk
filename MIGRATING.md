@@ -7,8 +7,8 @@ The three protocols gain `proposeTransfer(accountUUID:recipient:amount:memo:from
 `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` (with a completion or a publisher on
 the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`, and so do the
 draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
-`quantumSafeBalance(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)`,
-`submitQuantumSafeMove(_:spendingKey:)` and `quantumSafeMoveProgress(accountUUID:)` (again with a
+`quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
+`proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (again with a
 completion or a publisher on the closure and Combine protocols). Their default implementations, which
 throw or report not supported, are in that group too, so a conformer declared in a file that imports
 the SDK plainly no longer conforms.

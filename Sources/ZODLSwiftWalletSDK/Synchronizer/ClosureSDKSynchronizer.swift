@@ -216,9 +216,16 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<Zatoshi, Error>) -> Void) {
+    public func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
             try await self.synchronizer.quantumSafeBalance(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
         }
     }
 
@@ -237,17 +244,10 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,
         spendingKey: UnifiedSpendingKey,
-        completion: @escaping (Error?) -> Void
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
     ) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
             try await self.synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey)
-        }
-    }
-
-    @_spi(QuantumSafe)
-    public func quantumSafeMoveProgress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMoveProgress, Error>) -> Void) {
-        AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.quantumSafeMoveProgress(accountUUID: accountUUID)
         }
     }
 
