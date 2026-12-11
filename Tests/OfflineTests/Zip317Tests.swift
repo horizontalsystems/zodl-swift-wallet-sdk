@@ -29,6 +29,19 @@ final class Zip317Tests: XCTestCase {
         }
     }
 
+    /// A height that no block can have, below zero or above `UInt32.max`, is refused with the
+    /// documented error, never by trapping the process.
+    func testAHeightOutsideTheBlockHeightRangeThrows() {
+        for height in [BlockHeight(-1), BlockHeight(UInt32.max) + 1] {
+            XCTAssertThrowsError(try Zip317.marginalFee(networkType: .mainnet, targetHeight: height)) { error in
+                XCTAssertEqual((error as? ZcashError)?.code, ZcashErrorCode.rustZip317Fee)
+            }
+            XCTAssertThrowsError(try Zip317.minimumFee(networkType: .mainnet, targetHeight: height)) { error in
+                XCTAssertEqual((error as? ZcashError)?.code, ZcashErrorCode.rustZip317Fee)
+            }
+        }
+    }
+
     /// The deprecated values keep what they always returned: the fees before ZIP 2009.
     @available(*, deprecated)
     func testDeprecatedValuesAreTheFeesBeforeZip2009() {

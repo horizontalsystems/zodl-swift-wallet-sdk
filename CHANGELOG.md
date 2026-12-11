@@ -12,7 +12,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
   `targetHeight` on `networkType`, from librustzcash. For a transaction built now, pass the block
   after the chain tip. They follow the ZIP 2009 fee reduction. They throw the new
-  `ZcashError.rustZip317Fee(_:)` (`ZRUST0164`) when the Rust layer does not know the network.
+  `ZcashError.rustZip317Fee(_:)` (`ZRUST0164`) when `targetHeight` is negative or above
+  `UInt32.max`, or when the Rust layer does not know the network.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.

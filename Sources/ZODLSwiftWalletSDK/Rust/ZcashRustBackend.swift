@@ -3230,10 +3230,14 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// The ZIP 317 marginal fee for a transaction expected to be mined at `targetHeight` on
     /// `networkType`, as librustzcash computes it. Stateless (no db access).
     ///
-    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network, which
-    ///   is the case for `.regtest` before its parameters are registered.
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
     static func zip317MarginalFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
-        let fee = zcashlc_zip317_marginal_fee_at(networkType.networkId, UInt32(targetHeight))
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317MarginalFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_marginal_fee_at(networkType.networkId, height)
         guard fee >= 0 else {
             throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MarginalFee` failed with unknown error"))
         }
@@ -3244,10 +3248,14 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// `networkType`: the marginal fee times the grace actions, as librustzcash computes it.
     /// Stateless (no db access).
     ///
-    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network, which
-    ///   is the case for `.regtest` before its parameters are registered.
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
     static func zip317MinimumFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
-        let fee = zcashlc_zip317_minimum_fee_at(networkType.networkId, UInt32(targetHeight))
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317MinimumFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_minimum_fee_at(networkType.networkId, height)
         guard fee >= 0 else {
             throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MinimumFee` failed with unknown error"))
         }

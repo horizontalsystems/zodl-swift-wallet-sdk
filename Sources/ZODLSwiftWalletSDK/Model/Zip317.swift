@@ -19,7 +19,8 @@ public enum Zip317 {
     /// The value is read from librustzcash, so a wallet need not hardcode it. Stateless: safe to
     /// call before any ``Synchronizer`` exists.
     ///
-    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network.
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network.
     public static func marginalFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
         try ZcashRustBackend.zip317MarginalFee(networkType: networkType, targetHeight: targetHeight)
     }
@@ -28,7 +29,8 @@ public enum Zip317 {
     /// `targetHeight` on `networkType`. It is the marginal fee times the grace actions of the
     /// rule.
     ///
-    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network.
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network.
     public static func minimumFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
         try ZcashRustBackend.zip317MinimumFee(networkType: networkType, targetHeight: targetHeight)
     }
