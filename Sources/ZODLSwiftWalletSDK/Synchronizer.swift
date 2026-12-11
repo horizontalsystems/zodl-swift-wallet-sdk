@@ -707,17 +707,27 @@ public protocol Synchronizer: AnyObject {
     ///   - pczt: The PCZT to sign.
     ///   - accountUUID: The Ledger account the PCZT spends from.
     ///   - binding: The binding stored when the account was paired.
+    ///   - siblingAccounts: The wallet's other accounts paired with the same device. A Zcash app from
+    ///     3.10.0 shows an output paying one of them as that account rather than as an address. The
+    ///     signing account is skipped when listed. Pass an empty list to show every output by address.
     ///   - transport: The connection to the device, such as a ``LedgerBluetoothTransport``.
     ///   - progress: Called as the ceremony advances, on an arbitrary thread.
     /// - Returns: The PCZT carrying the device's signatures. It differs from the input by more than the
     ///   signatures (key paths and change markings for the device); the combine step in
     ///   ``createTransactionFromPCZT(pcztWithProofs:pcztWithSigs:)`` accepts it with the proven PCZT.
     /// - Throws: A ``ZcashError`` from the `ledger` family, whose ``ZcashError/ledgerIsRestartable`` says
-    ///   whether a fresh attempt could succeed, or `CancellationError`.
+    ///   whether a fresh attempt could succeed, or `CancellationError`. Among them:
+    ///   ``ZcashError/ledgerUserAddressRefused(_:)`` when an output's recorded user address does not
+    ///   contain the receiver it pays; ``ZcashError/ledgerOutputNotReviewable(_:)`` when the connected
+    ///   app version cannot review an output; ``ZcashError/ledgerInvalidInput(_:)`` when a sibling account
+    ///   was paired with another device, is not in the wallet, has no Orchard viewing key, or has a ZIP 32
+    ///   index above 100.
+    // swiftlint:disable:next function_parameter_count
     func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt
@@ -2391,6 +2401,21 @@ public extension Synchronizer {
     /// Default implementation so adding `signPCZTWithLedger` to the protocol is not a
     /// source-breaking change for downstream conformers. Both shipped synchronizers override it; the
     /// rest report the capability as unavailable.
+    // swiftlint:disable:next function_parameter_count
+    func signPCZTWithLedger(
+        pczt: Pczt,
+        accountUUID: AccountUUID,
+        binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
+        transport: LedgerAPDUTransport,
+        progress: (@Sendable (LedgerSigningProgress) -> Void)?
+    ) async throws -> Pczt {
+        throw LedgerSigningUnimplemented()
+    }
+
+    /// Signs a PCZT with the Ledger device the account was paired with, showing every output by
+    /// address: ``signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)``
+    /// with no sibling accounts.
     func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
@@ -2398,7 +2423,14 @@ public extension Synchronizer {
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
-        throw LedgerSigningUnimplemented()
+        try await signPCZTWithLedger(
+            pczt: pczt,
+            accountUUID: accountUUID,
+            binding: binding,
+            siblingAccounts: [],
+            transport: transport,
+            progress: progress
+        )
     }
 
     /// Default implementation so adding `transactionSubmissionStatus(for:)` to the protocol is

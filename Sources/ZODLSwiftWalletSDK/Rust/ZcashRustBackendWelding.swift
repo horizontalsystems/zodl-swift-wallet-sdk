@@ -533,14 +533,17 @@ protocol ZcashRustBackendWelding {
     /// - Parameter accountUUID: The account the PCZT spends from.
     /// - Parameter pczt: The PCZT `createPCZTFromProposal` returned, unredacted.
     /// - Parameter binding: The device and account index the account was paired with.
+    /// - Parameter siblingAccounts: Other accounts of the same device that an output may pay. The signing
+    ///   account is skipped when listed.
     /// - Parameter firmwareReply: The connected device's `GET_FIRMWARE_VERSION` reply.
     ///
-    /// - Throws: `LedgerFFIError` when the account cannot be used or the device cannot sign the
-    ///   transaction; nothing has been sent to the device.
+    /// - Throws: `LedgerFFIError` when the account or a sibling account cannot be used or the device
+    ///   cannot sign the transaction; nothing has been sent to the device.
     func createLedgerSignSession(
         accountUUID: AccountUUID,
         pczt: Pczt,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         firmwareReply: Data
     ) async throws -> LedgerSigningSession
 

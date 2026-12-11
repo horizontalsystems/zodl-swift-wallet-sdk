@@ -68,9 +68,10 @@ ur-registry = { git = "https://github.com/KeystoneHQ/keystone-sdk-rust", rev = "
 #
 # The sans-I/O APDU engine for the Ledger Zcash app: pairing commands, BLE framing and the PCZT
 # signing session. Default features only (`std`); the USB HID and speculos transports stay off,
-# since the platform layer moves the bytes. Published from the public zodl-inc/pczt-ledger
-# repository.
-pczt_ledger = "=0.1.0-pre.0"
+# since the platform layer moves the bytes. Pinned by commit to the public zodl-inc/pczt-ledger
+# repository: the output extensions of Zcash app 3.11.2 (the user address and the destination
+# account) are not in a published release yet.
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "ed44d28d5170b6a866a8e48da453253385de8f76" }
 
 # Payment URI parsing (Bitcoin/Litecoin, EIP-681, Solana Pay).
 # TODO: temporary git-rev pin -- switch to a published crates.io release once payment_uri ships
@@ -340,3 +341,4 @@ opt-level = 3
 opt-level = 3
 [profile.test.package.group]
 opt-level = 3
+

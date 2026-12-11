@@ -1399,4 +1399,16 @@ enum ZcashErrorDefinition {
     /// reconnecting would only displace whichever connection replaced this one in turn.
     // sourcery: code="ZLEDG0024"
     case ledgerTransportReplaced
+    /// An output records an address as the one the user entered, and that address is not a Zcash address on the
+    /// transaction's network or does not contain the receiver the output pays. Nothing was sent to the device.
+    /// Not restartable: the transaction itself must be rebuilt.
+    /// - `reason` names the output and the rule; it carries no address.
+    // sourcery: code="ZLEDG0025"
+    case ledgerUserAddressRefused(_ reason: String)
+    /// An output of the transaction cannot be reviewed on the connected Zcash app version, for example one that pays
+    /// another account of the device in a way only a newer app can show. Nothing was sent to the device. Updating the
+    /// Zcash app on the device may let the transaction be signed.
+    /// - `reason` names the output and the rule; it carries no address, key or amount.
+    // sourcery: code="ZLEDG0026"
+    case ledgerOutputNotReviewable(_ reason: String)
 }

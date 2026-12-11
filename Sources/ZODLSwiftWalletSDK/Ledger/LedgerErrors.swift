@@ -46,6 +46,10 @@ extension LedgerFFIError {
             return .ledgerDeviceRefused(statusWord ?? 0x6901, true)
         case .transactionNotSignable:
             return .ledgerTransactionNotSignable(reason)
+        case .userAddressRefused:
+            return .ledgerUserAddressRefused(reason)
+        case .outputNotReviewable:
+            return .ledgerOutputNotReviewable(reason)
         case .malformedReply:
             return .ledgerMalformedReply(reason)
         case .invalidInput:
@@ -95,7 +99,7 @@ extension ZcashError {
             .ledgerBluetoothConnectionFailed, .ledgerDeviceNotFound, .ledgerBluetoothPoweredOff:
             return true
         case .ledgerAppTooOld, .ledgerDeviceMismatch, .ledgerCapsMismatch,
-            .ledgerTransactionNotSignable, .ledgerMalformedReply,
+            .ledgerTransactionNotSignable, .ledgerUserAddressRefused, .ledgerOutputNotReviewable, .ledgerMalformedReply,
             .ledgerInvalidInput, .ledgerInternal, .ledgerBluetoothUnsupported, .ledgerBluetoothUnauthorized,
             .ledgerBluetoothPairingRefused, .ledgerAppNotInstalled, .ledgerTransportReplaced:
             return false

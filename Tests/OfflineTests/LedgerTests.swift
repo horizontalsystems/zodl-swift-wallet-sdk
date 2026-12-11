@@ -840,6 +840,42 @@ final class LedgerErrorMappingTests: XCTestCase {
         XCTAssertEqual(budgetExhausted.ledgerIsRestartable, true)
     }
 
+    func testOutputExtensionRefusalsHaveTheirOwnErrorsAndAreNotRestartable() {
+        XCTAssertEqual(LedgerFFIError.Kind(rawValue: 12), .userAddressRefused)
+        XCTAssertEqual(LedgerFFIError.Kind(rawValue: 13), .outputNotReviewable)
+
+        let userAddress = LedgerFFIError(kind: .userAddressRefused, statusWord: nil, isTransient: false, isRestartable: false, reason: "mismatch")
+            .zcashError
+        guard case let .ledgerUserAddressRefused(reason) = userAddress else {
+            return XCTFail("Unexpected error \(userAddress.code)")
+        }
+        XCTAssertEqual(reason, "mismatch")
+        XCTAssertEqual(userAddress.code, .ledgerUserAddressRefused)
+        XCTAssertEqual(userAddress.ledgerIsRestartable, false)
+
+        let notReviewable = LedgerFFIError(kind: .outputNotReviewable, statusWord: nil, isTransient: false, isRestartable: false, reason: "old app")
+            .zcashError
+        guard case let .ledgerOutputNotReviewable(notReviewableReason) = notReviewable else {
+            return XCTFail("Unexpected error \(notReviewable.code)")
+        }
+        XCTAssertEqual(notReviewableReason, "old app")
+        XCTAssertEqual(notReviewable.code, .ledgerOutputNotReviewable)
+        XCTAssertEqual(notReviewable.ledgerIsRestartable, false)
+    }
+
+    func testAnAppVersionEncodedWithoutTheUserAddressFlagDecodesItAsFalse() throws {
+        let legacy = Data(#"{"major":3,"minor":11,"patch":2,"supportsPczt":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(LedgerAppVersion.self, from: legacy)
+        XCTAssertEqual(decoded.description, "3.11.2")
+        XCTAssertTrue(decoded.supportsPczt)
+        XCTAssertFalse(decoded.supportsUserAddressExtension)
+
+        let parsed = try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(3, 11, 0))
+        XCTAssertTrue(parsed.supportsUserAddressExtension)
+        XCTAssertEqual(try JSONDecoder().decode(LedgerAppVersion.self, from: JSONEncoder().encode(parsed)), parsed)
+        XCTAssertFalse(try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(3, 10, 0)).supportsUserAddressExtension)
+    }
+
     /// `connect(to:)` displacing a live connection with this error cannot be exercised here: it
     /// needs a real `CBPeripheral`, which only CoreBluetooth can hand out. This covers the error
     /// value itself instead.
@@ -986,7 +1022,7 @@ final class LedgerSignerTests: XCTestCase {
 
     private func signer(session: LedgerSigningSession) -> (LedgerSigner, ZcashRustBackendWeldingMock) {
         let backend = ZcashRustBackendWeldingMock()
-        backend.createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue = session
+        backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue = session
         return (LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug)), backend)
     }
 
@@ -1018,7 +1054,7 @@ final class LedgerSignerTests: XCTestCase {
 
         XCTAssertEqual(signed, Data([0x5A]))
         XCTAssertEqual(session.finishCount, 1)
-        let sessionArguments = backend.createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments
+        let sessionArguments = backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments
         XCTAssertEqual(sessionArguments?.firmwareReply, LedgerReplies.firmwareVersion(3, 9, 3))
         XCTAssertEqual(sessionArguments?.pczt, Data([1, 2, 3]))
 
@@ -1164,9 +1200,67 @@ final class LedgerSignerTests: XCTestCase {
         XCTAssertEqual(closeCount, 0, "a ceremony cancelled before its first command reached the device closes nothing")
     }
 
+    func testSiblingAccountsReachTheSession() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        // Thrown from the closure, which the mock calls after it records the arguments.
+        backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure = { _, _, _, _, _ in
+            throw LedgerFFIError.local(.internal, "stop")
+        }
+        let signer = LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug))
+        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 11, 2) }
+        let binding = try binding()
+        let sibling = LedgerSiblingAccount(
+            accountUUID: AccountUUID(id: [UInt8](repeating: 2, count: 16)),
+            binding: LedgerAccountBinding(deviceIdentity: binding.deviceIdentity, zip32AccountIndex: Zip32AccountIndex(1))
+        )
+
+        _ = try? await signer.sign(
+            pczt: Data([1]),
+            accountUUID: accountUUID,
+            binding: binding,
+            siblingAccounts: [sibling],
+            transport: transport,
+            progress: nil
+        )
+
+        let arguments = backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments
+        XCTAssertEqual(arguments?.siblingAccounts, [sibling])
+    }
+
+    func testASiblingPairedWithAnotherDeviceIsRefusedBeforeTheTransportIsUsed() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        let signer = LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug))
+        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 11, 2) }
+        let otherDevice = LedgerAccountBinding(
+            deviceIdentity: try LedgerDeviceIdentity(encoding: "tpk0-\(String(repeating: "ab", count: 32))"),
+            zip32AccountIndex: Zip32AccountIndex(1)
+        )
+        let sibling = LedgerSiblingAccount(accountUUID: AccountUUID(id: [UInt8](repeating: 2, count: 16)), binding: otherDevice)
+
+        do {
+            _ = try await signer.sign(
+                pczt: Data([1]),
+                accountUUID: accountUUID,
+                binding: try binding(),
+                siblingAccounts: [sibling],
+                transport: transport,
+                progress: nil
+            )
+            XCTFail("A sibling of another device must be refused")
+        } catch let error as ZcashError {
+            guard case .ledgerInvalidInput = error else {
+                return XCTFail("Unexpected error \(error.code)")
+            }
+        }
+
+        let received = await transport.received
+        XCTAssertTrue(received.isEmpty)
+        XCTAssertFalse(backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCalled)
+    }
+
     func testASessionTheDeviceCannotBuildReportsTheStructuredError() async throws {
         let backend = ZcashRustBackendWeldingMock()
-        backend.createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError = LedgerFFIError(
+        backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError = LedgerFFIError(
             kind: .deviceRefused,
             statusWord: 0x5515,
             isTransient: true,
@@ -1248,7 +1342,9 @@ final class LedgerSignSessionFFITests: XCTestCase {
         accountUUID: AccountUUID? = nil,
         pczt: Pczt = Data([0x50, 0x43, 0x5A, 0x54]),
         accountIndex: UInt32 = 0,
+        siblings: [LedgerSiblingAccount] = [],
         firmwareReply: Data = LedgerReplies.firmwareVersion(3, 9, 3),
+        reasonContains: String? = nil,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws {
@@ -1257,11 +1353,15 @@ final class LedgerSignSessionFFITests: XCTestCase {
                 accountUUID: accountUUID ?? account,
                 pczt: pczt,
                 binding: try binding(accountIndex: accountIndex),
+                siblingAccounts: siblings,
                 firmwareReply: firmwareReply
             )
             XCTFail("The session must be refused", file: file, line: line)
         } catch let error as LedgerFFIError {
             XCTAssertEqual(error.kind, expected, error.reason, file: file, line: line)
+            if let reasonContains {
+                XCTAssertTrue(error.reason.contains(reasonContains), error.reason, file: file, line: line)
+            }
         }
     }
 
@@ -1279,5 +1379,19 @@ final class LedgerSignSessionFFITests: XCTestCase {
 
     func testAVersionReplyTheDeviceSDKRefusedIsNotASessionInput() async throws {
         try await assertRefused(.cmdNotAccepted, firmwareReply: LedgerReplies.status(0x6901))
+    }
+
+    func testASiblingThatIsNotInTheWalletIsRefused() async throws {
+        let sibling = LedgerSiblingAccount(
+            accountUUID: AccountUUID(id: [UInt8](repeating: 9, count: 16)),
+            binding: try binding(accountIndex: 1)
+        )
+        try await assertRefused(.invalidInput, siblings: [sibling], reasonContains: "sibling account 0 is not in this wallet")
+    }
+
+    func testTheSigningAccountListedAsItsOwnSiblingIsSkipped() async throws {
+        let sibling = LedgerSiblingAccount(accountUUID: account, binding: try binding())
+        // The sibling is skipped, so the session gets as far as the PCZT, which does not parse.
+        try await assertRefused(.invalidInput, siblings: [sibling], reasonContains: "PCZT")
     }
 }

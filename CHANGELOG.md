@@ -115,6 +115,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry points exist only in a library built with the `device-benchmarks` feature (benchmark builds); elsewhere they
   return false.
 
+- `LedgerSiblingAccount`, and a `siblingAccounts: [LedgerSiblingAccount]` parameter on
+  `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`: the
+  wallet's other accounts paired with the same Ledger device. A Zcash app from 3.10.0 shows an output
+  paying one of them as that account rather than as an address. The signing account is skipped when
+  listed. A sibling paired with another device, not in the wallet, without an Orchard viewing key, or
+  at a ZIP 32 index above 100 makes the call throw `ZcashError.ledgerInvalidInput` before anything is
+  sent. `signPCZTWithLedger(pczt:accountUUID:binding:transport:progress:)` still compiles and passes no
+  sibling accounts. `LedgerSiblingAccount` is `Sendable`.
+- `AccountUUID` conforms to `Sendable`.
+- `LedgerAppVersion.supportsUserAddressExtension` tells whether the connected Zcash app shows the whole
+  unified address a payment was sent to (3.11.0 and later), for example to suggest updating the app.
 - Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
   URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
   each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
@@ -157,6 +168,32 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `@_spi(QuantumSafe)` stops compiling ("does not conform to protocol"), because the
   defaults are not visible there; import the SDK with `@_spi(QuantumSafe)` in that file. See
   `MIGRATING.md`.
+
+- `ZcashError` and `ZcashErrorCode` have two new cases, both thrown by `Synchronizer.signPCZTWithLedger`
+  before anything is sent to the device and neither restartable: `ledgerUserAddressRefused(_:)`
+  (`ZLEDG0025`) when an output's recorded user address does not contain the receiver it pays, and
+  `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the connected app version cannot review an
+  output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
+  type stops compiling until the new cases are handled. See MIGRATING.md.
+- `Synchronizer.signPCZTWithLedger` throws `ZcashError.ledgerAppTooOld` only when updating the Zcash
+  app would clear every reason the transaction is refused. That now includes a memo an app before
+  3.9.4 would review as a wrong digest, which was `ledgerTransactionNotSignable`. A transaction also
+  refused for a reason a newer app keeps, such as a refused user address, throws that reason's error
+  instead.
+- The `Synchronizer` protocol requirement is now
+  `signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`. The old signature is
+  a protocol extension method that forwards with no sibling accounts. A conformer that implements the
+  old signature must implement the new one instead, or calls through the protocol reach the default,
+  which throws. See MIGRATING.md.
+- `LedgerAppVersion` has a new stored property, `supportsUserAddressExtension`. A value encoded by an
+  earlier version decodes it as `false`.
+- Ledger signing knows Zcash app 3.10.0 through 3.11.2 and holds each to its own limits: an app from
+  3.10.0 accepts change split across several notes. An app newer than 3.11.2 is still held to the
+  strictest limits every known app honours.
+- A Zcash app from 3.11.0 shows, for each payment, the whole unified address the user entered, which
+  the SDK records in the PCZT. `Synchronizer.signPCZTWithLedger` now checks that address first: when
+  it is not a Zcash address on the transaction's network, or does not contain the receiver the output
+  pays, the ceremony throws `ZcashError.ledgerUserAddressRefused` before anything is sent.
 - The OHTTP core is `zodl-ohttp-client` 2.6.0 (was 2.1.0; see its changelog, sections "2.2.0"
   to "2.6.0"): relay lists and relay weights (see Added), and a relay weights key of the other
   network is refused naming `relay_weights_pubkey`.
@@ -340,6 +377,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded at its height, and from a note commitment tree conflict, as it does from a reorg: it
   truncates to 10 blocks below and scans again. After five such recoveries in a row the pass fails.
   Before, such a pass failed.
+
+## Fixed
+
+- Ledger devices running Zcash app 3.10.0 or newer can sign again. A signing session for an app newer
+  than the Ledger engine knows is held to the strictest limits every known app honours, instead of being refused.
 
 # 8.2.0 - 2026-11-27
 

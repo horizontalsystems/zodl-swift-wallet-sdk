@@ -2443,25 +2443,25 @@ class SynchronizerMock: Synchronizer {
 
     // MARK: - signPCZTWithLedger
 
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError: Error?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount = 0
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCalled: Bool {
-        return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount > 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError: Error?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount = 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCalled: Bool {
+        return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount > 0
     }
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue: Pczt!
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue: Pczt!
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, [LedgerSiblingAccount], LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
 
-    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
-        if let error = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError {
+    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
+        if let error = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError {
             throw error
         }
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount += 1
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, transport: transport, progress: progress)
-        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure {
-            return try await closure(pczt, accountUUID, binding, transport, progress)
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount += 1
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, siblingAccounts: siblingAccounts, transport: transport, progress: progress)
+        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure {
+            return try await closure(pczt, accountUUID, binding, siblingAccounts, transport, progress)
         } else {
-            return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue
+            return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue
         }
     }
 
@@ -5883,25 +5883,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createLedgerSignSession
 
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError: Error?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount = 0
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCalled: Bool {
-        return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount > 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError: Error?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount = 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCalled: Bool {
+        return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount > 0
     }
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data)?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue: LedgerSigningSession!
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, Data) async throws -> LedgerSigningSession)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue: LedgerSigningSession!
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, [LedgerSiblingAccount], Data) async throws -> LedgerSigningSession)?
 
-    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data) async throws -> LedgerSigningSession {
-        if let error = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError {
+    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data) async throws -> LedgerSigningSession {
+        if let error = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError {
             throw error
         }
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount += 1
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, firmwareReply: firmwareReply)
-        if let closure = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure {
-            return try await closure(accountUUID, pczt, binding, firmwareReply)
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount += 1
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, siblingAccounts: siblingAccounts, firmwareReply: firmwareReply)
+        if let closure = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure {
+            return try await closure(accountUUID, pczt, binding, siblingAccounts, firmwareReply)
         } else {
-            return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue
+            return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue
         }
     }
 

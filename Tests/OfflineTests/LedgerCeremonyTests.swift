@@ -104,7 +104,7 @@ final class LedgerCeremonyTests: XCTestCase {
 
     private func signer(session: LedgerSigningSession) -> LedgerSigner {
         let backend = ZcashRustBackendWeldingMock()
-        backend.createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue = session
+        backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue = session
         return LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug))
     }
 

@@ -727,6 +727,7 @@ impl Wallet {
             orchard_fvk: self.ufvk.orchard().cloned(),
             transparent_key: self.ufvk.transparent().cloned(),
             caps,
+            other_accounts: Vec::new(),
         }
     }
 }
@@ -818,6 +819,17 @@ fn synthetic_note(fvk: &FullViewingKey, value: u64) -> (Note, MerklePath, orchar
 /// V5, a real Orchard spend paying one Orchard output to the account and transparent change to the
 /// account's internal address.
 fn orchard_spend_pczt(wallet: &Wallet) -> Pczt {
+    let own = wallet
+        .ufvk
+        .orchard()
+        .expect("orchard")
+        .address_at(0u32, Scope::External);
+    orchard_spend_pczt_to(wallet, own)
+}
+
+/// V5, a real Orchard spend paying one Orchard output to `recipient`, recoverable by the account's
+/// external outgoing viewing key, and transparent change to the account's internal address.
+fn orchard_spend_pczt_to(wallet: &Wallet, recipient: orchard::Address) -> Pczt {
     let fvk = wallet.ufvk.orchard().expect("orchard").clone();
     let (internal, _) = wallet.internal();
     let (note, merkle_path, anchor) = synthetic_note(&fvk, 1_000_000);
@@ -839,7 +851,7 @@ fn orchard_spend_pczt(wallet: &Wallet) -> Pczt {
     builder
         .add_orchard_output::<zip317::FeeRule>(
             Some(fvk.to_ovk(Scope::External)),
-            fvk.address_at(0u32, Scope::External),
+            recipient,
             Zatoshis::const_from_u64(100_000),
             MemoBytes::empty(),
         )
@@ -987,6 +999,33 @@ fn a_session_is_refused_for_an_app_that_predates_pczt_signing() {
         result.err().map(|e| e.kind()),
         Some(LedgerErrorKind::AppTooOld)
     );
+}
+
+/// Every released app from 3.10.0 to the engine's firmware pin gets a session under its own bounds,
+/// and an app newer than the pin still gets one: it is held to the strictest bounds every known app
+/// honours instead of being refused as an unknown version.
+#[test]
+fn a_session_is_built_for_current_apps_and_for_apps_newer_than_the_engines_firmware_pin() {
+    let wallet = Wallet::new();
+    for version in [
+        (3, 10, 0),
+        (3, 11, 0),
+        (3, 11, 1),
+        (3, 11, 2),
+        (3, 11, 3),
+        (3, 12, 0),
+    ] {
+        let result = build_session(
+            transparent_only_pczt(&wallet),
+            wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
+            &|address| wallet.lookup(address),
+        );
+        assert!(
+            result.is_ok(),
+            "app {version:?} is refused: {:?}",
+            result.err().map(|e| e.kind())
+        );
+    }
 }
 
 #[test]
@@ -1173,4 +1212,401 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt() {
             .spend_auth_sig(),
         &Some(signature)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Output extensions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_app_version_reports_whether_the_app_reads_the_user_address_extension() {
+    let reads = |major, minor, patch| {
+        let reply = firmware_version_reply(major, minor, patch);
+        let version = unsafe { zcashlc_ledger_parse_app_version(reply.as_ptr(), reply.len()) };
+        assert!(!version.is_null());
+        let reads = unsafe { (*version).supports_user_address_extension };
+        unsafe { zcashlc_ledger_free_app_version(version) };
+        reads
+    };
+    assert!(!reads(3, 9, 4));
+    assert!(!reads(3, 10, 0));
+    assert!(reads(3, 11, 0));
+    assert!(reads(3, 11, 2));
+}
+
+/// Another account of the test seed, standing in for another Ledger account of the device.
+fn sibling_ufvk(index: u32) -> UnifiedFullViewingKey {
+    let account = AccountId::try_from(index).expect("a valid account index");
+    UnifiedSpendingKey::from_seed(&v5_network(), &[1u8; 32], account)
+        .expect("a spending key derives")
+        .to_unified_full_viewing_key()
+}
+
+fn uuid_of(byte: u8) -> AccountUuid {
+    AccountUuid::from_uuid(uuid::Uuid::from_bytes([byte; 16]))
+}
+
+const SIGNING_UUID: u8 = 0xA0;
+const SIBLING_UUID: u8 = 0xA1;
+const UNKNOWN_UUID: u8 = 0xEE;
+const SIBLING_INDEX: u32 = 1;
+
+/// A wallet holding the signing account and one sibling at `SIBLING_INDEX`, both with keys.
+fn wallet_lookup(uuid: AccountUuid) -> Result<Option<SiblingKeys>, LedgerError> {
+    Ok(if uuid == uuid_of(SIBLING_UUID) {
+        Some(SiblingKeys {
+            ufvk: Some(sibling_ufvk(SIBLING_INDEX)),
+            derivation_index: None,
+        })
+    } else if uuid == uuid_of(SIGNING_UUID) {
+        Some(SiblingKeys {
+            ufvk: Some(Wallet::new().ufvk),
+            derivation_index: Some(AccountId::ZERO),
+        })
+    } else {
+        None
+    })
+}
+
+fn resolve(
+    siblings: &[(AccountUuid, u32)],
+    lookup: &SiblingLookup<'_>,
+) -> Result<Vec<OtherAccount>, LedgerError> {
+    other_accounts(uuid_of(SIGNING_UUID), AccountId::ZERO, siblings, lookup)
+}
+
+#[test]
+fn a_sibling_resolves_to_its_orchard_key_and_the_signing_account_is_skipped() {
+    let accounts = resolve(
+        &[
+            (uuid_of(SIGNING_UUID), 0),
+            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
+        ],
+        &wallet_lookup,
+    )
+    .expect("the sibling resolves");
+    let expected = OtherAccount::new(
+        AccountId::try_from(SIBLING_INDEX).expect("index"),
+        sibling_ufvk(SIBLING_INDEX)
+            .orchard()
+            .expect("orchard")
+            .clone(),
+    )
+    .expect("declarable");
+    assert_eq!(accounts, vec![expected]);
+
+    assert!(resolve(&[], &wallet_lookup).expect("none").is_empty());
+}
+
+#[test]
+fn a_sibling_the_device_cannot_be_told_about_is_refused_not_skipped() {
+    let refused = |siblings: &[(AccountUuid, u32)], lookup: &SiblingLookup<'_>| {
+        let error = resolve(siblings, lookup).expect_err("refused");
+        assert_eq!(error.kind(), LedgerErrorKind::InvalidInput);
+        error.to_string()
+    };
+
+    // Not an account of the wallet.
+    let reason = refused(&[(uuid_of(UNKNOWN_UUID), SIBLING_INDEX)], &wallet_lookup);
+    assert!(reason.contains("sibling account 0") && reason.contains("not in this wallet"));
+
+    // The index of the account being spent, under another uuid.
+    let reason = refused(&[(uuid_of(SIBLING_UUID), 0)], &wallet_lookup);
+    assert!(reason.contains("account being spent"));
+
+    // An index no ZIP 32 path can hold.
+    let reason = refused(&[(uuid_of(SIBLING_UUID), 1 << 31)], &wallet_lookup);
+    assert!(reason.contains("2^31"));
+
+    // An index above the highest the device accepts as a destination.
+    let above = pczt_ledger::apdu::encode::MAX_DECLARED_ACCOUNT_INDEX + 1;
+    let high = |_: AccountUuid| {
+        Ok(Some(SiblingKeys {
+            ufvk: Some(sibling_ufvk(above)),
+            derivation_index: None,
+        }))
+    };
+    let reason = refused(&[(uuid_of(SIBLING_UUID), above)], &high);
+    assert!(reason.contains("cannot be declared"));
+
+    // A viewing key without an Orchard item.
+    let sapling_only = {
+        let sapling = sibling_ufvk(SIBLING_INDEX)
+            .sapling()
+            .expect("sapling")
+            .to_bytes();
+        let container =
+            Ufvk::try_from_items(Revision::R0, vec![Uitem::Data(Fvk::Sapling(sapling))])
+                .expect("a revision 0 container");
+        UnifiedFullViewingKey::parse(&container).expect("a valid key")
+    };
+    let no_orchard = |_: AccountUuid| {
+        Ok(Some(SiblingKeys {
+            ufvk: Some(sapling_only.clone()),
+            derivation_index: None,
+        }))
+    };
+    let reason = refused(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &no_orchard);
+    assert!(reason.contains("no Orchard component"));
+
+    // No viewing key at all.
+    let no_key = |_: AccountUuid| {
+        Ok(Some(SiblingKeys {
+            ufvk: None,
+            derivation_index: None,
+        }))
+    };
+    let reason = refused(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &no_key);
+    assert!(reason.contains("no unified full viewing key"));
+
+    // Paired at another index than the one the wallet derived the account at.
+    let derived_elsewhere = |_: AccountUuid| {
+        Ok(Some(SiblingKeys {
+            ufvk: Some(sibling_ufvk(SIBLING_INDEX)),
+            derivation_index: Some(AccountId::try_from(SIBLING_INDEX + 1).expect("index")),
+        }))
+    };
+    let reason = refused(
+        &[(uuid_of(SIBLING_UUID), SIBLING_INDEX)],
+        &derived_elsewhere,
+    );
+    assert!(reason.contains("another ZIP 32 index"));
+
+    // A later entry is named by its position.
+    let reason = refused(
+        &[
+            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
+            (uuid_of(UNKNOWN_UUID), SIBLING_INDEX + 1),
+        ],
+        &wallet_lookup,
+    );
+    assert!(reason.contains("sibling account 1"));
+}
+
+#[test]
+fn the_sibling_array_crosses_the_ffi_by_uuid_and_index() {
+    assert!(
+        unsafe { sibling_pairs(ptr::null(), 0) }
+            .expect("an empty list")
+            .is_empty()
+    );
+    assert_eq!(
+        unsafe { sibling_pairs(ptr::null(), 1) }
+            .expect_err("refused")
+            .kind(),
+        LedgerErrorKind::Internal
+    );
+
+    let siblings = [
+        FfiLedgerSiblingAccount {
+            account_uuid: [SIBLING_UUID; 16],
+            zip32_account_index: SIBLING_INDEX,
+        },
+        FfiLedgerSiblingAccount {
+            account_uuid: [UNKNOWN_UUID; 16],
+            zip32_account_index: 7,
+        },
+    ];
+    assert_eq!(
+        unsafe { sibling_pairs(siblings.as_ptr(), siblings.len()) }.expect("pairs"),
+        vec![
+            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
+            (uuid_of(UNKNOWN_UUID), 7)
+        ]
+    );
+}
+
+/// The destination-account extensions a session's plan sends.
+fn declared_accounts(state: &SessionState) -> Vec<u32> {
+    state
+        .session
+        .plan()
+        .stream()
+        .orchard_actions()
+        .iter()
+        .filter_map(|action| match action.extension() {
+            Some(pczt_ledger::apdu::encode::OutputExtension::DestinationAccount(index)) => {
+                Some(*index)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_output_to_a_sibling_is_declared_to_an_app_that_reads_the_extension() {
+    let wallet = Wallet::new();
+    let recipient = sibling_ufvk(SIBLING_INDEX)
+        .orchard()
+        .expect("orchard")
+        .address_at(0u32, Scope::External);
+    let siblings = resolve(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &wallet_lookup)
+        .expect("the sibling resolves");
+
+    let session = |caps: DeviceCaps, other_accounts: Vec<OtherAccount>| {
+        let mut inputs = wallet.inputs(caps);
+        inputs.other_accounts = other_accounts;
+        build_session(
+            orchard_spend_pczt_to(&wallet, recipient),
+            inputs,
+            &|address| wallet.lookup(address),
+        )
+        .map_err(|e| e.to_string())
+        .expect("a session is built")
+    };
+
+    let declared = session(DeviceCaps::from_version(3, 11, 2), siblings.clone());
+    assert_eq!(declared_accounts(&declared), vec![SIBLING_INDEX]);
+
+    // Without the sibling, the output is reviewed by its address.
+    let undeclared = session(DeviceCaps::from_version(3, 11, 2), Vec::new());
+    assert!(declared_accounts(&undeclared).is_empty());
+
+    // An app that predates the extension is sent the plain record; the spending account's
+    // outgoing viewing key still lets it review the output.
+    let older = session(DeviceCaps::from_version(3, 9, 4), siblings);
+    assert!(declared_accounts(&older).is_empty());
+}
+
+#[test]
+fn the_spent_account_declared_as_its_own_sibling_is_invalid_input() {
+    let wallet = Wallet::new();
+    let own = wallet.ufvk.orchard().expect("orchard").clone();
+    let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 11, 2));
+    inputs.other_accounts = vec![OtherAccount::new(AccountId::ZERO, own.clone()).expect("index")];
+    let error = build_session(
+        orchard_spend_pczt_to(&wallet, own.address_at(0u32, Scope::External)),
+        inputs,
+        &|address| wallet.lookup(address),
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(error.kind(), LedgerErrorKind::InvalidInput);
+}
+
+#[test]
+fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
+    use pczt_ledger::{limits::Section, plan::UserAddressRefusal};
+
+    let kind = |violations: Vec<LedgerViolation>| {
+        session_error(&SessionError::Validation(violations), false).kind()
+    };
+
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::Orchard,
+            index: 0,
+            reason: UserAddressRefusal::MissingPaidReceiver,
+        })]),
+        LedgerErrorKind::UserAddressRefused
+    );
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::TransparentOutput,
+            index: 1,
+            reason: UserAddressRefusal::NotAnAddress,
+        })]),
+        LedgerErrorKind::UserAddressRefused
+    );
+
+    for violation in [
+        LimitViolation::OutputExtensionUnsupported {
+            section: Section::Orchard,
+            index: 0,
+            tag: pczt_ledger::apdu::encode::OUTPUT_EXTENSION_USER_ADDRESS,
+            version: (3, 10, 0),
+        },
+        LimitViolation::DeclaredOutputUnreadable {
+            section: Section::Orchard,
+            index: 0,
+        },
+        LimitViolation::TooManyDeclaredAccounts { got: 5, max: 4 },
+    ] {
+        assert_eq!(
+            kind(vec![LedgerViolation::Limit(violation)]),
+            LedgerErrorKind::OutputNotReviewable
+        );
+    }
+
+    assert_eq!(
+        kind(vec![LedgerViolation::Plan(
+            PlanError::DeclaredAccountIsSpent {
+                section: Section::Orchard,
+                index: 0,
+                account: 0,
+            }
+        )]),
+        LedgerErrorKind::InvalidInput
+    );
+
+    // An app too old to sign at all outranks an output it could not review: updating the app
+    // clears both.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::DeclaredOutputUnreadable {
+                section: Section::Orchard,
+                index: 0,
+            }),
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+        ]),
+        LedgerErrorKind::AppTooOld
+    );
+
+    // An app that hashes memos is too old as well.
+    assert_eq!(
+        kind(vec![LedgerViolation::Limit(
+            LimitViolation::HashedMemoUnsupported {
+                section: Section::Orchard,
+                index: 0,
+            }
+        )]),
+        LedgerErrorKind::AppTooOld
+    );
+
+    // A refused user address is not hidden behind an update: a newer app refuses it too.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+            LedgerViolation::Plan(PlanError::UserAddressRefused {
+                section: Section::Orchard,
+                index: 0,
+                reason: UserAddressRefusal::MissingPaidReceiver,
+            }),
+        ]),
+        LedgerErrorKind::UserAddressRefused
+    );
+
+    // Neither is a violation no update clears.
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (3, 5, 0),
+                required: (3, 6, 0),
+            }),
+            LedgerViolation::SaplingPresent,
+        ]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+
+    assert_eq!(
+        kind(vec![LedgerViolation::SaplingPresent]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+
+    // The reason names the output and the rule, never the address.
+    let error = session_error(
+        &SessionError::Validation(vec![LedgerViolation::Plan(PlanError::UserAddressRefused {
+            section: Section::Orchard,
+            index: 2,
+            reason: UserAddressRefusal::MissingPaidReceiver,
+        })]),
+        false,
+    );
+    assert!(error.to_string().contains("does not contain the receiver"));
 }

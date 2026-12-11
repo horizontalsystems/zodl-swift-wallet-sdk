@@ -72,6 +72,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (benchmark builds); elsewhere both return false with the last error set. The Swift wrappers are
   debug-only.
 
+- `FfiLedgerSiblingAccount { uint8_t account_uuid[16]; uint32_t zip32_account_index; }` names another
+  account of the wallet paired with the same Ledger device, for `zcashlc_ledger_sign_session_new`.
+
+- `LedgerErrorKind` (the `kind` of `FfiLedgerError`) has two new values. `12`
+  (`UserAddressRefused`): an output's recorded user address is not a Zcash address on the
+  transaction's network or does not contain the receiver the output pays. `13`
+  (`OutputNotReviewable`): the connected app version cannot review an output, such as one paying
+  another account of the device that only a newer app can show. `zcashlc_ledger_sign_session_new`
+  reports both before anything is sent.
+
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
   recomputes a vote round id the way the vote chain derives it (Poseidon P128Pow5T3, ConstantLength<8>) and
@@ -774,6 +784,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   installed a relay weights key (0.7.0 posted every request through the first relay), an outer
   `400` or `422` fails the request instead of sending it a second time, and a relay refusal in an
   error message shows the size of its body, never its text.
+
+- `zcashlc_ledger_sign_session_new` takes two more trailing arguments, `const FfiLedgerSiblingAccount
+  *siblings, uintptr_t siblings_len`: the wallet's other accounts of the same device, by uuid and paired
+  ZIP 32 index. An output paying one of them is shown by a Zcash app from 3.10.0 as that account. Pass
+  `NULL, 0` for none. The signing account is skipped when listed; an entry that is not an account of
+  the wallet, has the signing account's index, has no Orchard viewing key, or has an index above 100
+  fails the call with `InvalidInput`. Existing callers must pass the two new arguments.
+
+- `FfiLedgerAppVersion` (from `zcashlc_ledger_parse_app_version`) has a new trailing field,
+  `supports_user_address_extension`: whether the app shows the whole unified address a payment was
+  sent to (Zcash app 3.11.0 and later). A caller that reads the struct must be rebuilt against the
+  new header.
 
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
