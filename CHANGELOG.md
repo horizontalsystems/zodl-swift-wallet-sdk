@@ -8,6 +8,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `Zip317.marginalFee(networkType:targetHeight:)` and `Zip317.minimumFee(networkType:targetHeight:)`
+  return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
+  `targetHeight` on `networkType`, from librustzcash. For a transaction built now, pass the block
+  after the chain tip. They follow the ZIP 2009 fee reduction. They throw the new
+  `ZcashError.rustZip317Fee(_:)` (`ZRUST0164`) when the Rust layer does not know the network.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
@@ -146,7 +151,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Proposal.totalFeeRequired()` is lower, and the value at or below which note selection leaves a
   note out, and change counts as dust, falls from 5,000 to 1,000 zatoshis. `Zip317.marginalFee`
   and `NetworkConstants.defaultFee()` keep returning 5,000 and 10,000, the fees before the
-  reduction, and their documentation now says so.
+  reduction. Both are now deprecated: use `Zip317.marginalFee(networkType:targetHeight:)` and
+  `Zip317.minimumFee(networkType:targetHeight:)`.
 - `getAccountsBalances()` reports no spendable Sapling or Orchard value, and proposals that spend
   shielded notes fail, while the wallet's scanned height lags the chain tip by the confirmations a
   spend requires or more. Both recover once the wallet has scanned to that depth; before, notes

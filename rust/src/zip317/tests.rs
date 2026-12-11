@@ -61,3 +61,69 @@ fn the_grace_actions_cost_two_marginal_fees() {
     }
     assert_eq!(standard_fee_for_orchard_actions(3), 3 * marginal);
 }
+
+/// The network ids of the FFI, with the height from which ZIP 2009 applies on each network.
+const REDUCTION_HEIGHTS: [(u32, u32); 2] = [
+    (crate::NETWORK_ID_MAINNET, 3_590_000),
+    (crate::NETWORK_ID_TESTNET, 4_465_026),
+];
+
+#[test]
+fn the_marginal_fee_at_a_height_is_5000_before_zip_2009_and_1000_from_it() {
+    for (network_id, reduction) in REDUCTION_HEIGHTS {
+        assert_eq!(
+            zcashlc_zip317_marginal_fee_at(network_id, reduction - 1),
+            5_000
+        );
+        assert_eq!(zcashlc_zip317_marginal_fee_at(network_id, reduction), 1_000);
+    }
+}
+
+/// The minimum fee is the marginal fee times the grace actions, at the same height.
+#[test]
+fn the_minimum_fee_at_a_height_is_the_marginal_fee_times_the_grace_actions() {
+    for (network_id, reduction) in REDUCTION_HEIGHTS {
+        for height in [reduction - 1, reduction] {
+            assert_eq!(
+                zcashlc_zip317_minimum_fee_at(network_id, height),
+                zip317::GRACE_ACTIONS as i64 * zcashlc_zip317_marginal_fee_at(network_id, height)
+            );
+        }
+    }
+}
+
+/// The fee at a height is what the proposals' fee rule charges per logical action at that height.
+#[test]
+fn the_marginal_fee_at_a_height_is_what_the_standard_fee_rule_charges_per_action() {
+    let fee_for = |height: u32, actions: usize| {
+        StandardFeeRule::Zip317
+            .fee_required(
+                &MAIN_NETWORK,
+                BlockHeight::from_u32(height),
+                std::iter::empty::<InputSize>(),
+                std::iter::empty::<usize>(),
+                0,
+                0,
+                actions,
+                0,
+            )
+            .expect("the fee is computable")
+            .into_u64() as i64
+    };
+    for height in [3_590_000 - 1, 3_590_000] {
+        assert_eq!(
+            fee_for(height, 4) - fee_for(height, 3),
+            zcashlc_zip317_marginal_fee_at(crate::NETWORK_ID_MAINNET, height)
+        );
+        assert_eq!(
+            fee_for(height, 2),
+            zcashlc_zip317_minimum_fee_at(crate::NETWORK_ID_MAINNET, height)
+        );
+    }
+}
+
+#[test]
+fn the_fee_at_a_height_of_an_unknown_network_is_refused() {
+    assert_eq!(zcashlc_zip317_marginal_fee_at(u32::MAX, 3_590_000), -1);
+    assert_eq!(zcashlc_zip317_minimum_fee_at(u32::MAX, 3_590_000), -1);
+}

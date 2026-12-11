@@ -3222,9 +3222,36 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         return BlockHeight(height)
     }
 
-    /// The ZIP 317 marginal fee, as librustzcash defines it. Stateless (no db access).
+    /// The ZIP 317 marginal fee before ZIP 2009, as librustzcash defines it. Stateless (no db access).
     static func zip317MarginalFee() -> Zatoshi {
         Zatoshi(Int64(zcashlc_zip317_marginal_fee()))
+    }
+
+    /// The ZIP 317 marginal fee for a transaction expected to be mined at `targetHeight` on
+    /// `networkType`, as librustzcash computes it. Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network, which
+    ///   is the case for `.regtest` before its parameters are registered.
+    static func zip317MarginalFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        let fee = zcashlc_zip317_marginal_fee_at(networkType.networkId, UInt32(targetHeight))
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MarginalFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
+    }
+
+    /// The ZIP 317 minimum fee for a transaction expected to be mined at `targetHeight` on
+    /// `networkType`: the marginal fee times the grace actions, as librustzcash computes it.
+    /// Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when the Rust layer does not know the network, which
+    ///   is the case for `.regtest` before its parameters are registered.
+    static func zip317MinimumFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        let fee = zcashlc_zip317_minimum_fee_at(networkType.networkId, UInt32(targetHeight))
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MinimumFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
     }
 
     /// Reports whether creating the transactions of `proposal` needs the Sapling proving
