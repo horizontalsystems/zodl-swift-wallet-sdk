@@ -242,10 +242,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   activation height in this release, so this applies only to a network from
   `ZcashNetworkBuilder.regtest(activationHeights:)` or
   `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
-- `ZcashError` and `ZcashErrorCode` have new cases `rustProposeTransferFromPools` (`ZRUST0177`),
-  `rustProposeSendMaxFromPools` (`ZRUST0178`), `rustProposeTransparentTransfer` (`ZRUST0179`),
-  `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an
-  exhaustive `switch` over either type stops compiling until they are handled.
+- `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
+  `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
+  `rustProposeTransparentTransfer` (`ZRUST0179`), `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`)
+  and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type stops compiling
+  until they are handled.
 
 ## Fixed
 
