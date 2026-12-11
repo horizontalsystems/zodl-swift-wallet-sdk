@@ -5,7 +5,10 @@ over Bluetooth LE. The device holds the spending keys: the wallet imports the ac
 full viewing key, builds transactions as PCZTs, and has the device sign them.
 
 Supported devices are the Bluetooth models (Nano X, Stax, Flex and Nano Gen5) running Zcash app
-3.6.0 or newer. A transaction with Ironwood outputs needs app 3.9.0 or newer; 3.9.3 is recommended.
+3.12.0 or newer, the first that accepts a transaction built after NU8. Pairing and signing refuse an
+older app with `ZcashError.ledgerAppTooOld` before anything is exported or sent. An app newer than
+3.12.0 is held to the strictest limits every known app honours, which refuse a transaction built after
+NU8 until the SDK knows that app.
 
 The engine behind this is `pczt_ledger` (zodl-inc/pczt-ledger). It performs no I/O: the SDK moves the
 bytes, and every protocol rule, pre-flight check and parser lives in the engine.

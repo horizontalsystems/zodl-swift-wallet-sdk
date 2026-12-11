@@ -285,6 +285,25 @@ let signed = try await synchronizer.signPCZTWithLedger(
 )
 ```
 
+## Ledger pairing and signing need Zcash app 3.12.0
+
+`LedgerDevice.pairAccount(zip32AccountIndex:)` and `Synchronizer.signPCZTWithLedger` throw
+`ZcashError.ledgerAppTooOld` for a Zcash app before 3.12.0, which they used to accept from 3.6.0.
+Nothing is exported or sent. Show the user how to update the app, and let them retry:
+
+```swift
+do {
+    let pairing = try await ledger.pairAccount(zip32AccountIndex: index)
+    // ...
+} catch ZcashError.ledgerAppTooOld {
+    // "Update the Zcash app on your Ledger in Ledger Live", then retry.
+}
+```
+
+To warn before pairing, read `LedgerDevice.appVersion()` and check `supportsPczt`. A stored
+`LedgerAppVersion` keeps the answer of the SDK that encoded it; read the version from the device
+again.
+
 ## Ledger signing refusals
 
 `Synchronizer.signPCZTWithLedger` reports two refusals that were `ledgerTransactionNotSignable` or

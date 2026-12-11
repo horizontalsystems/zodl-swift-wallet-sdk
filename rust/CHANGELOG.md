@@ -8,6 +8,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_ledger_parse_app_version`: `FfiLedgerAppVersion::supports_pczt` is `true` only from Zcash
+  app 3.12.0, the oldest app this library pairs and signs with (the first that accepts the NU8
+  consensus branch id). `zcashlc_ledger_sign_session_new` refuses an older app with
+  `LedgerErrorKind` `3` (`AppTooOld`) before anything is sent. An app newer than 3.12.0 gets a
+  session under the strictest limits every known app honours, which refuse a transaction with the NU8
+  branch id (`TransactionNotSignable`).
+- The `pczt_ledger` engine is pinned to `057f5f7`, which knows Zcash app 3.12.0.
+
 - `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
   through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
   `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and

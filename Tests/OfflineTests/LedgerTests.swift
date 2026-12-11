@@ -282,7 +282,7 @@ final class LedgerDeviceTests: XCTestCase {
     /// of `testnetUFVK()`.
     private func device(
         ufvk: String,
-        version: Data = LedgerReplies.firmwareVersion(3, 9, 3),
+        version: Data = LedgerReplies.firmwareVersion(3, 12, 0),
         vkReply: Data? = nil,
         identityKey: @escaping @Sendable (Int) -> Data = { _ in LedgerReplies.seedIdentityPoint }
     ) -> ScriptedLedgerTransport {
@@ -315,7 +315,7 @@ final class LedgerDeviceTests: XCTestCase {
         XCTAssertEqual(pairing.ufvk, ufvk)
         XCTAssertEqual(pairing.binding.zip32AccountIndex, Zip32AccountIndex(0))
         XCTAssertTrue(pairing.binding.deviceIdentity.stringEncoded.hasPrefix("tpk0-"))
-        XCTAssertEqual(pairing.appVersion.description, "3.9.3")
+        XCTAssertEqual(pairing.appVersion.description, "3.12.0")
         XCTAssertTrue(pairing.appVersion.supportsPczt)
 
         let identity = try await ledger.deviceIdentity()
@@ -397,7 +397,7 @@ final class LedgerDeviceTests: XCTestCase {
         let transport = ScriptedLedgerTransport { apdu, history in
             switch apdu[1] {
             case LedgerReplies.getFirmwareVersion:
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             case LedgerReplies.getWalletPublicKey:
                 return LedgerReplies.walletPublicKey(LedgerReplies.seedIdentityPoint)
             case LedgerReplies.getVK:
@@ -430,7 +430,7 @@ final class LedgerDeviceTests: XCTestCase {
 
     func testALedgerDeviceCallCancelledWhileItWaitsForAnotherCallClosesNothing() async throws {
         let transport = ScriptedLedgerTransport(delayNanoseconds: 500_000_000) { _, _ in
-            LedgerReplies.firmwareVersion(3, 9, 3)
+            LedgerReplies.firmwareVersion(3, 12, 0)
         }
         let ledger = LedgerDevice(transport: transport, networkType: .testnet)
 
@@ -453,7 +453,7 @@ final class LedgerDeviceTests: XCTestCase {
         }
 
         let version = try await first.value
-        XCTAssertEqual(version.description, "3.9.3", "the call that holds the device completes normally")
+        XCTAssertEqual(version.description, "3.12.0", "the call that holds the device completes normally")
         let received = await transport.received
         XCTAssertEqual(received.count, 1, "the cancelled call never reached the device")
         let closeCount = await transport.closeCount
@@ -462,18 +462,33 @@ final class LedgerDeviceTests: XCTestCase {
 
     func testPairAccountRefusesAnAppThatCannotSign() async throws {
         let ufvk = try testnetUFVK()
-        let transport = device(ufvk: ufvk.stringEncoded, version: LedgerReplies.firmwareVersion(3, 5, 0))
-        let ledger = LedgerDevice(transport: transport, networkType: .testnet)
+        // 3.5.0 predates PCZT signing; 3.11.2 and 3.11.3 sign PCZTs but refuse a transaction built
+        // after NU8, so this SDK pairs only from 3.12.0.
+        for version in [(3, 5, 0), (3, 11, 2), (3, 11, 3)] as [(UInt8, UInt8, UInt8)] {
+            let transport = device(ufvk: ufvk.stringEncoded, version: LedgerReplies.firmwareVersion(version.0, version.1, version.2))
+            let ledger = LedgerDevice(transport: transport, networkType: .testnet)
 
-        do {
-            _ = try await ledger.pairAccount(zip32AccountIndex: Zip32AccountIndex(0))
-            XCTFail("An app without PCZT support must be refused")
-        } catch let error as ZcashError {
-            XCTAssertEqual(error, .ledgerAppTooOld(""))
+            do {
+                _ = try await ledger.pairAccount(zip32AccountIndex: Zip32AccountIndex(0))
+                XCTFail("Zcash app \(version) must be refused")
+            } catch let error as ZcashError {
+                XCTAssertEqual(error, .ledgerAppTooOld(""))
+            }
+
+            let instructions = await transport.instructions
+            XCTAssertEqual(instructions, [LedgerReplies.getFirmwareVersion], "nothing is exported from \(version)")
         }
+    }
 
-        let instructions = await transport.instructions
-        XCTAssertEqual(instructions, [LedgerReplies.getFirmwareVersion])
+    func testTheAppVersionReportsWhetherThisSDKPairsAndSignsWithIt() throws {
+        for version in [(3, 9, 3), (3, 11, 2), (3, 11, 3)] as [(UInt8, UInt8, UInt8)] {
+            let parsed = try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(version.0, version.1, version.2))
+            XCTAssertFalse(parsed.supportsPczt, "\(parsed)")
+        }
+        for version in [(3, 12, 0), (3, 12, 1), (3, 13, 0)] as [(UInt8, UInt8, UInt8)] {
+            let parsed = try ZcashLedgerBackend.parseAppVersion(LedgerReplies.firmwareVersion(version.0, version.1, version.2))
+            XCTAssertTrue(parsed.supportsPczt, "\(parsed)")
+        }
     }
 
     func testADeclinedExportIsReportedAsAUserRejectionAndNotReissued() async throws {
@@ -497,13 +512,13 @@ final class LedgerDeviceTests: XCTestCase {
 
     func testACommandTheDeviceSDKRefusesIsResentUnchanged() async throws {
         let transport = ScriptedLedgerTransport { _, history in
-            history.count < 2 ? LedgerReplies.status(0x6901) : LedgerReplies.firmwareVersion(3, 9, 3)
+            history.count < 2 ? LedgerReplies.status(0x6901) : LedgerReplies.firmwareVersion(3, 12, 0)
         }
         let ledger = LedgerDevice(transport: transport, networkType: .testnet)
 
         let version = try await ledger.appVersion()
 
-        XCTAssertEqual(version.description, "3.9.3")
+        XCTAssertEqual(version.description, "3.12.0")
         let received = await transport.received
         XCTAssertEqual(received.count, 3)
         XCTAssertEqual(Set(received).count, 1, "every resend is the identical command")
@@ -629,7 +644,7 @@ final class LedgerDeviceTests: XCTestCase {
             guard apdu[1] == LedgerReplies.getFirmwareVersion else {
                 throw ZcashError.ledgerBluetoothDisconnected
             }
-            return LedgerReplies.firmwareVersion(3, 9, 3)
+            return LedgerReplies.firmwareVersion(3, 12, 0)
         }
         let fresh = device(ufvk: ufvk.stringEncoded)
         let ledger = LedgerDevice(transport: dropped, networkType: .testnet)
@@ -671,7 +686,7 @@ final class LedgerDeviceTests: XCTestCase {
         let transport = ScriptedLedgerTransport { apdu, _ in
             switch apdu[1] {
             case LedgerReplies.getFirmwareVersion:
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             case LedgerReplies.getWalletPublicKey:
                 return LedgerReplies.walletPublicKey(LedgerReplies.generatorPoint)
             default:
@@ -1040,7 +1055,7 @@ final class LedgerSignerTests: XCTestCase {
         )
         let (signer, backend) = signer(session: session)
         let transport = ScriptedLedgerTransport { apdu, _ in
-            apdu[1] == LedgerReplies.getFirmwareVersion ? LedgerReplies.firmwareVersion(3, 9, 3) : LedgerReplies.status(0x9000)
+            apdu[1] == LedgerReplies.getFirmwareVersion ? LedgerReplies.firmwareVersion(3, 12, 0) : LedgerReplies.status(0x9000)
         }
         let recorder = ProgressRecorder()
 
@@ -1055,7 +1070,7 @@ final class LedgerSignerTests: XCTestCase {
         XCTAssertEqual(signed, Data([0x5A]))
         XCTAssertEqual(session.finishCount, 1)
         let sessionArguments = backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments
-        XCTAssertEqual(sessionArguments?.firmwareReply, LedgerReplies.firmwareVersion(3, 9, 3))
+        XCTAssertEqual(sessionArguments?.firmwareReply, LedgerReplies.firmwareVersion(3, 12, 0))
         XCTAssertEqual(sessionArguments?.pczt, Data([1, 2, 3]))
 
         let instructions = await transport.instructions
@@ -1082,7 +1097,7 @@ final class LedgerSignerTests: XCTestCase {
         struct LinkLost: Error {}
         let transport = ScriptedLedgerTransport { apdu, history in
             if apdu[1] == LedgerReplies.getFirmwareVersion {
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             }
             if history.count == 2 {
                 throw LinkLost()
@@ -1108,7 +1123,7 @@ final class LedgerSignerTests: XCTestCase {
         let session = ScriptedSigningSession(commands: [command(0x40, stage: .identifyingDevice)], statuses: [.complete])
         let (signer, _) = signer(session: session)
         let transport = ScriptedLedgerTransport(delayNanoseconds: 30_000_000_000) { _, _ in
-            LedgerReplies.firmwareVersion(3, 9, 3)
+            LedgerReplies.firmwareVersion(3, 12, 0)
         }
         let binding = try binding()
         let accountUUID = self.accountUUID
@@ -1147,7 +1162,7 @@ final class LedgerSignerTests: XCTestCase {
         // ceremony.
         let transport = ScriptedLedgerTransport { apdu, _ in
             if apdu[1] == LedgerReplies.getFirmwareVersion {
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             }
             if apdu[1] == 0x52 {
                 withUnsafeCurrentTask { task in task?.cancel() }
@@ -1178,7 +1193,7 @@ final class LedgerSignerTests: XCTestCase {
     func testTheRunnerClosesNothingWhenCancelledBeforeTheFirstExchange() async throws {
         let session = ScriptedSigningSession(commands: [command(0x40, stage: .identifyingDevice)], statuses: [.complete])
         let (signer, _) = signer(session: session)
-        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 9, 3) }
+        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 12, 0) }
         let binding = try binding()
         let accountUUID = self.accountUUID
 
@@ -1268,7 +1283,7 @@ final class LedgerSignerTests: XCTestCase {
             reason: "the device is locked"
         )
         let signer = LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug))
-        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 9, 3) }
+        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 12, 0) }
 
         do {
             _ = try await signer.sign(pczt: Data([1]), accountUUID: accountUUID, binding: try binding(), transport: transport, progress: nil)
@@ -1343,7 +1358,7 @@ final class LedgerSignSessionFFITests: XCTestCase {
         pczt: Pczt = Data([0x50, 0x43, 0x5A, 0x54]),
         accountIndex: UInt32 = 0,
         siblings: [LedgerSiblingAccount] = [],
-        firmwareReply: Data = LedgerReplies.firmwareVersion(3, 9, 3),
+        firmwareReply: Data = LedgerReplies.firmwareVersion(3, 12, 0),
         reasonContains: String? = nil,
         file: StaticString = #filePath,
         line: UInt = #line

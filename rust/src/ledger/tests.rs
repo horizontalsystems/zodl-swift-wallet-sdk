@@ -218,13 +218,13 @@ fn a_device_identity_parses_and_a_malformed_one_is_refused_without_echoing_it() 
 
 #[test]
 fn app_versions_and_status_words_map_to_structured_kinds() {
-    let reply = firmware_version_reply(3, 9, 3);
+    let reply = firmware_version_reply(3, 12, 0);
     let version = unsafe { zcashlc_ledger_parse_app_version(reply.as_ptr(), reply.len()) };
     assert!(!version.is_null());
     unsafe {
         assert_eq!(
             ((*version).major, (*version).minor, (*version).patch),
-            (3, 9, 3)
+            (3, 12, 0)
         );
         assert!((*version).supports_pczt);
         zcashlc_ledger_free_app_version(version);
@@ -665,6 +665,18 @@ fn v5_network() -> LocalNetwork {
     }
 }
 
+/// A regtest network with every upgrade through NU8 active, so the builder emits V6 transactions
+/// that carry the NU8 consensus branch id (`0x42E13092`). Its coin type is testnet's, as for
+/// [`v5_network`].
+fn nu8_network() -> LocalNetwork {
+    LocalNetwork {
+        nu6_3: Some(BlockHeight::from_u32(10)),
+        nu7: Some(BlockHeight::from_u32(11)),
+        nu8: Some(BlockHeight::from_u32(12)),
+        ..v5_network()
+    }
+}
+
 const TARGET_HEIGHT: u32 = 10_000_000;
 const DEVICE_KEY_BYTE: u8 = 0x5D;
 
@@ -760,6 +772,13 @@ fn finish(parts: PcztResult<LocalNetwork>) -> Pczt {
 /// V5, one transparent input from the account's external address, paying the account's internal
 /// (change) address. It needs no proof, so a signed copy can be finalized and extracted.
 fn transparent_only_pczt(wallet: &Wallet) -> Pczt {
+    transparent_only_pczt_on(wallet, v5_network(), 990_000)
+}
+
+/// [`transparent_only_pczt`], built on `network` and paying `output` zatoshis of the 1,000,000
+/// input, so that the rest is exactly the ZIP 317 fee there: 10,000 zatoshis for this shape before
+/// NU8, 2,000 from it.
+fn transparent_only_pczt_on(wallet: &Wallet, network: LocalNetwork, output: u64) -> Pczt {
     let (external, _) = wallet.external();
     let (internal, _) = wallet.internal();
     let (_, external_index) = wallet.external();
@@ -770,7 +789,7 @@ fn transparent_only_pczt(wallet: &Wallet) -> Pczt {
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, external_index)
         .expect("pubkey");
 
-    let mut builder = Builder::new(v5_network(), TARGET_HEIGHT.into(), unpadded_config());
+    let mut builder = Builder::new(network, TARGET_HEIGHT.into(), unpadded_config());
     builder
         .add_transparent_p2pkh_input(
             pubkey,
@@ -782,7 +801,7 @@ fn transparent_only_pczt(wallet: &Wallet) -> Pczt {
         )
         .expect("transparent input");
     builder
-        .add_transparent_output(&internal, Zatoshis::const_from_u64(990_000))
+        .add_transparent_output(&internal, Zatoshis::const_from_u64(output))
         .expect("transparent output");
     finish(
         builder
@@ -987,34 +1006,67 @@ fn run_ceremony(state: SessionState, wallet: &Wallet) -> (Vec<u8>, Vec<u8>) {
     (signed, device.received)
 }
 
-#[test]
-fn a_session_is_refused_for_an_app_that_predates_pczt_signing() {
-    let wallet = Wallet::new();
-    let result = build_session(
-        transparent_only_pczt(&wallet),
-        wallet.inputs(DeviceCaps::from_version(3, 5, 0)),
-        &|address| wallet.lookup(address),
-    );
-    assert_eq!(
-        result.err().map(|e| e.kind()),
-        Some(LedgerErrorKind::AppTooOld)
-    );
+/// Whether `zcashlc_ledger_parse_app_version` reports the version as one this SDK pairs and signs
+/// with.
+fn supported(major: u8, minor: u8, patch: u8) -> bool {
+    let reply = firmware_version_reply(major, minor, patch);
+    let version = unsafe { zcashlc_ledger_parse_app_version(reply.as_ptr(), reply.len()) };
+    assert!(!version.is_null());
+    let supported = unsafe { (*version).supports_pczt };
+    unsafe { zcashlc_ledger_free_app_version(version) };
+    supported
 }
 
-/// Every released app from 3.10.0 to the engine's firmware pin gets a session under its own bounds,
-/// and an app newer than the pin still gets one: it is held to the strictest bounds every known app
-/// honours instead of being refused as an unknown version.
 #[test]
-fn a_session_is_built_for_current_apps_and_for_apps_newer_than_the_engines_firmware_pin() {
+fn the_minimum_app_version_is_3_12_0_the_first_that_accepts_nu8() {
+    assert_eq!(MIN_LEDGER_APP_VERSION, (3, 12, 0));
+    assert_eq!(MIN_LEDGER_APP_VERSION, pczt_ledger::limits::MIN_VERSION_NU8);
+}
+
+/// Pairing reads the floor from the parsed version, so an app below it is refused before any key
+/// is exported; one at or above it, including a version newer than the engine's firmware pin, is
+/// not.
+#[test]
+fn pairing_refuses_an_app_below_3_12_0() {
+    for (major, minor, patch) in [(3, 5, 0), (3, 9, 3), (3, 11, 2), (3, 11, 3)] {
+        assert!(
+            !supported(major, minor, patch),
+            "app {major}.{minor}.{patch} is accepted"
+        );
+    }
+    for (major, minor, patch) in [(3, 12, 0), (3, 12, 1), (3, 13, 0), (4, 0, 0)] {
+        assert!(
+            supported(major, minor, patch),
+            "app {major}.{minor}.{patch} is refused"
+        );
+    }
+}
+
+/// Signing applies the same floor before anything is sent, whatever the transaction: even a V5
+/// transaction an older app could sign is refused, as an app the user can update.
+#[test]
+fn a_session_is_refused_for_an_app_below_3_12_0() {
     let wallet = Wallet::new();
-    for version in [
-        (3, 10, 0),
-        (3, 11, 0),
-        (3, 11, 1),
-        (3, 11, 2),
-        (3, 11, 3),
-        (3, 12, 0),
-    ] {
+    for (major, minor, patch) in [(3, 5, 0), (3, 9, 3), (3, 11, 2), (3, 11, 3)] {
+        let error = build_session(
+            transparent_only_pczt(&wallet),
+            wallet.inputs(DeviceCaps::from_version(major, minor, patch)),
+            &|address| wallet.lookup(address),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("app {major}.{minor}.{patch} is accepted"));
+        assert_eq!(error.kind(), LedgerErrorKind::AppTooOld);
+        assert!(error.to_string().contains("3.12.0"), "{error}");
+    }
+}
+
+/// v3.12.0, the engine's firmware pin, gets a session under its own bounds, and an app newer than
+/// the pin still gets one: it is held to the strictest bounds every known app honours instead of
+/// being refused as an unknown version.
+#[test]
+fn a_session_is_built_for_3_12_0_and_for_apps_newer_than_the_engines_firmware_pin() {
+    let wallet = Wallet::new();
+    for version in [(3, 12, 0), (3, 12, 1), (3, 13, 0)] {
         let result = build_session(
             transparent_only_pczt(&wallet),
             wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
@@ -1028,6 +1080,32 @@ fn a_session_is_built_for_current_apps_and_for_apps_newer_than_the_engines_firmw
     }
 }
 
+// ---------------------------------------------------------------------------
+// The review signal
+// ---------------------------------------------------------------------------
+
+/// Only the transaction review starts the review: the account check the app asks for when a stream
+/// packet declares another account of the device comes earlier, mid-stream, and is not it.
+#[test]
+fn an_account_check_does_not_start_the_review() {
+    assert!(!SessionState::starts_review(
+        Some(UserAction::CheckAccount {
+            account: AccountId::try_from(1).expect("account 1"),
+        }),
+        false
+    ));
+    assert!(!SessionState::starts_review(None, false));
+    assert!(SessionState::starts_review(
+        Some(UserAction::ReviewTransaction),
+        false
+    ));
+    // A `0x6901` resend of the review packet is the same review.
+    assert!(!SessionState::starts_review(
+        Some(UserAction::ReviewTransaction),
+        true
+    ));
+}
+
 #[test]
 fn a_session_is_refused_for_a_transaction_the_device_cannot_sign() {
     // Without the wallet's address metadata the input gets no derivation, and the device would
@@ -1035,7 +1113,7 @@ fn a_session_is_refused_for_a_transaction_the_device_cannot_sign() {
     let wallet = Wallet::new();
     let result = build_session(
         transparent_only_pczt(&wallet),
-        wallet.inputs(DeviceCaps::from_version(3, 9, 3)),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 0)),
         &|_| Ok(None),
     );
     let error = result.err().expect("refused");
@@ -1046,7 +1124,7 @@ fn a_session_is_refused_for_a_transaction_the_device_cannot_sign() {
 #[test]
 fn a_different_device_is_refused_before_the_transaction_is_streamed() {
     let wallet = Wallet::new();
-    let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 9, 3));
+    let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 12, 0));
     inputs.device = DeviceIdentity::from_compressed_pubkey(&device_key(0x42).serialize());
     let state = build_session(transparent_only_pczt(&wallet), inputs, &|address| {
         wallet.lookup(address)
@@ -1056,7 +1134,7 @@ fn a_different_device_is_refused_before_the_transaction_is_streamed() {
     let mut device = FakeLedger {
         wallet: &wallet,
         shaped,
-        version: (3, 9, 3),
+        version: (3, 12, 0),
         received: Vec::new(),
     };
     let handle = Box::into_raw(Box::new(FfiLedgerSignSession {
@@ -1100,7 +1178,7 @@ fn a_ledger_signed_transparent_pczt_combines_with_the_proving_pczt_and_extracts(
     let original = transparent_only_pczt(&wallet);
     let state = build_session(
         original.clone(),
-        wallet.inputs(DeviceCaps::from_version(3, 9, 3)),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 0)),
         &|address| wallet.lookup(address),
     )
     .expect("session");
@@ -1126,6 +1204,56 @@ fn a_ledger_signed_transparent_pczt_combines_with_the_proving_pczt_and_extracts(
         .expect("the combined PCZT extracts to a transaction");
 }
 
+/// The NU8 signing path: v3.12.0, the oldest app this SDK signs with, is the first that accepts the
+/// NU8 consensus branch id, so it signs a transaction built after NU8, and the signed copy combines
+/// with the proving copy and extracts to a transaction under that branch.
+#[test]
+fn a_3_12_0_app_signs_an_nu8_transaction_that_combines_and_extracts() {
+    let wallet = Wallet::new();
+    let original = transparent_only_pczt_on(&wallet, nu8_network(), 998_000);
+    let state = build_session(
+        original.clone(),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 0)),
+        &|address| wallet.lookup(address),
+    )
+    .map_err(|e| e.to_string())
+    .expect("a session is built for an NU8 transaction");
+
+    let (signed, received) = run_ceremony(state, &wallet);
+    assert_eq!(received.last(), Some(&0x55), "the input was signed");
+    let signed = Pczt::parse(&signed).expect("the signed PCZT parses");
+
+    let combined = Combiner::new(vec![original, signed])
+        .combine()
+        .expect("the Combiner accepts the proving and the Ledger-signed PCZTs");
+    let finalized = SpendFinalizer::new(combined)
+        .finalize_spends()
+        .expect("the spend finalizer assembles the script_sig");
+    let tx = TransactionExtractor::new(finalized)
+        .extract(crate::system_rng())
+        .expect("the combined PCZT extracts to a transaction");
+    assert_eq!(
+        tx.consensus_branch_id(),
+        zcash_protocol::consensus::BranchId::Nu8
+    );
+}
+
+/// An app newer than the engine's firmware pin is held to `DeviceBounds::MOST_RESTRICTIVE`, which
+/// does not accept the NU8 branch id: such an app is refused an NU8 transaction before anything is
+/// sent, as one it cannot sign. Moving the engine's firmware pin is what gives a newer app NU8.
+#[test]
+fn an_app_newer_than_3_12_0_is_refused_an_nu8_transaction_under_the_strictest_bounds() {
+    let wallet = Wallet::new();
+    let error = build_session(
+        transparent_only_pczt_on(&wallet, nu8_network(), 998_000),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 1)),
+        &|address| wallet.lookup(address),
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(error.kind(), LedgerErrorKind::TransactionNotSignable);
+}
+
 /// The shielded half of the same property, run to the end: the prover's copy gets its Orchard proof
 /// from the unredacted PCZT, the Ledger's copy its signatures from the redacted one, and the
 /// combined PCZT has to finalize and extract. `TransactionExtractor` verifies the Orchard bundle
@@ -1146,7 +1274,7 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt_and_extracts() {
     let original = orchard_spend_pczt(&wallet);
     let state = build_session(
         original.clone(),
-        wallet.inputs(DeviceCaps::from_version(3, 9, 3)),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 0)),
         &|address| wallet.lookup(address),
     )
     .expect("session");
@@ -1188,7 +1316,7 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt() {
     let original = orchard_spend_pczt(&wallet);
     let state = build_session(
         original.clone(),
-        wallet.inputs(DeviceCaps::from_version(3, 9, 3)),
+        wallet.inputs(DeviceCaps::from_version(3, 12, 0)),
         &|address| wallet.lookup(address),
     )
     .expect("session");
@@ -1455,24 +1583,25 @@ fn an_output_to_a_sibling_is_declared_to_an_app_that_reads_the_extension() {
         .expect("a session is built")
     };
 
-    let declared = session(DeviceCaps::from_version(3, 11, 2), siblings.clone());
+    let declared = session(DeviceCaps::from_version(3, 12, 0), siblings.clone());
     assert_eq!(declared_accounts(&declared), vec![SIBLING_INDEX]);
 
     // Without the sibling, the output is reviewed by its address.
-    let undeclared = session(DeviceCaps::from_version(3, 11, 2), Vec::new());
+    let undeclared = session(DeviceCaps::from_version(3, 12, 0), Vec::new());
     assert!(declared_accounts(&undeclared).is_empty());
 
-    // An app that predates the extension is sent the plain record; the spending account's
-    // outgoing viewing key still lets it review the output.
-    let older = session(DeviceCaps::from_version(3, 9, 4), siblings);
-    assert!(declared_accounts(&older).is_empty());
+    // An app newer than the engine's firmware pin is held to the strictest bounds, which declare
+    // no account: it is sent the plain record, and the spending account's outgoing viewing key
+    // still lets it review the output.
+    let newer = session(DeviceCaps::from_version(3, 12, 1), siblings);
+    assert!(declared_accounts(&newer).is_empty());
 }
 
 #[test]
 fn the_spent_account_declared_as_its_own_sibling_is_invalid_input() {
     let wallet = Wallet::new();
     let own = wallet.ufvk.orchard().expect("orchard").clone();
-    let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 11, 2));
+    let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 12, 0));
     inputs.other_accounts = vec![OtherAccount::new(AccountId::ZERO, own.clone()).expect("index")];
     let error = build_session(
         orchard_spend_pczt_to(&wallet, own.address_at(0u32, Scope::External)),
@@ -1533,7 +1662,7 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
             PlanError::DeclaredAccountIsSpent {
                 section: Section::Orchard,
                 index: 0,
-                account: 0,
+                account: AccountId::ZERO,
             }
         )]),
         LedgerErrorKind::InvalidInput

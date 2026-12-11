@@ -351,7 +351,7 @@ public actor LedgerDevice {
     private func readAppVersionAndIdentity(timeout: TimeInterval) async throws -> (LedgerAppVersion, LedgerDeviceIdentity) {
         let appVersion = try await readAppVersion(timeout: timeout)
         guard appVersion.supportsPczt else {
-            throw ZcashError.ledgerAppTooOld("the Zcash app is v\(appVersion), which predates PCZT signing")
+            throw ZcashError.ledgerAppTooOld("the Zcash app is v\(appVersion), which predates v3.12.0, the oldest this SDK pairs with")
         }
         let identity = try await readDeviceIdentity(timeout: timeout)
         return (appVersion, identity)

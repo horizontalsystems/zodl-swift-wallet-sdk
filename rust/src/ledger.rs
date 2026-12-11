@@ -44,12 +44,12 @@ use pczt::{Pczt, roles::updater::Updater};
 use pczt_ledger::{
     apdu::{Deadline, StatusWord},
     framing::{self, BleFrameSize, Deframer, FramingError},
-    limits::{DeviceBounds, DeviceCaps, LimitViolation},
+    limits::{DeviceBounds, DeviceCaps, LimitViolation, MIN_VERSION_NU8},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
     plan::PlanError,
     session::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
-        Stage,
+        Stage, UserAction,
     },
     shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, TRANSPARENT_INTERNAL_SCOPE},
     viewing::{AccountViewingKeys, OtherAccount, TransparentAccountKey},
@@ -90,8 +90,9 @@ pub enum LedgerErrorKind {
     /// The device is not running the Zcash app, or runs a version that does not know the
     /// instruction (`0x6E00`, `0x6D00`).
     WrongApp = 2,
-    /// The Zcash app on the device is too old for what was asked: it predates the PCZT
-    /// instructions, or the Ironwood pool a V6 transaction needs.
+    /// The Zcash app on the device is too old for what was asked: it predates
+    /// [`MIN_LEDGER_APP_VERSION`], the oldest app this SDK pairs and signs with, or the Ironwood pool
+    /// a V6 transaction needs.
     AppTooOld = 3,
     /// The connected device is not the Ledger the account was paired with, or the exported viewing
     /// key of account 0 does not derive the identity of the device that exported it.
@@ -495,13 +496,25 @@ pub extern "C" fn zcashlc_ledger_default_timeout_ms() -> u32 {
 // App version
 // ---------------------------------------------------------------------------
 
+/// The oldest Zcash app version this SDK pairs and signs with, as `(major, minor, patch)`: v3.12.0,
+/// the first that accepts the NU8 consensus branch id (`0x42E13092`). Once NU8 activates every
+/// transaction carries that branch id, and an older app refuses it.
+pub(crate) const MIN_LEDGER_APP_VERSION: (u8, u8, u8) = MIN_VERSION_NU8;
+
+/// Whether an app with `caps` meets [`MIN_LEDGER_APP_VERSION`]. The one version gate: pairing reads
+/// it through [`FfiLedgerAppVersion::supports_pczt`], and a signing session through
+/// [`build_session`].
+pub(crate) fn meets_minimum_app_version(caps: &DeviceCaps) -> bool {
+    caps.pczt() && caps.version() >= MIN_LEDGER_APP_VERSION
+}
+
 /// The Zcash app version a `GET_FIRMWARE_VERSION` reply reports.
 #[repr(C)]
 pub struct FfiLedgerAppVersion {
     pub major: u8,
     pub minor: u8,
     pub patch: u8,
-    /// Whether this version has the PCZT instructions, and so can sign.
+    /// Whether this version meets [`MIN_LEDGER_APP_VERSION`], and so can pair and sign with this SDK.
     pub supports_pczt: bool,
     /// Whether this version reads the user address output extension, and so can show the whole
     /// unified address a payment was sent to. A version that can sign but does not read it shows
@@ -540,7 +553,7 @@ pub unsafe extern "C" fn zcashlc_ledger_parse_app_version(
             major: version.major(),
             minor: version.minor(),
             patch: version.patch(),
-            supports_pczt: caps.pczt(),
+            supports_pczt: meets_minimum_app_version(&caps),
             supports_user_address_extension: caps.user_address_extension(),
         })))
     });
@@ -1512,13 +1525,14 @@ pub(crate) fn build_session(
     inputs: SessionInputs,
     lookup: &AddressLookup<'_>,
 ) -> Result<SessionState, LedgerError> {
-    if !inputs.caps.pczt() {
+    if !meets_minimum_app_version(&inputs.caps) {
         let (major, minor, patch) = inputs.caps.version();
+        let (min_major, min_minor, min_patch) = MIN_LEDGER_APP_VERSION;
         return Err(LedgerError::new(
             LedgerErrorKind::AppTooOld,
             format!(
-                "the Zcash app on the device is v{major}.{minor}.{patch}, which predates PCZT \
-                 signing"
+                "the Zcash app on the device is v{major}.{minor}.{patch}, which predates \
+                 v{min_major}.{min_minor}.{min_patch}, the oldest this SDK signs with"
             ),
         ));
     }
@@ -1749,11 +1763,21 @@ fn stage_code(stage: Stage) -> u32 {
 }
 
 impl SessionState {
+    /// Whether the command handed out next starts the on-device transaction review.
+    pub(crate) fn starts_review(pending: Option<UserAction>, is_past_review: bool) -> bool {
+        matches!(pending, Some(UserAction::ReviewTransaction)) && !is_past_review
+    }
+
     fn next_step(&mut self) -> FfiLedgerSignStep {
         // Announced before the review packet goes out, and only once: a `0x6901` resend of that
-        // packet is the same review, which `is_past_review` already reports.
-        let starts_review =
-            self.session.pending_user_action().is_some() && !self.session.is_past_review();
+        // packet is the same review, which `is_past_review` already reports. Only the review
+        // itself counts: a stream packet that declares another account of the device also stops
+        // for the user, who is asked to check that account (`UserAction::CheckAccount`), mid-stream
+        // and before the review.
+        let starts_review = Self::starts_review(
+            self.session.pending_user_action(),
+            self.session.is_past_review(),
+        );
         let step = self.session.next_step();
         let waits_for_user = self.session.next_deadline() == Deadline::UserReview;
         let (kind, apdu, apdu_len) = match step {

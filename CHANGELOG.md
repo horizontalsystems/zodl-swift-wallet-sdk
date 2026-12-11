@@ -187,9 +187,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which throws. See MIGRATING.md.
 - `LedgerAppVersion` has a new stored property, `supportsUserAddressExtension`. A value encoded by an
   earlier version decodes it as `false`.
-- Ledger signing knows Zcash app 3.10.0 through 3.11.2 and holds each to its own limits: an app from
-  3.10.0 accepts change split across several notes. An app newer than 3.11.2 is still held to the
-  strictest limits every known app honours.
+- Ledger pairing and signing need Zcash app 3.12.0 or newer, the first that accepts a transaction
+  built after NU8. `LedgerDevice.pairAccount(zip32AccountIndex:)` refuses an older app with
+  `ZcashError.ledgerAppTooOld` (`ZLEDG0003`) before any key is exported, and
+  `Synchronizer.signPCZTWithLedger` refuses one with the same error before anything is sent; tell the
+  user to update the Zcash app on their Ledger in Ledger Live. `LedgerAppVersion.supportsPczt` is
+  `false` below 3.12.0. Accounts paired with an older app stay paired and sign once the app is
+  updated.
+- A Zcash app newer than 3.12.0 is not refused: it is held to the strictest limits every known app
+  honours. Under those limits a transaction built after NU8 is refused with
+  `ZcashError.ledgerTransactionNotSignable` before anything is sent, until the SDK knows that app.
 - A Zcash app from 3.11.0 shows, for each payment, the whole unified address the user entered, which
   the SDK records in the PCZT. `Synchronizer.signPCZTWithLedger` now checks that address first: when
   it is not a Zcash address on the transaction's network, or does not contain the receiver the output
@@ -377,11 +384,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded at its height, and from a note commitment tree conflict, as it does from a reorg: it
   truncates to 10 blocks below and scans again. After five such recoveries in a row the pass fails.
   Before, such a pass failed.
-
-## Fixed
-
-- Ledger devices running Zcash app 3.10.0 or newer can sign again. A signing session for an app newer
-  than the Ledger engine knows is held to the strictest limits every known app honours, instead of being refused.
 
 # 8.2.0 - 2026-11-27
 

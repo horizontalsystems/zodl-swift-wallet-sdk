@@ -61,10 +61,13 @@ public struct LedgerAppVersion: Equatable, Hashable, Codable, Sendable, CustomSt
     public let minor: UInt8
     public let patch: UInt8
 
-    /// Whether this version can sign transactions for this SDK.
+    /// Whether this version can pair and sign with this SDK: Zcash app 3.12.0 or later, the first that
+    /// accepts transactions built after NU8.
     ///
-    /// Zcash app 3.6.0 introduced the PCZT instructions; a transaction with Ironwood outputs further
-    /// needs 3.9.0. The signing session applies both rules.
+    /// Pairing an older version fails with ``ZcashError/ledgerAppTooOld(_:)``, and so does signing
+    /// with one: the user updates the Zcash app on the device in Ledger Live. A value decoded from an
+    /// earlier SDK's encoding keeps the answer that SDK gave; read the version from the device again
+    /// for this SDK's.
     public let supportsPczt: Bool
 
     /// Whether this version shows the whole unified address a payment was sent to when it reviews a
