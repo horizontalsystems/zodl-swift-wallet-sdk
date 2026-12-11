@@ -3262,6 +3262,24 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         return Zatoshi(fee)
     }
 
+    /// The ZIP 317 fee of a transaction expected to be mined at `targetHeight` on `networkType`
+    /// that spends one coin of a post-quantum transparent address in full to one transparent
+    /// address, as librustzcash computes it. Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
+    static func zip317QuantumSafeCoinSpendFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317QuantumSafeCoinSpendFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_pq_coin_spend_fee_at(networkType.networkId, height)
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317QuantumSafeCoinSpendFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
+    }
+
     /// Reports whether creating the transactions of `proposal` needs the Sapling proving
     /// parameters.
     ///

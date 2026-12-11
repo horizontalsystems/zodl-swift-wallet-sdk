@@ -14,6 +14,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the chain tip. They follow the ZIP 2009 fee reduction. They throw the new
   `ZcashError.rustZip317Fee(_:)` (`ZRUST0164`) when `targetHeight` is negative or above
   `UInt32.max`, or when the Rust layer does not know the network.
+- `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)` (SPI group `QuantumSafe`) returns the
+  ZIP 317 fee of a transaction that spends one post-quantum transparent coin in full to one
+  transparent address: 53,000 zatoshis from the ZIP 2009 height. A shielded destination or shielded
+  change costs more. It works now, without the post-quantum wallet layer. It throws
+  `ZcashError.rustZip317Fee(_:)` like `Zip317.marginalFee(networkType:targetHeight:)`.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
