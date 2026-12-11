@@ -69,9 +69,10 @@ ur-registry = { git = "https://github.com/KeystoneHQ/keystone-sdk-rust", rev = "
 # The sans-I/O APDU engine for the Ledger Zcash app: pairing commands, BLE framing and the PCZT
 # signing session. Default features only (`std`); the USB HID and speculos transports stay off,
 # since the platform layer moves the bytes. Pinned by commit to the public zodl-inc/pczt-ledger
-# repository: the output extensions of Zcash app 3.11.2 (the user address and the destination
-# account) are not in a published release yet.
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "ed44d28d5170b6a866a8e48da453253385de8f76" }
+# repository: Zcash app 3.12.0 (the 3.11.x output extensions plus the NU8 consensus branch id) is
+# not in a published release yet, and this revision is built against the librustzcash revision
+# pinned in `[patch.crates-io]` below, so the Ledger engine shares its librustzcash types.
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "057f5f7a934789e25878d90aae02cc9c305ec5b5" }
 
 # Payment URI parsing (Bitcoin/Litecoin, EIP-681, Solana Pay).
 # TODO: temporary git-rev pin -- switch to a published crates.io release once payment_uri ships
@@ -306,13 +307,12 @@ zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "5cb957b
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
 zip321 = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
 
-# Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
-# built against the same librustzcash revision as everything above; the crates.io releases
-# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. Each revision below is the head of the
-# change that moves that crate's `feature/nu8` branch to this librustzcash revision. Remove these
-# with the librustzcash pins, once releases of both build against a librustzcash release.
+# Slipstream names the librustzcash types in its API, so it has to be built against the same
+# librustzcash revision as everything above; the crates.io release (zodl-slipstream 0.8.0) is not.
+# The revision below is the head of the change that moves its `feature/nu8` branch to this
+# librustzcash revision. Remove it with the librustzcash pins, once a release builds against a
+# librustzcash release. The Ledger engine, which has the same need, is a git dependency above.
 zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "b4b85426801747efb10f7b92dad557cacef311d5" }
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "1c27fefc8d043510f94c0eea0984ace20d813dbc" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
 # releases (zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
@@ -341,4 +341,3 @@ opt-level = 3
 opt-level = 3
 [profile.test.package.group]
 opt-level = 3
-
