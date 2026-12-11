@@ -1470,6 +1470,63 @@ mod tests {
         assert_empty_wallet_refusal(&err);
     }
 
+    /// Testnet activates NU8 at 4,726,000, so a round snapshotted there or later is on the NU8
+    /// branch, and it must be accepted for voting through the SDK's own path. That path checks the
+    /// branch twice: the session-open guard compares the wallet's schedule with the voting crate's,
+    /// and note selection then picks the voting note protocol from the branch at the snapshot,
+    /// before it reads the wallet. With no notes in the wallet, the empty-wallet refusal is
+    /// what shows that both checks accepted NU8; an unsupported branch is refused as invalid input.
+    #[test]
+    fn a_testnet_snapshot_on_the_nu8_branch_is_accepted_for_voting() {
+        use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters};
+
+        let params = crate::parse_network(crate::NETWORK_ID_TESTNET).expect("testnet");
+        let nu8 = params
+            .activation_height(NetworkUpgrade::Nu8)
+            .expect("Testnet has an NU8 activation height");
+        assert_eq!(nu8, BlockHeight::from_u32(4_726_000));
+
+        for (tag, height) in [(0x61u8, nu8), (0x62, nu8 + 10_000)] {
+            assert_eq!(BranchId::for_height(&params, height), BranchId::Nu8);
+            let snapshot_height = u64::from(u32::from(height));
+
+            crate::voting::helpers::require_branch_agreement(
+                &params,
+                zcash_voting::Network::Testnet,
+                snapshot_height,
+            )
+            .unwrap_or_else(|e| panic!("the guard must accept NU8 at {snapshot_height}: {e}"));
+
+            let store = open_memory_store(crate::NETWORK_ID_TESTNET, "w");
+            let (_dir, wallet_path, account_uuid) =
+                crate::test_support::temp_wallet_db_with_account_scanned_to(
+                    crate::NETWORK_ID_TESTNET,
+                    snapshot_height,
+                );
+            let mut inputs = synthetic_session_inputs(tag, &wallet_path, &account_uuid);
+            inputs.round_params.snapshot_height = snapshot_height;
+            inputs.anchor_tree_state = synthetic_tree_state(snapshot_height);
+            let session = VotingSession::open(
+                &store,
+                inputs,
+                synthetic_binding(1, None),
+                SdkRoute::direct(),
+                1,
+            )
+            .unwrap_or_else(|e| {
+                panic!("a round on the NU8 branch must open at {snapshot_height}: {e}")
+            });
+
+            let err = session.eligibility().unwrap_err();
+            assert_ne!(
+                error_kind(&err),
+                "invalid_input",
+                "the round at {snapshot_height} was refused: {err}"
+            );
+            assert_empty_wallet_refusal(&err);
+        }
+    }
+
     #[test]
     fn set_ballot_intents_requires_rostered_proposals() {
         let (_store, _dir, session) = open_session(0x24);

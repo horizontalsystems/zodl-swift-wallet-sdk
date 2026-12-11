@@ -7573,8 +7573,8 @@ mod tests {
     }
 
     /// The NU8 height a host passes to `zcashlc_set_custom_network` selects the NU8 branch from
-    /// that height, a negative height leaves NU8 not activated, and neither public network has an
-    /// NU8 activation height yet.
+    /// that height, a negative height leaves NU8 not activated, testnet activates NU8 at 4,726,000
+    /// and mainnet has no NU8 height.
     #[test]
     fn the_custom_network_takes_its_nu8_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
@@ -7612,8 +7612,13 @@ mod tests {
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
 
+        // The built-in networks keep their own heights, whatever a custom network was given:
+        // Mainnet has no NU8 height yet, and Testnet has the one librustzcash sets for it.
         assert_eq!(MainNetwork.activation_height(NetworkUpgrade::Nu8), None);
-        assert_eq!(TestNetwork.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(
+            TestNetwork.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(4_726_000))
+        );
     }
 
     /// A custom-parameter network is a test deployment even when it borrows mainnet's address

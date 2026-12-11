@@ -31,8 +31,8 @@ pub(crate) fn temp_wallet_db(network_id: u32) -> (tempfile::TempDir, String) {
 /// Snapshot height every synthetic session fixture uses.
 ///
 /// Not an arbitrary number: note selection resolves the voting note version
-/// from the snapshot height and `zcash_voting` accepts Ironwood notes at NU6.3 and NU7 snapshots,
-/// so a height below the Ironwood activation is refused before the wallet is
+/// from the snapshot height and `zcash_voting` accepts Ironwood notes at NU6.3,
+/// NU7 and NU8 snapshots, so a height below the Ironwood activation is refused before the wallet is
 /// read at all. This one is above NU6.3 on mainnet (3_428_143) and testnet
 /// (4_134_000) alike, so one constant serves both.
 pub(crate) const SYNTHETIC_SNAPSHOT_HEIGHT: u64 = 4_200_000;
@@ -68,6 +68,16 @@ pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
 /// notes, which is the point: note selection then fails as `NoSpendableNotes`
 /// rather than as "no such account".
 pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir, String, String) {
+    temp_wallet_db_with_account_scanned_to(network_id, SYNTHETIC_SNAPSHOT_HEIGHT)
+}
+
+/// [`temp_wallet_db_with_account`] for a round snapshotted at `snapshot_height`
+/// rather than at [`SYNTHETIC_SNAPSHOT_HEIGHT`]: the account's birthday is
+/// `snapshot_height` + 1, so the wallet is fully scanned exactly to it.
+pub(crate) fn temp_wallet_db_with_account_scanned_to(
+    network_id: u32,
+    snapshot_height: u64,
+) -> (tempfile::TempDir, String, String) {
     use prost::Message as _;
     use zcash_client_backend::data_api::{
         Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
@@ -87,7 +97,7 @@ pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir
     let ufvk = usk.to_unified_full_viewing_key();
 
     let treestate = zcash_client_backend::proto::service::TreeState::decode(
-        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
+        synthetic_tree_state(snapshot_height).as_slice(),
     )
     .expect("tree state");
     let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
@@ -121,7 +131,7 @@ pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir
         .expect("an imported account gives the wallet a birthday");
     assert_eq!(
         u64::from(u32::from(scanned)),
-        SYNTHETIC_SNAPSHOT_HEIGHT,
+        snapshot_height,
         "fixture wallet is no longer scanned exactly to the voting snapshot"
     );
 

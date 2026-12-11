@@ -124,7 +124,8 @@ in a special way.
 An item of typecode `0x04` in a unified address, UIVK, UFVK or payment URI was accepted as an
 unknown item. It is now decoded under the rules of ZIP 273, so a string that breaks them is refused
 where it was accepted before: a unified address or UIVK that holds the item beside a P2PKH, P2SH or
-Sapling item or at ZIP 316 Revision 0, a Revision 2 unified address that holds it under the `zu`
+Sapling item, a UIVK at ZIP 316 Revision 0, a Revision 0 unified address that holds the item without an
+Orchard item, a Revision 2 unified address that holds it under the `zu`
 prefix, a malformed `0x04` item, and any UFVK that holds it. Code that stored such a string, in an
 address book or as an imported key, finds that it no longer validates.
 
@@ -216,10 +217,11 @@ and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
 
 From NU8 activation (ZIP 219), creating a transaction whose Sapling outputs are worth more than its
 Sapling spends fails, although the proposal for it succeeds: for example, a payment to a Sapling
-address funded from Orchard or transparent funds. Mainnet and testnet have no NU8 activation height
-in this release, so only a network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
-`ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set is
-affected.
+address funded from Orchard or transparent funds. Testnet activates NU8 at height 4,726,000, so a
+transaction built there for a block at or above that height is affected. Mainnet has no NU8
+activation height in this release. A network from `ZcashNetworkBuilder.regtest(activationHeights:)`
+or `ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
+`NetworkActivationHeights.nu8` is set.
 
 Before:
 
@@ -1538,8 +1540,13 @@ three separate validators, and refuses a branch id supplied from outside. Note s
 honour the registered heights, so the two halves of a round can resolve different branches at the
 same height.
 
-Voting accepts Ironwood notes at both NU6.3 and NU7 snapshots. The TX1 PCZT signing profile remains
-V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
+Voting accepts Ironwood notes at NU6.3, NU7 and NU8 snapshots. Testnet activates NU8 at height
+4,726,000 and the voting schedule agrees, so a testnet round whose snapshot is at or above it opens.
+A custom or regtest network is refused at a snapshot where its consensus branch differs from the
+one its base network's voting schedule selects. The mainnet and regtest schedules have no NU8
+height, so a network based on either that sets `NetworkActivationHeights.nu8` is refused at a
+snapshot at or above that height. A testnet-based network with NU8 at 4,726,000 agrees and is
+accepted. The TX1 PCZT signing profile remains V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
 custom registered schedule must select the same branch as that identity at the round's snapshot.
 Standard mainnet and testnet schedules align with their own voting identities.
 `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` compares them and refuses, naming both
@@ -2518,9 +2525,8 @@ Ironwood testing backend) whose network upgrades activate at arbitrary heights:
   modified chain may identify with its base chain's name and a nonstandard branch id). The
   Sapling-activation-height check still applies.
 - Coinholder voting reads these heights for note selection but not for its delegation branch, which
-  the voting crate derives from the base network alone. Voting accepts NU6.3 and NU7 snapshots, but
-  a round session opens only where the custom network's consensus branch at the round's snapshot
-  height equals the base network's, and throws `VotingError` with `kind == .invalidInput` otherwise.
+  the voting crate derives from the base network alone. A round session opens only where the custom
+  network's consensus branch at the round's snapshot height equals the base network's, and throws `VotingError` with `kind == .invalidInput` otherwise.
   The default regtest heights agree with voting only at snapshot 10: snapshots 1–9 and 11+ are
   rejected. For later regtest snapshots, explicitly configure the registered heights and actual node
   to select NU7 at the snapshot. Keep registered heights aligned with the actual node/lightwalletd

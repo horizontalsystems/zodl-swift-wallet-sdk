@@ -121,7 +121,7 @@ use zcash_protocol::value::Zatoshis;
 use zcash_protocol::{PoolType, ShieldedPool, TxId};
 
 use zcash_pool_migration::engine::{
-    self, MigrationBackend, MigrationPlan, MigrationState, MigrationTransaction,
+    self, BuiltTransaction, MigrationBackend, MigrationPlan, MigrationState, MigrationTransaction,
     MigrationTransferId, MigrationTxKind, MigrationTxState, PoolMigrationRead, PoolMigrationWrite,
 };
 use zcash_pool_migration::preparation::default_portfolio;
@@ -513,6 +513,34 @@ fn transaction_by_id(
         .ok_or_else(|| anyhow!("no migration transaction with id {}", u32::from(id)))
 }
 
+/// The transaction whose stored txid is `txid`, or the error a caller that was handed a txid the
+/// run does not carry gives. A row the engine has committed but not built yet
+/// ([`MigrationTxState::Planned`]) has no txid, so no txid finds it.
+fn transaction_by_txid(
+    state: &MigrationState,
+    txid: [u8; 32],
+) -> anyhow::Result<&MigrationTransaction> {
+    let wanted = TxId::from_bytes(txid);
+    state
+        .transactions()
+        .iter()
+        .find(|t| t.txid() == Some(wanted))
+        .ok_or_else(|| anyhow!("no migration transaction with txid {wanted}"))
+}
+
+/// The built artifact of `row`, its PCZT and txid, or the refusal a path that would submit or
+/// serve the row gives when the engine has committed it but not built it yet
+/// ([`MigrationTxState::Planned`]). Such a row has nothing to submit, so the refusal is the class
+/// for a stored artifact that cannot be turned into servable bytes ([`PROVING_UNAVAILABLE_PREFIX`]).
+fn built_artifact(row: &MigrationTransaction) -> anyhow::Result<&BuiltTransaction> {
+    row.built().ok_or_else(|| {
+        proving_unavailable(format!(
+            "migration transaction {} is not built yet",
+            u32::from(row.id())
+        ))
+    })
+}
+
 /// Refuses a migration transaction that cannot be valid in the next block, so that it is never
 /// handed to the network.
 ///
@@ -534,6 +562,9 @@ fn transaction_by_id(
 /// A refusal of an active Proved row first persists testimony at the higher observed tip, so
 /// advance withholds that broadcast until scanning can adjudicate it. Only a successful write
 /// returns `MIGRATION_SUBMISSION_REFUSED:<code>` ([`SUBMISSION_REFUSED_PREFIX`]).
+///
+/// A row that is not built yet has no PCZT to judge, and is refused before anything else is read
+/// ([`built_artifact`]).
 fn refuse_unsubmittable(
     ctx: &mut CallCtx,
     state: &MigrationState,
@@ -542,9 +573,10 @@ fn refuse_unsubmittable(
     _bypass: bool,
 ) -> anyhow::Result<()> {
     let row = transaction_by_id(state, id)?;
+    let pczt = built_artifact(row)?.pczt();
     let observed_tip = ctx.tip()?.max(server_height);
     let target = submission_target(observed_tip, server_height)?;
-    let Some(branch) = pczt_consensus_branch_id(row.pczt()) else {
+    let Some(branch) = pczt_consensus_branch_id(pczt) else {
         return Err(proving_unavailable(format!(
             "the PCZT of migration transaction {} does not parse, so the consensus branch it is \
              built for cannot be read",
@@ -1206,12 +1238,13 @@ fn commit_or_resume(
             if !state.is_terminal() {
                 // Re-serve path: the row's own kind carries its action weight (the same weight
                 // the plan's now-consumed signing-rounds preview used), never re-derived from the
-                // PCZT bytes.
+                // PCZT bytes. An `AwaitingSignature` row is always built, so it has its PCZT; a
+                // planned row has none and is never in that state, so it is not re-served.
                 let unsigned = state
                     .transactions()
                     .iter()
                     .filter(|t| matches!(t.state(), MigrationTxState::AwaitingSignature))
-                    .map(|t| (t.id(), t.pczt().clone(), action_weight(t.kind())))
+                    .filter_map(|t| Some((t.id(), t.pczt()?.to_vec(), action_weight(t.kind()))))
                     .collect();
                 return Ok((state, unsigned));
             }
@@ -1312,13 +1345,16 @@ fn map_rebuild_err(e: engine::RebuildError<AdapterError>) -> anyhow::Error {
 ///
 /// This is the serve alone. A transaction that is about to be submitted is served through
 /// [`serve_for_submission`], which checks it can be valid in the next block first.
+///
+/// A row that is not built yet has no txid to serve under, and is refused before the seam is
+/// asked ([`built_artifact`]).
 fn serve_for_broadcast(
     rng: impl CryptoRng,
     ctx: &mut CallCtx,
     state: &MigrationState,
     id: MigrationTransferId,
 ) -> anyhow::Result<(Vec<u8>, [u8; 32])> {
-    let txid = <[u8; 32]>::from(transaction_by_id(state, id)?.txid());
+    let txid = <[u8; 32]>::from(built_artifact(transaction_by_id(state, id)?)?.txid());
     let mut store = account_store(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
     let tx = store
         .take_transaction_for_broadcast(rng, state, id)
@@ -1534,9 +1570,11 @@ fn prove_named_rows(
             // Preparations only — see [`ProveOutcome`]. The txid is the row's STORED one, the
             // identity [`serve_for_broadcast`] serves under and the engine keys `mark_broadcast`
             // on, so what the platform retrieves by is exactly what it submits and records under.
+            // A row that has just proved is built, so it has one.
             if let Some(txid) = row
                 .filter(|t| matches!(t.kind(), MigrationTxKind::Preparation { .. }))
-                .map(|t| <[u8; 32]>::from(t.txid()))
+                .and_then(MigrationTransaction::txid)
+                .map(<[u8; 32]>::from)
             {
                 outcome.preparation_txids.push(txid);
             }
@@ -1758,8 +1796,10 @@ impl ImmediateRunLookup {
 /// `(completed, total, next_transfer_ready_at_height)`: `completed` is the count of Transfer rows
 /// `Mined`, `total` the count of Transfer rows, and the next-ready height the minimum
 /// `scheduled_height` over transfers still AWAITING BROADCAST. Preparations count toward none of
-/// the three. Pure over the state so it unit-tests without a wallet database; the caller
-/// guarantees `!state.is_terminal()` (a terminal run reports NO progress — see
+/// the three. A transfer that is not built yet ([`MigrationTxState::Planned`]) is committed and
+/// scheduled, so it counts as scheduled: it is in `total`, and it awaits broadcast like a built
+/// one. Pure over the state so it unit-tests without a wallet database; the caller guarantees
+/// `!state.is_terminal()` (a terminal run reports NO progress — see
 /// [`zcashlc_migration_progress`]).
 fn active_run_progress(state: &MigrationState) -> (u32, u32, Option<BlockHeight>) {
     let transfers: Vec<&MigrationTransaction> = state
@@ -1771,16 +1811,18 @@ fn active_run_progress(state: &MigrationState) -> (u32, u32, Option<BlockHeight>
         .iter()
         .filter(|t| matches!(t.state(), MigrationTxState::Mined { .. }))
         .count() as u32;
-    // F6: min over transfers still AWAITING BROADCAST only (`AwaitingSignature`/`Signed`/
-    // `Proved`) — NOT merely "not yet mined". A `Broadcast` transfer is already in the mempool;
-    // there is nothing left for the platform to prepare for it, so its height must not surface
-    // here even when it is numerically the smallest (see `next_transfer_ready_at_height`'s doc).
+    // F6: min over transfers still AWAITING BROADCAST only (`Planned`/`AwaitingSignature`/
+    // `Signed`/`Proved`) — NOT merely "not yet mined". A `Broadcast` transfer is already in the
+    // mempool; there is nothing left for the platform to prepare for it, so its height must not
+    // surface here even when it is numerically the smallest (see `next_transfer_ready_at_height`'s
+    // doc).
     let next_ready = transfers
         .iter()
         .filter(|t| {
             matches!(
                 t.state(),
-                MigrationTxState::AwaitingSignature
+                MigrationTxState::Planned
+                    | MigrationTxState::AwaitingSignature
                     | MigrationTxState::Signed
                     | MigrationTxState::Proved
             )
@@ -3041,10 +3083,7 @@ pub unsafe extern "C" fn zcashlc_migration_advance_step(
         // longer complete.
         match upgrade_verdict(
             &ctx.network,
-            state
-                .transactions()
-                .iter()
-                .map(|row| (row.state(), row.pczt().as_slice())),
+            upgrade_verdict_rows(&state),
             next_height,
             ctx.fully_scanned_height()?,
         ) {
@@ -3390,6 +3429,16 @@ pub unsafe extern "C" fn zcashlc_migration_availability(
     unwrap_exc_or_null(res)
 }
 
+/// The rows the network-upgrade gate judges ([`upgrade_verdict`]): each built row's lifecycle
+/// state and PCZT. A row that is not built yet ([`MigrationTxState::Planned`]) has no PCZT, so it
+/// commits to no branch the upgrade could strand, and it is left out.
+fn upgrade_verdict_rows(state: &MigrationState) -> impl Iterator<Item = (MigrationTxState, &[u8])> {
+    state
+        .transactions()
+        .iter()
+        .filter_map(|row| Some((row.state(), row.pczt()?)))
+}
+
 /// An empty transaction-statuses container: the "no stored run" / "stored run with no
 /// transactions" answer (mirrors [`encode_empty_schedule`]'s convention for the schedule DTO).
 fn encode_empty_transaction_statuses() -> *mut FfiMigrationTransactionStatuses {
@@ -3415,10 +3464,23 @@ fn unsatisfiable_kind_to_legacy_reason(kind: UnsatisfiableKind) -> i32 {
 /// [`MigrationTransaction`] rows, built ONCE per call (U2; `TransactionStatus` itself carries no
 /// boundary — only the stored row does) — see [`zcashlc_migration_transaction_statuses`] for the
 /// field-by-field contract.
+///
+/// `None` for a row that is not built yet ([`MigrationTxState::Planned`]): the DTO's lifecycle
+/// discriminant has no value for it, and reporting it under another state's would misdescribe it,
+/// so the caller leaves it out of the list.
 fn encode_transaction_status(
     ts: &TransactionStatus,
     stored_rows: &std::collections::HashMap<MigrationTransferId, &MigrationTransaction>,
-) -> FfiMigrationTransactionStatus {
+) -> Option<FfiMigrationTransactionStatus> {
+    // Decided first, before anything is allocated for the row.
+    let lifecycle = match ts.state() {
+        MigrationTxState::Planned => return None,
+        MigrationTxState::AwaitingSignature => 0,
+        MigrationTxState::Signed => 1,
+        MigrationTxState::Proved => 2,
+        MigrationTxState::Broadcast { .. } => 3,
+        MigrationTxState::Mined { .. } => 4,
+    };
     let (is_transfer, prep_layer, prep_index, crossing) = match ts.kind() {
         MigrationTxKind::Preparation { layer, index } => (false, layer as i64, index as i64, -1i64),
         MigrationTxKind::Transfer { crossing } => (true, -1i64, -1i64, crossing as i64),
@@ -3427,17 +3489,7 @@ fn encode_transaction_status(
         ts.blocked_on(),
         Some(Blocker::Unsatisfiable | Blocker::AwaitingReevaluation)
     );
-    let state = if needs_attention {
-        5
-    } else {
-        match ts.state() {
-            MigrationTxState::AwaitingSignature => 0,
-            MigrationTxState::Signed => 1,
-            MigrationTxState::Proved => 2,
-            MigrationTxState::Broadcast { .. } => 3,
-            MigrationTxState::Mined { .. } => 4,
-        }
-    };
+    let state = if needs_attention { 5 } else { lifecycle };
     // The Invalid state's payload, marshaled like the other per-state payloads (`mined_height`
     // for Mined, `txid` for Broadcast).
     let invalid_reason = ts
@@ -3473,7 +3525,7 @@ fn encode_transaction_status(
     let (depends_on, depends_on_len) = ptr_from_vec(depends_on);
     let anchor_boundary =
         height_opt_to_i64(stored_rows.get(&ts.id()).and_then(|t| t.anchor_boundary()));
-    FfiMigrationTransactionStatus {
+    Some(FfiMigrationTransactionStatus {
         id: u32::from(ts.id()),
         is_transfer,
         prep_layer,
@@ -3492,7 +3544,24 @@ fn encode_transaction_status(
         depends_on_len,
         anchor_boundary,
         invalid_reason,
-    }
+    })
+}
+
+/// The marshaled status of every row of `state` at `targets` that is built, in the engine's order
+/// (see [`encode_transaction_status`]). A row that is not built yet is left out.
+fn transaction_status_rows(
+    state: &MigrationState,
+    targets: DuenessTargets,
+) -> Vec<FfiMigrationTransactionStatus> {
+    // The id-keyed row map the per-status encoding joins `anchor_boundary` from — built once
+    // (U2), not re-searched linearly per row.
+    let stored_rows: std::collections::HashMap<MigrationTransferId, &MigrationTransaction> =
+        state.transactions().iter().map(|t| (t.id(), t)).collect();
+    state
+        .transaction_statuses(targets)
+        .iter()
+        .filter_map(|ts| encode_transaction_status(ts, &stored_rows))
+        .collect()
 }
 
 /// The LIVE status of every committed migration transaction, keyed by its stable id — a verbatim
@@ -3543,16 +3612,11 @@ pub unsafe extern "C" fn zcashlc_migration_transaction_statuses(
         if state.transactions().is_empty() {
             return Ok(encode_empty_transaction_statuses());
         }
-        let targets = DuenessTargets::at(ctx.target()?);
-        // The id-keyed row map the per-status encoding joins `anchor_boundary` from — built once
-        // (U2), not re-searched linearly per row.
-        let stored_rows: std::collections::HashMap<MigrationTransferId, &MigrationTransaction> =
-            state.transactions().iter().map(|t| (t.id(), t)).collect();
-        let rows: Vec<FfiMigrationTransactionStatus> = state
-            .transaction_statuses(targets)
-            .iter()
-            .map(|ts| encode_transaction_status(ts, &stored_rows))
-            .collect();
+        let rows = transaction_status_rows(&state, DuenessTargets::at(ctx.target()?));
+        // A run whose rows are all planned lists nothing, and answers as a run with no rows does.
+        if rows.is_empty() {
+            return Ok(encode_empty_transaction_statuses());
+        }
         let (ptr, len) = ptr_from_vec(rows);
         Ok(Box::into_raw(Box::new(FfiMigrationTransactionStatuses {
             ptr,
@@ -4513,16 +4577,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
                 TxId::from_bytes(txid)
             ));
         }
-        let row = state
-            .transactions()
-            .iter()
-            .find(|t| <[u8; 32]>::from(t.txid()) == txid)
-            .ok_or_else(|| {
-                anyhow!(
-                    "no migration transaction with txid {}",
-                    TxId::from_bytes(txid)
-                )
-            })?;
+        let row = transaction_by_txid(&state, txid)?;
         let id = row.id();
         if !matches!(row.kind(), MigrationTxKind::Preparation { .. }) {
             return Err(anyhow!(
@@ -4543,6 +4598,30 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         FfiPreparedTransfer::from_parts(id, served_txid, raw)
     });
     unwrap_exc_or_null(res)
+}
+
+/// Checks the txid a platform reports for a successful broadcast of transaction `id`.
+///
+/// The engine records the broadcast under the id it derived when it BUILT the transaction, so the
+/// reported one is no longer an input. It is still checked: the two can only differ if the
+/// platform submitted something other than the artifact the engine handed it, which is worth
+/// naming rather than silently recording a broadcast of a transaction that was never sent. A row
+/// that is not built yet has no transaction, so no reported txid is its own. An id the run does
+/// not carry passes, since nothing is recorded for it.
+fn check_reported_broadcast_txid(
+    state: &MigrationState,
+    id: MigrationTransferId,
+    txid: [u8; 32],
+) -> anyhow::Result<()> {
+    if let Some(stored) = state.transactions().iter().find(|t| t.id() == id)
+        && stored.txid() != Some(TxId::from_bytes(txid))
+    {
+        return Err(anyhow!(
+            "the reported broadcast txid does not match transfer {}'s own transaction",
+            u32::from(id)
+        ));
+    }
+    Ok(())
 }
 
 /// Records a broadcast outcome for the identified transaction. `result_tag`: 0 = success (with
@@ -4591,19 +4670,7 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
                     .get_migration()
                     .map_err(|e| anyhow!("migration store read failed: {e}"))?
                     .ok_or_else(|| anyhow!("no migration is stored"))?;
-                // The engine records the broadcast under the id it derived when it BUILT the
-                // transaction, so the reported one is no longer an input. It is still checked:
-                // the two can only differ if the platform submitted something other than the
-                // artifact the engine handed it, which is worth naming rather than silently
-                // recording a broadcast of a transaction that was never sent.
-                if let Some(stored) = state.transactions().iter().find(|t| t.id() == id)
-                    && <[u8; 32]>::from(stored.txid()) != txid
-                {
-                    return Err(anyhow!(
-                        "the reported broadcast txid does not match transfer {}'s own transaction",
-                        u32::from(id)
-                    ));
-                }
+                check_reported_broadcast_txid(&state, id, txid)?;
                 state.mark_broadcast(id);
                 store
                     .replace_migration(&state)
@@ -5491,21 +5558,21 @@ mod tests {
         state: MigrationTxState,
         lock_owner: Option<MigrationLockOwner>,
     ) -> MigrationTransaction {
+        // The row's own id. Where the lifecycle state carries a copy, that IS this value: the
+        // engine writes one id per transaction, so a fixture stating two different ones would
+        // describe a row no store can represent.
+        let txid = match state {
+            MigrationTxState::Broadcast { txid } | MigrationTxState::Mined { txid, .. } => txid,
+            _ => TxId::from_bytes([u32::from(id) as u8; 32]),
+        };
         MigrationTransaction::from_parts(
             id,
             kind,
-            pczt,
+            Some(BuiltTransaction::from_parts(pczt, txid)),
             depends_on,
             scheduled_height,
             expiry_height,
             anchor_boundary,
-            // The row's own id. Where the lifecycle state carries a copy, that IS this value: the
-            // engine writes one id per transaction, so a fixture stating two different ones would
-            // describe a row no store can represent.
-            match state {
-                MigrationTxState::Broadcast { txid } | MigrationTxState::Mined { txid, .. } => txid,
-                _ => TxId::from_bytes([u32::from(id) as u8; 32]),
-            },
             state,
             lock_owner,
             None,
@@ -5517,6 +5584,35 @@ mod tests {
             None,
             None,
         )
+        .unwrap()
+    }
+
+    /// A committed row that is not built yet: [`MigrationTxState::Planned`], with no PCZT and no
+    /// txid. Its spend-nullifier cache is empty, as the store writes such a row, because there is
+    /// no PCZT to read the nullifiers from.
+    fn test_planned_transaction(
+        id: MigrationTransferId,
+        kind: MigrationTxKind,
+        scheduled_height: BlockHeight,
+        expiry_height: BlockHeight,
+        anchor_boundary: Option<BlockHeight>,
+    ) -> MigrationTransaction {
+        MigrationTransaction::from_parts(
+            id,
+            kind,
+            None,
+            Vec::new(),
+            scheduled_height,
+            expiry_height,
+            anchor_boundary,
+            MigrationTxState::Planned,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     fn test_state_from_parts(
@@ -10001,7 +10097,7 @@ mod tests {
             .expect("the transfer row remains");
         assert_eq!(
             tx.pczt(),
-            &pczt_bytes,
+            Some(pczt_bytes.as_slice()),
             "the expired artifact must be untouched"
         );
         assert!(
@@ -10307,7 +10403,7 @@ mod tests {
             .expect("fixture pczt re-serializes");
         assert_eq!(
             tx.pczt(),
-            &expected,
+            Some(expected.as_slice()),
             "the stored artifact must be the proven PCZT the prover returned"
         );
     }
@@ -13002,7 +13098,9 @@ mod tests {
         let (path, account) = committed_run_fixture(tag, NU6_3_RUN_COMMIT_TIP);
         for row in read_fixture_state(&path, &account).transactions() {
             assert_eq!(
-                crate::migration_gate::pczt_consensus_branch_id(row.pczt()),
+                crate::migration_gate::pczt_consensus_branch_id(
+                    row.pczt().expect("a committed fixture row is built")
+                ),
                 Some(u32::from(BranchId::Nu6_3)),
                 "row {} of the fixture run must be built for NU6.3",
                 u32::from(row.id())
@@ -14057,7 +14155,10 @@ mod tests {
         let pczts: Vec<(MigrationTransferId, Vec<u8>)> = state
             .transactions()
             .iter()
-            .map(|tx| (tx.id(), tx.pczt().clone()))
+            .map(|tx| {
+                let pczt = tx.pczt().expect("a committed fixture row is built");
+                (tx.id(), pczt.to_vec())
+            })
             .collect();
         for (id, pczt) in pczts {
             state.set_transaction_proved(id, pczt, Some(MigrationLockOwner::from_bytes(token)));
@@ -16098,7 +16199,7 @@ mod tests {
             .expect("the fixture run has a row of the kind");
         FixtureRow {
             id: u32::from(row.id()),
-            txid: <[u8; 32]>::from(row.txid()),
+            txid: <[u8; 32]>::from(row.txid().expect("a committed fixture row is built")),
             expiry: u32::from(row.expiry_height()),
         }
     }
@@ -16390,7 +16491,11 @@ mod tests {
         );
         store_fixture_state(&path, &account, &state);
         let records_before = wallet_transaction_records(&path);
-        let txid = <[u8; 32]>::from(state.transactions()[0].txid());
+        let txid = <[u8; 32]>::from(
+            state.transactions()[0]
+                .txid()
+                .expect("the fixture row is built"),
+        );
         assert_eq!(
             take_preparation_error_at(path_bytes, &account, txid, 3_543_404, false),
             WRONG_BRANCH_ERROR
@@ -16901,5 +17006,440 @@ mod tests {
         };
         assert!(wakeups.is_null(), "error path reports null");
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ----- planned rows: committed, not yet built -----
+    //
+    // A committed run may hold rows the engine has not built yet (`MigrationTxState::Planned`):
+    // they carry no PCZT and no txid. A store hands them back like any other row, so every path
+    // that reads stored rows must treat one as not built: left out where rows are collected,
+    // refused where one is named for submission, and never matched by a txid. None of them may
+    // panic on one or read its absent artifact.
+
+    /// The upgrade gate judges the branch each row's PCZT is built for. A planned row has no PCZT
+    /// and commits to no branch, so it is not among the rows the verdict judges at all.
+    #[test]
+    fn planned_rows_are_left_out_of_the_upgrade_verdict() {
+        let pczt = minimal_pczt_bytes();
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    MigrationTransferId::new(0),
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    pczt.clone(),
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    MigrationTransferId::new(1),
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        let rows: Vec<(MigrationTxState, &[u8])> = upgrade_verdict_rows(&state).collect();
+        assert_eq!(
+            rows,
+            vec![(MigrationTxState::AwaitingSignature, pczt.as_slice())],
+            "only the built row is judged"
+        );
+    }
+
+    /// Resuming a stored run re-serves the PCZTs still awaiting an external signature. A planned
+    /// row has none to serve, so the resume hands back the built row alone and leaves the planned
+    /// one in the returned state untouched.
+    #[test]
+    fn commit_or_resume_skips_planned_rows() {
+        let path = init_fixture_db("zcashlc_migration_commit_resume_skips_planned");
+        let account = create_fixture_account(&path);
+        let built = MigrationTransferId::new(0);
+        let planned = MigrationTransferId::new(1);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        store_fixture_state(&path, &account, &state);
+
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        let mut ctx = unsafe {
+            open(
+                system_rng(),
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account.as_ptr(),
+                NETWORK_ID_MAINNET,
+            )
+        }
+        .expect("the fixture context opens");
+        // The resume branch never consults the handle (see
+        // `commit_or_resume_resumes_a_stored_non_terminal_run_without_consulting_the_handle`).
+        let (resumed, unsigned) = commit_or_resume(
+            &mut system_rng(),
+            &mut ctx,
+            None,
+            true,
+            0xDEAD_BEEF_DEAD_BEEF,
+        )
+        .expect("a stored run holding a planned row resumes");
+
+        let ids: Vec<MigrationTransferId> = unsigned.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(ids, vec![built], "only the built row is re-served");
+        assert!(
+            resumed
+                .transactions()
+                .iter()
+                .any(|t| t.id() == planned && matches!(t.state(), MigrationTxState::Planned)),
+            "the planned row stays in the resumed state, still planned"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A prove instruction that names a planned row proves nothing for it and is not an error:
+    /// the row is passed over like any row that is not `Signed`, and the sweep goes on to the
+    /// rows behind it.
+    #[test]
+    fn prove_named_rows_skips_a_planned_row() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_sweep_skips_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let signed = MigrationTransferId::new(1);
+        let mut state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    h(6_000),
+                    h(10_000),
+                    Some(h(1440)),
+                ),
+                test_transaction_from_parts(
+                    signed,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    minimal_pczt_bytes(),
+                    Vec::new(),
+                    h(6_000),
+                    h(10_000),
+                    Some(h(1440)),
+                    MigrationTxState::Signed,
+                    None,
+                ),
+            ],
+        );
+
+        let mut asked = Vec::new();
+        let outcome = prove_named_rows(
+            &mut ctx,
+            &mut state,
+            &[planned, signed],
+            None,
+            |_ctx, _state, id| {
+                asked.push(id);
+                // Not witnessable yet: the row stays `Signed` and nothing is recorded.
+                Ok(false)
+            },
+        )
+        .expect("naming a planned row must not be an error");
+
+        assert_eq!(
+            asked,
+            vec![signed],
+            "the prover is consulted for the Signed row only"
+        );
+        assert_eq!(outcome.total_proved, 0, "nothing was proved");
+        assert!(
+            outcome.preparation_txids.is_empty(),
+            "no txid is reported for a row that has none"
+        );
+        assert!(
+            matches!(
+                state
+                    .transactions()
+                    .iter()
+                    .find(|t| t.id() == planned)
+                    .expect("the planned row remains")
+                    .state(),
+                MigrationTxState::Planned
+            ),
+            "the planned row is left as it was"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The status list marshals built rows only. A planned row has no lifecycle discriminant in
+    /// the status ABI, so it is left out rather than reported under another state's number; a run
+    /// of planned rows alone lists nothing.
+    #[test]
+    fn status_list_omits_planned_rows() {
+        let built = MigrationTransferId::new(0);
+        let planned = MigrationTransferId::new(1);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::Signed,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        let rows = transaction_status_rows(&state, DuenessTargets::at(h(100)));
+        let ids: Vec<u32> = rows.iter().map(|row| row.id).collect();
+        for row in rows {
+            free_ptr_from_vec(row.depends_on, row.depends_on_len);
+        }
+        assert_eq!(ids, vec![u32::from(built)], "only the built row is listed");
+
+        let only_planned = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Transfer { crossing: 0 },
+                h(60),
+                h(10_000),
+                Some(h(60)),
+            )],
+        );
+        assert!(
+            transaction_status_rows(&only_planned, DuenessTargets::at(h(100))).is_empty(),
+            "a run of planned rows alone lists nothing"
+        );
+    }
+
+    /// A planned transfer is committed and scheduled, just not built yet, so progress counts it as
+    /// scheduled: it is in the total, and its height is the next one ready when it is the lowest
+    /// still awaiting broadcast. It is never completed, since it has not been mined.
+    #[test]
+    fn progress_counts_planned_transfers_as_scheduled() {
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    MigrationTransferId::new(0),
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MINED,
+                    None,
+                ),
+                test_transaction_from_parts(
+                    MigrationTransferId::new(1),
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(150),
+                    h(10_000),
+                    Some(h(150)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    MigrationTransferId::new(2),
+                    MigrationTxKind::Transfer { crossing: 2 },
+                    h(40),
+                    h(10_000),
+                    Some(h(40)),
+                ),
+            ],
+        );
+        let (completed, total, next_ready) = active_run_progress(&state);
+        assert_eq!(completed, 1, "only the mined transfer is completed");
+        assert_eq!(total, 3, "the planned transfer is in the schedule");
+        assert_eq!(
+            next_ready,
+            Some(h(40)),
+            "the planned transfer's lower height is the next one ready"
+        );
+    }
+
+    /// A planned row named for submission is refused before anything is read about it: it has no
+    /// PCZT, so there is no branch to check and nothing to submit. The refusal is the
+    /// proving-unavailable kind, saying the row is not built yet.
+    #[test]
+    fn submitting_a_planned_row_is_refused_as_not_built() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_submit_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Preparation { layer: 0, index: 0 },
+                h(50),
+                h(10_000),
+                None,
+            )],
+        );
+        let err = refuse_unsubmittable(&mut ctx, &state, planned, h(4_999), false)
+            .expect_err("a planned row cannot be submitted");
+        let message = err.to_string();
+        assert!(
+            message.starts_with(PROVING_UNAVAILABLE_PREFIX),
+            "the refusal is the proving-unavailable kind, got: {message}"
+        );
+        assert!(
+            message.contains("not built yet"),
+            "the refusal says the row is not built yet, got: {message}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The broadcast serve refuses a planned row the same way, before the store's seam is asked
+    /// for anything: it has no txid to serve the transaction under.
+    #[test]
+    fn broadcasting_a_planned_row_is_refused_as_not_built() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_broadcast_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Transfer { crossing: 0 },
+                h(50),
+                h(10_000),
+                Some(h(50)),
+            )],
+        );
+        let err = serve_for_broadcast(system_rng(), &mut ctx, &state, planned)
+            .expect_err("a planned row cannot be served for broadcast");
+        let message = err.to_string();
+        assert!(
+            message.starts_with(PROVING_UNAVAILABLE_PREFIX),
+            "the refusal is the proving-unavailable kind, got: {message}"
+        );
+        assert!(
+            message.contains("not built yet"),
+            "the refusal says the row is not built yet, got: {message}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A planned row has no txid, so no txid finds it: neither the all-zero one an absent id
+    /// would read as if it were defaulted, nor the one the fixtures would have given the row had
+    /// it been built. A built row is still found by its own.
+    #[test]
+    fn take_preparation_by_txid_never_matches_a_planned_row() {
+        let built = MigrationTransferId::new(1);
+        let planned = MigrationTransferId::new(2);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Preparation { layer: 0, index: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    None,
+                    MigrationTxState::Proved,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Preparation { layer: 0, index: 1 },
+                    h(50),
+                    h(10_000),
+                    None,
+                ),
+            ],
+        );
+        assert_eq!(
+            transaction_by_txid(&state, [1u8; 32])
+                .expect("the built row is found by its own txid")
+                .id(),
+            built
+        );
+        for txid in [[0u8; 32], [2u8; 32]] {
+            let err =
+                transaction_by_txid(&state, txid).expect_err("no txid matches the planned row");
+            assert!(
+                err.to_string()
+                    .contains("no migration transaction with txid"),
+                "the existing no-match error is kept, got: {err}"
+            );
+        }
+    }
+
+    /// A broadcast success reported for a planned row cannot be its own transaction, which does
+    /// not exist yet, so the reported txid is rejected with the existing mismatch error. A
+    /// matching report for a built row is still accepted.
+    #[test]
+    fn record_transfer_result_rejects_a_txid_for_a_planned_row() {
+        let built = MigrationTransferId::new(1);
+        let planned = MigrationTransferId::new(2);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::Proved,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        check_reported_broadcast_txid(&state, built, [1u8; 32])
+            .expect("a built row's own txid is accepted");
+        for txid in [[0u8; 32], [2u8; 32]] {
+            let err = check_reported_broadcast_txid(&state, planned, txid)
+                .expect_err("no txid is a planned row's own");
+            assert!(
+                err.to_string().contains("does not match"),
+                "the existing mismatch error is kept, got: {err}"
+            );
+        }
     }
 }
