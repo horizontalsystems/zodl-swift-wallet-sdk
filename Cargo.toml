@@ -72,7 +72,7 @@ ur-registry = { git = "https://github.com/KeystoneHQ/keystone-sdk-rust", rev = "
 # repository: Zcash app 3.12.0 (the 3.11.x output extensions plus the NU8 consensus branch id) is
 # not in a published release yet, and this revision is built against the librustzcash revision
 # pinned in `[patch.crates-io]` below, so the Ledger engine shares its librustzcash types.
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "057f5f7a934789e25878d90aae02cc9c305ec5b5" }
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "b59b764a4645eca1802434b06a0e3c7c1011ec8c" }
 
 # Payment URI parsing (Bitcoin/Litecoin, EIP-681, Solana Pay).
 # TODO: temporary git-rev pin -- switch to a published crates.io release once payment_uri ships

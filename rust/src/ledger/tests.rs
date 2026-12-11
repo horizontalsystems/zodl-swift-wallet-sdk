@@ -1238,20 +1238,39 @@ fn a_3_12_0_app_signs_an_nu8_transaction_that_combines_and_extracts() {
     );
 }
 
-/// An app newer than the engine's firmware pin is held to `DeviceBounds::MOST_RESTRICTIVE`, which
-/// does not accept the NU8 branch id: such an app is refused an NU8 transaction before anything is
-/// sent, as one it cannot sign. Moving the engine's firmware pin is what gives a newer app NU8.
+/// An app newer than the engine's firmware pin is held to `DeviceBounds::MOST_RESTRICTIVE`, but
+/// whether it accepts the NU8 branch id is decided from its version: from v3.12.0 it does, so a
+/// newer app signs an NU8 transaction too.
 #[test]
-fn an_app_newer_than_3_12_0_is_refused_an_nu8_transaction_under_the_strictest_bounds() {
+fn an_app_newer_than_3_12_0_signs_an_nu8_transaction_under_the_strictest_bounds() {
     let wallet = Wallet::new();
-    let error = build_session(
-        transparent_only_pczt_on(&wallet, nu8_network(), 998_000),
-        wallet.inputs(DeviceCaps::from_version(3, 12, 1)),
-        &|address| wallet.lookup(address),
-    )
-    .err()
-    .expect("refused");
-    assert_eq!(error.kind(), LedgerErrorKind::TransactionNotSignable);
+    for version in [(3, 12, 1), (3, 13, 0)] {
+        let original = transparent_only_pczt_on(&wallet, nu8_network(), 998_000);
+        let state = build_session(
+            original.clone(),
+            wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
+            &|address| wallet.lookup(address),
+        )
+        .map_err(|e| e.to_string())
+        .unwrap_or_else(|e| panic!("app {version:?} is refused an NU8 transaction: {e}"));
+
+        let (signed, received) = run_ceremony(state, &wallet);
+        assert_eq!(received.last(), Some(&0x55), "the input was signed");
+        let signed = Pczt::parse(&signed).expect("the signed PCZT parses");
+        let combined = Combiner::new(vec![original, signed])
+            .combine()
+            .expect("the Combiner accepts the proving and the Ledger-signed PCZTs");
+        let finalized = SpendFinalizer::new(combined)
+            .finalize_spends()
+            .expect("the spend finalizer assembles the script_sig");
+        let tx = TransactionExtractor::new(finalized)
+            .extract(crate::system_rng())
+            .expect("the combined PCZT extracts to a transaction");
+        assert_eq!(
+            tx.consensus_branch_id(),
+            zcash_protocol::consensus::BranchId::Nu8
+        );
+    }
 }
 
 /// The shielded half of the same property, run to the end: the prover's copy gets its Orchard proof
@@ -1725,6 +1744,16 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
 
     assert_eq!(
         kind(vec![LedgerViolation::SaplingPresent]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+
+    // Value entering the Orchard pool under a branch that closes it to deposits: no app signs it.
+    assert_eq!(
+        kind(vec![LedgerViolation::Limit(
+            LimitViolation::OrchardPoolClosedToDeposits {
+                branch: zcash_protocol::consensus::BranchId::Nu8,
+            }
+        )]),
         LedgerErrorKind::TransactionNotSignable
     );
 

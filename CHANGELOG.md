@@ -195,8 +195,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `false` below 3.12.0. Accounts paired with an older app stay paired and sign once the app is
   updated.
 - A Zcash app newer than 3.12.0 is not refused: it is held to the strictest limits every known app
-  honours. Under those limits a transaction built after NU8 is refused with
-  `ZcashError.ledgerTransactionNotSignable` before anything is sent, until the SDK knows that app.
+  honours, and signs a transaction built after NU8.
+- From NU6.3, `Synchronizer.signPCZTWithLedger` refuses a transaction that would move value into the
+  Orchard pool with `ZcashError.ledgerTransactionNotSignable` before anything is sent: the device
+  would refuse it and the network would not mine it.
 - A Zcash app from 3.11.0 shows, for each payment, the whole unified address the user entered, which
   the SDK records in the PCZT. `Synchronizer.signPCZTWithLedger` now checks that address first: when
   it is not a Zcash address on the transaction's network, or does not contain the receiver the output
