@@ -164,6 +164,71 @@ final class OHTTPRelayListTests: XCTestCase {
         XCTAssertEqual(recorder.gets, [a, b], "the stable relay first, then the next one; no DoH query")
     }
 
+    func testTheKeyFetchFollowsTheCoresOrderOfSources() async throws {
+        let (a, b) = try installRelays("keyorder")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder, get: { $0 == b ? 503 : 200 }) { _ in 409 }
+
+        // As the core's draw with version 2 relay weights on: another relay than the stable one first.
+        try await OHTTPTransport.$keySourcesForTesting.withValue({ $0.reversed() }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [b, a], "the order the core gives, not the list order")
+    }
+
+    func testAKeyFetchAsksAnotherRelayForTheRelayWeightsObjectAloneWhileOneIsDue() async throws {
+        let (a, b) = try installRelays("keyweights")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+        let relays = ["https://\(a)/relay", "https://\(b)/relay"]
+
+        // The core names the relays worth asking: the envelope gave no valid object and one is due.
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ relays }) {
+            try await OHTTPTransport.$relayWeightsTakerForTesting.withValue({ _ in true }) {
+                _ = try await transport.keyConfig()
+            }
+        }
+
+        XCTAssertEqual(recorder.gets, [a, b], "the key through the stable relay, then the object alone")
+        XCTAssertLessThanOrEqual(recorder.getTimeouts.last ?? 99, 2, "asked briefly")
+    }
+
+    func testAKeyFetchWhoseEnvelopeGaveAValidRelayWeightsObjectAsksNoOtherRelay() async throws {
+        let (a, b) = try installRelays("keysupplied")
+        let recorder = Recorder()
+        // The envelope itself decides, whatever the core would name: its key says the object was taken.
+        let verifier: OHTTPTransport.KeyVerifier = { _, _ in
+            OHTTPVerifiedKey(
+                bytes: Data(repeating: 1, count: OHTTPVerifiedKey.byteCount),
+                notAfter: UInt64.max,
+                isTestnet: true,
+                weightsSupplied: true
+            )
+        }
+        let transport = try makeAnsweringTransport(recorder: recorder, keyVerifier: verifier) { request in
+            (Data(), OHTTPTestSupport.response(for: request.url, status: 409))
+        }
+
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ ["https://\(a)/relay", "https://\(b)/relay"] }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [a], "no relay is asked for the object alone")
+    }
+
+    func testNoRelayIsAskedForTheRelayWeightsObjectWhenNoneIsDue() async throws {
+        let (a, _) = try installRelays("keynoweights")
+        let recorder = Recorder()
+        let transport = try makeTransport(recorder: recorder) { _ in 409 }
+
+        try await OHTTPTransport.$relayWeightsSourcesForTesting.withValue({ [] }) {
+            _ = try await transport.keyConfig()
+        }
+
+        XCTAssertEqual(recorder.gets, [a])
+    }
+
     func testEveryRelayRateLimitingTheKeyFetchIsBackOffNotAReasonForDNS() async throws {
         let (a, b) = try installRelays("keylimit")
         let recorder = Recorder()
@@ -254,6 +319,36 @@ final class OHTTPRelayListTests: XCTestCase {
             await roundTrip(transport)
         }
         XCTAssertEqual(recorder.posts, Array(repeating: "testnet-operator-relay.example.invalid", count: 10))
+    }
+
+    // MARK: - A failing envelope state
+
+    func testAFailureOfTheEnvelopeStateEndsTheKeyFetchAtItsFirstSource() async throws {
+        let (a, _) = try installRelays("envelopestate")
+        let recorder = Recorder()
+        // The anti-rollback state refuses every source alike: only the app can repair it.
+        let transport = try makeAnsweringTransport(
+            recorder: recorder,
+            keyVerifier: { _, _ in throw OHTTPError.envelopeStateError("version 2 envelope state: storage") },
+            answer: { request in (Data(), OHTTPTestSupport.response(for: request.url, status: 409)) }
+        )
+
+        do {
+            _ = try await transport.keyConfig()
+            XCTFail("A key without its state stored")
+        } catch OHTTPError.envelopeStateError {
+            // The state's failure reaches the caller as it is.
+        }
+
+        XCTAssertEqual(recorder.gets, [a], "no other relay and no resolver is asked")
+    }
+
+    func testTheCoresStateFailureIsItsOwnError() {
+        guard case .envelopeStateError = OHTTPError.native("version 2 envelope state: storage") else {
+            return XCTFail("Expected the envelope state error")
+        }
+        XCTAssertTrue(OHTTPError.envelopeStateError("x").endsTheKeyFetch)
+        XCTAssertFalse(OHTTPError.keyConfigError("x").endsTheKeyFetch)
     }
 
     // MARK: - The key-fetch time of a list

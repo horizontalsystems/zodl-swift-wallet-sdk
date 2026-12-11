@@ -12,17 +12,26 @@
 import Foundation
 import libzcashlc
 
-/// The gateway's key, once the signed envelope it came in has been verified.
+/// The gateway's key, once the envelope it came in has been verified.
 struct OHTTPVerifiedKey: Equatable {
-    /// The length of ``bytes``.
+    /// The length of ``bytes`` for the classic suite.
     static let byteCount = 33
+    /// The length of ``bytes`` for the post-quantum hybrid suite (MLKEM1024-P384).
+    static let hybridByteCount = 1668
 
-    /// `key_id || X25519 public key`. Public data, kept by the transport next to ``notAfter``.
+    /// The key's configuration as the core encodes it: `key_id || X25519 public key` (``byteCount``) for the
+    /// classic suite, `kem_id || key_id || public key` (``hybridByteCount``) for the hybrid one. Public data,
+    /// kept by the transport next to ``notAfter``.
     let bytes: Data
     /// The end of the envelope's validity, in Unix seconds.
     let notAfter: UInt64
     /// Whether the envelope was checked for the testnet gateway.
     let isTestnet: Bool
+    /// The KEM id of the key's suite (``OHTTPSuitePin/classic``, ``OHTTPSuitePin/hybrid``), 0 when not known.
+    var suite: UInt16 = 0
+    /// Whether the envelope gave a version 2 relay weights object that was taken (or is the one held). A key
+    /// fetch whose envelope gave none looks for the object alone through other relays, while one is due.
+    var weightsSupplied = false
 }
 
 /// The client's own request headers and key-cache rules, as the core's iOS profile sets them.
@@ -157,31 +166,38 @@ enum OHTTPNative {
             }
         }
         guard let result else {
-            throw OHTTPError.keyConfigError(
-                lastErrorMessage(fallback: "OHTTP key configuration could not be verified")
-            )
+            let message = lastErrorMessage(fallback: "OHTTP key configuration could not be verified")
+            throw message.hasPrefix(OHTTPError.envelopeStatePrefix)
+                ? OHTTPError.envelopeStateError(message)
+                : OHTTPError.keyConfigError(message)
         }
         defer { zcashlc_free_ohttp_key(result) }
 
         let key = result.pointee
         return OHTTPVerifiedKey(
-            bytes: withUnsafeBytes(of: key.key) { Data($0) },
+            bytes: copyBytes(key.key, key.key_len),
             notAfter: key.not_after,
-            isTestnet: key.network == 1
+            isTestnet: key.network == 1,
+            suite: key.suite,
+            weightsSupplied: key.weights_supplied
         )
     }
 
     /// Encodes `request` as Binary HTTP and seals it to `key`, with a fresh ephemeral key. Call it again for
     /// every attempt, a retry included: the gateway answers a repeated nonce with 409.
     ///
-    /// The returned ``OHTTPPendingResponse`` is what opens the answer to this request, and no other.
+    /// The returned ``OHTTPPendingResponse`` is what opens the answer to this request, and no other. `pin` (by
+    /// default the call's, ``OHTTPSuitePin/current``) holds the suite of the call's earlier attempts: a later
+    /// attempt is sealed under the same suite or not at all, and the suite of this sealing is recorded in it.
     static func encapsulate(
         key: OHTTPVerifiedKey,
-        request: OHTTPRequest
+        request: OHTTPRequest,
+        pin: OHTTPSuitePin? = OHTTPSuitePin.current
     ) throws -> (body: Data, pending: OHTTPPendingResponse) {
-        guard key.bytes.count == OHTTPVerifiedKey.byteCount else {
+        guard key.bytes.count == OHTTPVerifiedKey.byteCount || key.bytes.count == OHTTPVerifiedKey.hybridByteCount else {
             throw OHTTPError.keyConfigError("Malformed OHTTP gateway key")
         }
+        let pinnedSuite = pin?.suite ?? OHTTPSuitePin.unpinned
         let parts = try request.nativeBytes()
 
         // The control data and the header list share one buffer, so that the call needs three pinned
@@ -201,12 +217,15 @@ enum OHTTPNative {
                     return zcashlc_ohttp_encapsulate(
                         profile,
                         keyBuffer.bindMemory(to: UInt8.self).baseAddress,
+                        UInt(keyBuffer.count),
                         base?.advanced(by: offsets[0]), lengths[0],
                         base?.advanced(by: offsets[1]), lengths[1],
                         base?.advanced(by: offsets[2]), lengths[2],
                         base?.advanced(by: offsets[3]), lengths[3],
                         base?.advanced(by: offsets[4]), lengths[4],
-                        bodyBuffer.bindMemory(to: UInt8.self).baseAddress, UInt(bodyBuffer.count)
+                        bodyBuffer.bindMemory(to: UInt8.self).baseAddress, UInt(bodyBuffer.count),
+                        pinnedSuite,
+                        key.isTestnet ? 1 : 0
                     )
                 }
             }
@@ -227,6 +246,7 @@ enum OHTTPNative {
         }
         sealed.pointee.opener = nil
         let pending = OHTTPPendingResponse(opener: opener)
+        pin?.sealed(under: sealed.pointee.suite)
 
         return (copyBytes(sealed.pointee.body, sealed.pointee.body_len), pending)
     }
@@ -350,6 +370,23 @@ enum OHTTPNative {
         guard let result else { return nil }
         defer { zcashlc_string_free(result) }
         return (String(cString: result), probe)
+    }
+
+    /// Whether a request of `gatewayHost` (a post or the key configuration fetch) may go to `relayURL` now: false only
+    /// for a relay that a valid version 2 relay weights object excludes, on a network with version 2 relay weights on.
+    static func relayPermitted(_ relayURL: String, for gatewayHost: String) -> Bool {
+        let host = Array(gatewayHost.utf8)
+        let relay = Array(relayURL.utf8)
+        return host.withUnsafeBufferPointer { hostBuffer in
+            relay.withUnsafeBufferPointer { relayBuffer in
+                zcashlc_ohttp_relay_permitted(
+                    hostBuffer.baseAddress,
+                    UInt(hostBuffer.count),
+                    relayBuffer.baseAddress,
+                    UInt(relayBuffer.count)
+                )
+            }
+        }
     }
 
     /// Every relay the installed configuration has for `gatewayHost`, in configuration order, the stable

@@ -214,7 +214,7 @@ final class OHTTPBoundedResponseTests: XCTestCase {
 
     /// Test that the key config size limit constant is reasonable (64 KiB).
     func testKeyConfigSizeLimitIsReasonable() {
-        XCTAssertEqual(OHTTPTransport.maxKeyConfigBytes, 64 * 1024, "Key config limit should be 64 KiB")
+        XCTAssertEqual(OHTTPTransport.maxKeyConfigBytes, 96 * 1024, "Key config limit should be 96 KiB (the version 2 envelope)")
     }
 
     /// Test that the relay response size limit constant is correct (256 MiB + 1 MiB overhead).
@@ -256,9 +256,9 @@ final class OHTTPBoundedResponseTests: XCTestCase {
 
     // MARK: Finding A - Key config limit enforcement
 
-    /// Test that a 64 KiB key-config response succeeds through the production sender.
+    /// Test that a key-config response of exactly the 96 KiB limit succeeds through the production sender.
     func testKeyConfigAtLimitSucceedsViaSender() async throws {
-        MockResponseURLProtocol.responseSize = 64 * 1024 // 64 KiB
+        MockResponseURLProtocol.responseSize = OHTTPTransport.maxKeyConfigBytes
         let request = URLRequest(url: URL(string: "https://example.com/ohttp-configs")!)
 
         // Production sender with key-config limit
@@ -275,13 +275,14 @@ final class OHTTPBoundedResponseTests: XCTestCase {
         }
 
         let (data, response) = try await sender(request, OHTTPTransport.maxKeyConfigBytes)
-        XCTAssertEqual(data.count, 64 * 1024, "Should receive all data at limit")
+        XCTAssertEqual(data.count, OHTTPTransport.maxKeyConfigBytes, "Should receive all data at limit")
         XCTAssertEqual(response.statusCode, 200, "Should get 200 response")
     }
 
-    /// Test that a 65 KiB key-config response fails with responseTooLarge through the production sender.
+    /// Test that a key-config response one byte over the 96 KiB limit fails with responseTooLarge through the
+    /// production sender.
     func testKeyConfigOverLimitFailsViaSender() async throws {
-        MockResponseURLProtocol.responseSize = 65 * 1024 // 65 KiB
+        MockResponseURLProtocol.responseSize = OHTTPTransport.maxKeyConfigBytes + 1
         MockResponseURLProtocol.shouldSimulateStreaming = true
         let request = URLRequest(url: URL(string: "https://example.com/ohttp-configs")!)
 

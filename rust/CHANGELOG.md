@@ -6,6 +6,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
+  through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
+  `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and
+  `zcashlc_ohttp_take_relay_weights(profile, gateway_host, json, now_secs)`: after a key fetch whose envelope
+  gave no valid relay weights object while one is due, the relays to ask for the object alone, and the taking
+  of the object of such an envelope (its key is not used).
+- `OhttpKey` carries the key as `key`/`key_len` (33 bytes classic as before, `HYBRID_KEY_BYTES` for the
+  hybrid suite MLKEM1024-P384) and its `suite` (KEM id). `zcashlc_ohttp_encapsulate` takes `key_len`
+  after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
+  first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
+  current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+
 ### Added
 
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
@@ -33,6 +47,30 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pools` of `0` fails with the message `no shielded pool selected`, and any other bit with
   `unknown pool`, both with kind `NoteSelectionFailed` and before the wallet is read. There is no
   transparent send-max.
+
+- `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
+  `Accept` value of a gateway (the version 2 envelope's for a network that requires it).
+- `zcashlc_ohttp_configure_envelope_v2` (`FfiOhttpEnvelopeV2Config`: `signing_pubkey_v2_ed25519`,
+  `signing_pubkey_pq`, their `_next` successors, `min_signing_generation`, `pq_floor`,
+  `relay_weights_pubkey_pq`): each network's post-quantum settings; the version 2 key-configuration
+  envelope with its anti-rollback state in an app-private directory (absolute), off by default. Refused:
+  version 2 keys without the directory, `min_signing_generation` without the key pair or above its
+  generations, `pq1` without the version 2 envelope. Keys and `pq_floor` are trimmed and read in either
+  case. A well-formed `relay_weights_pubkey_pq` on a network with the version 2 envelope on and a
+  `relay_weights_pubkey` turns version 2 relay weights on (state file
+  `ohttp-relay-weights-v2-<network>.bin` in the same directory); a malformed one is logged and left out.
+- `zcashlc_ohttp_relay_permitted`: whether a request of a gateway may go to a relay now (false only for
+  a relay a valid version 2 relay weights object excludes).
+- `zcashlc_ohttp_sender_pool_stats` (`FfiOhttpSenderPoolStats`), `zcashlc_ohttp_sender_pool_warm`,
+  `zcashlc_ohttp_sender_pool_clear`: the pool of prepared sender contexts of the hybrid suite.
+- `zcashlc_ohttp_dns_v2_required`, `zcashlc_ohttp_doh_v2_manifest_url`,
+  `zcashlc_ohttp_doh_v2_part_urls`, `zcashlc_ohttp_doh_v2_assemble`: the version 2 envelope from DNS
+  (manifest and parts), verified with `zcashlc_ohttp_verify_key_config`.
+- `zcashlc_ohttp_seal_benchmark` and `zcashlc_ohttp_envelope_v2_benchmark`: sealing times, classic and
+  hybrid, inline and prepared, and the verification and first acceptance of a synthetic version 2
+  envelope. Their code and fixtures are only in a library built with the feature `device-benchmarks`
+  (benchmark builds); elsewhere both return false with the last error set. The Swift wrappers are
+  debug-only.
 
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`

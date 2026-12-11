@@ -163,7 +163,7 @@ final class OHTTPHealthTraffic: Sendable {
         guard let error = error as? OHTTPError else { return .inconclusive }
         switch error {
         case .httpStatusError(let status, _): return status >= 500 ? .transportUnavailable : statusOutcome(status)
-        case .keyConfigError, .hpkeError: return .configurationFailure
+        case .keyConfigError, .envelopeStateError, .hpkeError: return .configurationFailure
         case .binaryHttpError, .requestTooLarge, .responseTooLarge: return .responseRejected
         case .transportError: return .inconclusive
         }

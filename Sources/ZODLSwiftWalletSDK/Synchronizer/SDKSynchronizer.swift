@@ -241,6 +241,8 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                 throw ZcashError.migrationSyncBlocked
             }
 
+            // The hybrid suite's sender contexts are prepared ahead of the sync's requests (nothing for classic keys).
+            OHTTPNative.warmSenderPool()
             await sdkFlags.sdkStarted()
             let walletSummary = try? await initializer.rustBackend.getWalletSummary()
             let recoveryProgress = walletSummary?.recoveryProgress
