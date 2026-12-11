@@ -122,8 +122,63 @@ fn the_marginal_fee_at_a_height_is_what_the_standard_fee_rule_charges_per_action
     }
 }
 
+/// An unknown network is refused with the documented `-1`, and the last error says why.
 #[test]
 fn the_fee_at_a_height_of_an_unknown_network_is_refused() {
-    assert_eq!(zcashlc_zip317_marginal_fee_at(u32::MAX, 3_590_000), -1);
-    assert_eq!(zcashlc_zip317_minimum_fee_at(u32::MAX, 3_590_000), -1);
+    assert_eq!(FEE_UNAVAILABLE, -1);
+    for fee_at in [
+        zcashlc_zip317_marginal_fee_at,
+        zcashlc_zip317_minimum_fee_at,
+    ] {
+        crate::zcashlc_clear_last_error();
+        assert_eq!(fee_at(u32::MAX, 3_590_000), FEE_UNAVAILABLE);
+        assert!(crate::zcashlc_last_error_length() > 0);
+    }
+}
+
+/// A custom network takes the fee reduction height of its base network: mainnet's or testnet's,
+/// or its own NU7 activation height when its base is regtest.
+#[test]
+fn a_custom_network_takes_the_reduction_height_of_its_base_network() {
+    let _custom_network = crate::lock_custom_network();
+    // NU7 activates at 300 whatever the base, so only a regtest base takes the reduction from it.
+    for (base_network_id, reduction) in [
+        (crate::NETWORK_ID_MAINNET, 3_590_000),
+        (crate::NETWORK_ID_TESTNET, 4_465_026),
+        (crate::NETWORK_ID_REGTEST, 300),
+    ] {
+        crate::zcashlc_set_custom_network(base_network_id, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 300, -1);
+        for (height, fee) in [(reduction - 1, 5_000), (reduction, 1_000)] {
+            assert_eq!(
+                zcashlc_zip317_marginal_fee_at(crate::NETWORK_ID_REGTEST, height),
+                fee,
+                "base {base_network_id}, height {height}"
+            );
+        }
+    }
+}
+
+/// A regtest network on which NU7 never activates never takes the reduction.
+#[test]
+fn a_regtest_network_without_nu7_keeps_the_fee_before_the_reduction() {
+    let _custom_network = crate::lock_custom_network();
+    crate::zcashlc_set_custom_network(
+        crate::NETWORK_ID_REGTEST,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        100,
+        -1,
+        -1,
+    );
+    assert_eq!(
+        zcashlc_zip317_marginal_fee_at(crate::NETWORK_ID_REGTEST, u32::MAX),
+        5_000
+    );
 }

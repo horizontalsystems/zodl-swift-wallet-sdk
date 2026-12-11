@@ -9,8 +9,11 @@ import Foundation
 /// them.
 ///
 /// [ZIP 2009](https://zips.z.cash/zip-2009) reduces the marginal fee from 5,000 to 1,000 zatoshis
-/// from a fixed height on each network (mainnet 3,590,000, testnet 4,465,026). A fee therefore
-/// depends on the network and on the height at which the transaction is expected to be mined.
+/// from a height that depends on the network: 3,590,000 on mainnet and 4,465,026 on testnet. A
+/// `.regtest` network takes the height of its base: mainnet's or testnet's for a network from
+/// `ZcashNetworkBuilder.custom(base:activationHeights:)` based on either, and otherwise its NU7
+/// activation height (never, when NU7 does not activate there). A fee therefore depends on the
+/// network and on the height at which the transaction is expected to be mined.
 public enum Zip317 {
     /// The ZIP 317 marginal fee: the fee per logical action of a transaction that is expected to
     /// be mined at `targetHeight` on `networkType`. For a transaction built now, `targetHeight`
