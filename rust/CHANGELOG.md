@@ -1187,9 +1187,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), with `zodl-slipstream`, `pczt_ledger` and
-  the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
+- `libzcashlc` builds against librustzcash `main` at `5cb957bc` (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
+  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
   0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
   3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
@@ -1226,7 +1226,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every function that decodes a unified address, UIVK, UFVK or ZIP 321 payment URI decodes an item
   of typecode `0x04` (post-quantum transparent) under the rules of ZIP 273, where it accepted the
   item as unknown. It refuses a unified address or UIVK that holds the item beside a P2PKH, P2SH or
-  Sapling item, or at ZIP 316 Revision 0; a Revision 2 unified address that holds it under the
+  Sapling item, a UIVK at ZIP 316 Revision 0, and a Revision 0 unified address that holds it without
+  an Orchard item; a Revision 2 unified address that holds it under the
   shielded-only prefix (`zu`, `zutest`); a `0x04` item that is not a well-formed post-quantum
   receiver; and any UFVK that holds it. Among them, `zcashlc_get_address_metadata`,
   `zcashlc_is_valid_unified_incoming_viewing_key` and `zcashlc_is_valid_unified_full_viewing_key`
@@ -1247,8 +1248,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails with kind `NoteSelectionFailed`.
 - From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
   `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
-  than its Sapling spends (ZIP 219). Mainnet and testnet have no NU8 activation height in this
-  release; only a network set with `zcashlc_set_custom_network` and an NU8 height has one.
+  than its Sapling spends (ZIP 219). Testnet activates NU8 at height 4,726,000, so this applies on
+  testnet to a transaction built for a block at or above that height. Mainnet has no NU8
+  activation height in this release; a network set with `zcashlc_set_custom_network` has one only
+  when it passes an NU8 height.
 
 ### Removed
 
@@ -1353,6 +1356,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every function that decodes a unified address, UIVK, UFVK, Sapling address, Sapling extended key
+  or TEX address accepts it written in all-uppercase Bech32 or Bech32m and decodes it to the same
+  value as its lowercase form; it refused it before. A string that mixes cases is still refused.
+- `zcashlc_extract_and_store_from_pczt` keeps the lock time that a transparent input of the PCZT
+  requires when it finalizes the spends, so the transaction it stores has the lock time its
+  signatures commit to.
 - A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) no longer
   fails when another connection writes to the wallet database while the pass writes to it. Such a
   pass is retried after 5 seconds, then 15 seconds, and `FfiSlipstreamSnapshot.state` stays `1`

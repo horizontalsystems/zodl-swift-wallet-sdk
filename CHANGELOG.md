@@ -136,9 +136,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash `main` at `15e2d9cb` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `orchard` 0.17.0-pre.0), and runs `zodl-slipstream`, `pczt_ledger`
-  and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0,
+- The Rust core builds against librustzcash `main` at `5cb957bc` (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), and runs
+  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0,
   `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
 - Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
   height 3,590,000 (testnet 4,465,026) pays 1,000 zatoshis per logical action and at least 2,000,
@@ -178,8 +178,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified addresses, unified viewing keys and ZIP 321 payment URIs that hold an item of typecode
   `0x04` (post-quantum transparent, `.postQuantumTransparent`) are decoded under the rules of
   ZIP 273; before, the item was accepted as unknown. These are now refused:
-  - a unified address or UIVK that holds it beside a P2PKH, P2SH or Sapling item, or that is
-    encoded at ZIP 316 Revision 0;
+  - a unified address or UIVK that holds it beside a P2PKH, P2SH or Sapling item, a UIVK that is
+    encoded at ZIP 316 Revision 0, or a Revision 0 unified address that holds it without an
+    Orchard item;
   - a Revision 2 unified address that holds it under the shielded-only prefix (`zu`, `zutest`);
   - a `0x04` item that is not a well-formed post-quantum receiver;
   - any UFVK that holds it.
@@ -224,17 +225,21 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
   `ZcashError.rustCreatePCZTFromProposal`, for a proposal whose Sapling outputs are worth more than
   its Sapling spends, such as a payment to a Sapling address funded from Orchard or transparent
-  funds. The proposal itself still succeeds. Mainnet and testnet have no NU8 activation height in
-  this release, so this applies only to a network from
+  funds. The proposal itself still succeeds. Testnet activates NU8 at height 4,726,000, so on
+  testnet this applies to a transaction built for a block at or above that height. Mainnet has no
+  NU8 activation height in this release. A network from
   `ZcashNetworkBuilder.regtest(activationHeights:)` or
-  `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
-- Coinholder voting refuses a round whose snapshot is on the NU8 consensus branch:
+  `ZcashNetworkBuilder.custom(base:activationHeights:)` has one only when
+  `NetworkActivationHeights.nu8` is set.
+- Coinholder voting accepts a round whose snapshot is on the NU8 consensus branch as an Ironwood
+  snapshot, so on testnet a round whose snapshot is at or above height 4,726,000 opens. A network
+  from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+  `ZcashNetworkBuilder.custom(base:activationHeights:)` is refused where its consensus branch at
+  the snapshot height differs from the one the voting schedule of its base network selects:
   `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` throws `VotingError`
-  with kind `.invalidInput`, as it does for any custom network whose activation heights select a
-  different branch from the voting schedule at the snapshot height. Mainnet and testnet have no NU8
-  activation height in this release, so this applies only to a network from
-  `ZcashNetworkBuilder.regtest(activationHeights:)` or
-  `ZcashNetworkBuilder.custom(base:activationHeights:)` whose `NetworkActivationHeights.nu8` is set.
+  with kind `.invalidInput`. A network whose base schedule has no NU8 height, or whose NU8 height
+  differs from the schedule's, is refused for a snapshot where the two branches disagree. A
+  testnet-based network with NU8 at 4,726,000 agrees and is accepted.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustProposeTransferFromPools` (`ZRUST0177`),
   `rustProposeSendMaxFromPools` (`ZRUST0178`), `rustProposeTransparentTransfer` (`ZRUST0179`),
   `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an
@@ -242,6 +247,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Fixed
 
+- Unified addresses, unified viewing keys and Sapling addresses and keys written in all-uppercase
+  Bech32 or Bech32m, as a QR code encodes them, are accepted, for example by `SaplingAddress(encoding:network:)`, `TexAddress(encoding:network:)`,
+  `UnifiedAddress(encoding:network:)`, `UnifiedFullViewingKey(encoding:network:)`,
+  `UnifiedIncomingViewingKey(encoding:network:)`, `SaplingExtendedSpendingKey(encoding:network:)`,
+  `SaplingExtendedFullViewingKey(encoding:network:)` and the matching `DerivationTool` validators;
+  they were refused. Each of these types that stores its input keeps the text as given, so
+  `stringEncoded` returns the uppercase string and the value is not `==` to the one built from the
+  lowercase form of the same address or key. A string that mixes upper and lower case is still
+  refused.
+- `createTransactionFromPCZT(pcztWithProofs:pcztWithSigs:)` keeps the lock time that a transparent
+  input of the PCZT requires, so the transaction it builds has the lock time its signatures commit
+  to.
 - A scan continuity failure that persists past 10 immediate rewinds now waits about 5 seconds
   before each further rewind instead of rewinding in a tight loop. Sync never fails because of it,
   and stopping the synchronizer during the wait ends it at once.

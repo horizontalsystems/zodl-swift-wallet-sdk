@@ -142,8 +142,9 @@ pub(super) fn voting_network(network_id: u32) -> anyhow::Result<voting::Network>
 /// voting note version through `params`, while the crate validates a supplied
 /// delegation snapshot branch against the schedule for `network`.
 ///
-/// Snapshot branches may be NU6.3 or NU7, while TX1 keeps its fixed NU6.3
-/// signing profile. Both schedules must still agree on the snapshot branch:
+/// Snapshot branches may be NU6.3, NU7 or NU8 (the `lrz` backend this SDK
+/// builds with), while TX1 keeps its fixed NU6.3 signing profile. Both
+/// schedules must still agree on the snapshot branch:
 /// a custom activation schedule must not silently select notes under a
 /// different branch from the voting crate's round validation. This guard
 /// refuses such a round as soon as the session inputs have decoded, naming
@@ -496,9 +497,10 @@ mod tests {
         }
     }
 
-    /// The SDK gives `zcash_voting` only the base network identity, and that
-    /// identity's schedule has no NU8 height. A custom NU8 height can therefore
-    /// never agree with it, so voting refuses the round at session open.
+    /// The SDK gives `zcash_voting` only the base network identity. Here that is
+    /// the regtest identity, whose schedule has no NU8 height, so a regtest
+    /// network with NU8 at height 20 selects a different branch from height 20
+    /// on, and voting refuses the round at session open.
     #[test]
     fn a_custom_nu8_height_is_refused_where_the_voting_schedule_has_none() {
         let mut params = standard(NetworkType::Regtest);
