@@ -44,8 +44,8 @@ public enum Zip317 {
     /// or one with shielded change, costs more.
     ///
     /// The value is read from librustzcash, never hardcoded. Stateless: safe to call before any
-    /// ``Synchronizer`` exists. It works now, without the post-quantum wallet layer, and does not
-    /// throw `ZcashError.quantumSafeNotSupported`.
+    /// ``Synchronizer`` exists. It does not need the post-quantum wallet layer and does not throw
+    /// `ZcashError.quantumSafeNotSupported`.
     ///
     /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
     ///   or when the Rust layer does not know the network.

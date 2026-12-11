@@ -3,8 +3,11 @@
 //! [`zcashlc_zip317_marginal_fee_at`] and [`zcashlc_zip317_minimum_fee_at`] give the fee for a
 //! network and a height. ZIP 2009 reduces the marginal fee from a height that depends on the
 //! network.
-//! [`zcashlc_zip317_pq_coin_spend_fee_at`] gives the fee to spend one post-quantum transparent coin.
 //! [`zcashlc_zip317_marginal_fee`] takes neither and keeps the fee before the reduction.
+//! [`zcashlc_zip317_pq_coin_spend_fee_at`] gives, for a network and a height, the fee to spend one
+//! post-quantum transparent coin.
+
+use std::fmt;
 
 use ffi_helpers::panic::catch_panic;
 use transparent::{
@@ -33,9 +36,9 @@ use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 #[cfg(test)]
 mod tests;
 
-/// What [`zcashlc_zip317_marginal_fee_at`] and [`zcashlc_zip317_minimum_fee_at`] return, with the
-/// last error set, when they cannot give a fee. No fee is negative, so a caller cannot mistake it
-/// for one.
+/// What [`zcashlc_zip317_marginal_fee_at`], [`zcashlc_zip317_minimum_fee_at`] and
+/// [`zcashlc_zip317_pq_coin_spend_fee_at`] return, with the last error set, when they cannot give
+/// a fee. No fee is negative, so a caller cannot mistake it for one.
 const FEE_UNAVAILABLE: i64 = -1;
 
 /// Returns the ZIP 317 marginal fee before the ZIP 2009 fee reduction: 5,000 zatoshis. It is the
@@ -95,12 +98,33 @@ pub extern "C" fn zcashlc_zip317_minimum_fee_at(network_id: u32, target_height: 
     unwrap_exc_or(res, FEE_UNAVAILABLE)
 }
 
+/// Why the fee to spend a post-quantum coin could not be computed.
+#[derive(Debug)]
+#[non_exhaustive]
+enum PqCoinSpendFeeError {
+    /// The placeholder post-quantum input could not be built.
+    Input(transparent::builder::PqInputError),
+    /// The ZIP 317 fee rule rejected the transaction shape.
+    Fee(zip317::FeeError),
+}
+
+impl fmt::Display for PqCoinSpendFeeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PqCoinSpendFeeError::Input(e) => write!(f, "cannot build the PQ input: {e}"),
+            PqCoinSpendFeeError::Fee(e) => write!(f, "cannot compute the ZIP 317 fee: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for PqCoinSpendFeeError {}
+
 /// The ZIP 317 fee to spend one single-key (Bonsai) post-quantum coin in full to one transparent
 /// address, for a transaction expected to be mined at `target_height`.
 fn pq_coin_spend_fee<P: Parameters>(
     params: &P,
     target_height: BlockHeight,
-) -> anyhow::Result<Zatoshis> {
+) -> Result<Zatoshis, PqCoinSpendFeeError> {
     // Every placeholder below leaves the size unchanged. The key bytes are not validated, and the
     // size depends only on the shape of the body, which is fixed for a single Bonsai key. The
     // coin's value is not part of the serialized input. The outpoint only has to be non-null.
@@ -112,7 +136,7 @@ fn pq_coin_spend_fee<P: Parameters>(
         pq::Commitment::from_body(&body.0),
     );
     let input = PqInputInfo::from_parts(OutPoint::new([1; 32], 0), coin, body)
-        .map_err(|e| anyhow::anyhow!("cannot build the PQ input: {e:?}"))?;
+        .map_err(PqCoinSpendFeeError::Input)?;
     zip317::FeeRule::standard()
         .fee_required(
             params,
@@ -124,7 +148,7 @@ fn pq_coin_spend_fee<P: Parameters>(
             0,
             0,
         )
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(PqCoinSpendFeeError::Fee)
 }
 
 /// Returns the fee, in zatoshis, of a transaction that is expected to be mined at `target_height`
