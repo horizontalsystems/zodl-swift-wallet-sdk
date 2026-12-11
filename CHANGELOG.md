@@ -242,6 +242,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Fixed
 
+- A scan continuity failure that persists past 10 immediate rewinds now waits about 5 seconds
+  before each further rewind instead of rewinding in a tight loop. Sync never fails because of it,
+  and stopping the synchronizer during the wait ends it at once.
 - A `SlipstreamSynchronizer` sync pass no longer fails when the wallet database is written from
   another connection while the pass writes to it. Such a pass is retried after 5 seconds, then 15
   seconds, and `syncStatus` stays `.syncing`; before, the first pass after a start could end in

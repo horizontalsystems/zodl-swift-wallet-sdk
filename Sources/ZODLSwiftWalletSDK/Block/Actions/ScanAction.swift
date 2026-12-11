@@ -18,9 +18,18 @@ final class ScanAction {
     var latestBlocksDataProvider: LatestBlocksDataProvider
     let logger: Logger
     var progressReportReducer = 0
+    let continuityRewinds: ContinuityRewindCounter
+    let pause: ContinuityRewindPause
 
-    init(container: DIContainer, configProvider: CompactBlockProcessor.ConfigProvider) {
+    init(
+        container: DIContainer,
+        configProvider: CompactBlockProcessor.ConfigProvider,
+        continuityRewinds: ContinuityRewindCounter = ContinuityRewindCounter(),
+        pause: @escaping ContinuityRewindPause = ContinuityRewindCounter.defaultPause
+    ) {
         self.configProvider = configProvider
+        self.continuityRewinds = continuityRewinds
+        self.pause = pause
         blockScanner = container.resolve(BlockScanner.self)
         rustBackend = container.resolve(ZcashRustBackendWelding.self)
         latestBlocksDataProvider = container.resolve(LatestBlocksDataProvider.self)
@@ -68,6 +77,8 @@ extension ScanAction: Action {
                 await context.update(lastScannedHeight: lastScannedHeight)
             }
 
+            continuityRewinds.reset()
+
             // This is a simple change that reduced the synchronization time significantly while affecting the UX only a bit.
             // The frequency of UI progress update is lowered x5 times.
             // Proper solution is handled in
@@ -105,6 +116,14 @@ extension ScanAction: Action {
             }
         } catch ZcashError.rustScanBlocks(let errorMsg) {
             if isContinuityError(errorMsg) {
+                let consecutiveRewinds = continuityRewinds.count
+                if ContinuityRewindCounter.shouldPause(afterConsecutiveRewinds: consecutiveRewinds) {
+                    let range = "\(batchRange.lowerBound)...\(batchRange.upperBound)"
+                    logger.info("Scan continuity error persists after \(consecutiveRewinds) rewinds, pausing before rewinding batch \(range).")
+                    // A cancellation thrown here must propagate as it is, so the processor treats it as a stop.
+                    try await pause()
+                }
+                continuityRewinds.recordRewind()
                 await context.update(requestedRewindHeight: batchRange.lowerBound - 10)
                 await context.update(state: .rewind)
                 return context
