@@ -226,6 +226,58 @@ final class OHTTPNativeTests: XCTestCase {
         XCTAssertEqual(first.body.count, second.body.count)
     }
 
+    func testASealingPinsItsSuiteAndAnotherSuiteIsRefused() throws {
+        let key = makeKey(id: 0x07)
+        let pin = OHTTPSuitePin()
+
+        _ = try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: pin)
+        XCTAssertEqual(pin.suite, OHTTPSuitePin.classic)
+        // A later attempt under the same suite seals.
+        XCTAssertNoThrow(try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: pin))
+
+        // A request whose first attempt was sealed under the hybrid suite is never sealed classic.
+        let hybridPinned = OHTTPSuitePin()
+        hybridPinned.sealed(under: OHTTPSuitePin.hybrid)
+        XCTAssertThrowsError(try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: hybridPinned))
+    }
+
+#if DEBUG
+    func testTheSealBenchmarkReportsEightTimingsOnlyInABenchmarkBuild() throws {
+        do {
+            let timings = try OHTTPNative.sealBenchmark(iterations: 2)
+            XCTAssertEqual(timings.count, 8)
+            XCTAssertTrue(timings.allSatisfy { $0 > 0 })
+        } catch {
+            // A library built without the `device-benchmarks` feature carries no benchmark code.
+            XCTAssertTrue("\(error)".contains("built without the device benchmarks"), "\(error)")
+        }
+    }
+#endif
+
+    func testVersion2KeysWithoutAStateDirectoryAreRefusedAndChangeNothing() {
+        defer { OHTTPTestSupport.installExampleConfiguration() }
+        let testnet = OHTTPTestSupport.exampleTestnet
+        let withKeys = OHTTPNetworkConfiguration(
+            gatewayHost: "ohttp-gateway-other.example",
+            relayURL: testnet.relayURL,
+            keysDNSName: testnet.keysDNSName,
+            signingPublicKey: testnet.signingPublicKey,
+            signingPublicKeyV2Ed25519: "ed25519:1:48075a597e721a156e2e0799de5cc0c5324dc6e7eaf1cdd46250868ec53215dd",
+            signingPublicKeyPQ: "slh-dsa-sha2-256s:1:" + String(repeating: "43", count: 32)
+                + "895e6b3eb450c594fe10324639a4aa5d184a831b59659983e533169611643161"
+        )
+        XCTAssertThrowsError(
+            try OHTTPEndpoints.configure(OHTTPConfiguration(mainnet: OHTTPTestSupport.exampleMainnet, testnet: withKeys))
+        )
+        // The configuration installed before stays.
+        XCTAssertEqual(OHTTPNative.gatewayHost(for: .testnet), OHTTPTestSupport.testnetHost)
+    }
+
+    func testEveryRelayIsPermittedWithoutVersion2RelayWeights() {
+        XCTAssertTrue(OHTTPNative.relayPermitted(OHTTPTestSupport.exampleTestnet.relayURL, for: OHTTPTestSupport.testnetHost))
+        XCTAssertTrue(OHTTPNative.relayPermitted("https://other.example/relay", for: "not-a-gateway.example"))
+    }
+
     func testEncapsulateRefusesAMalformedKey() {
         let short = OHTTPVerifiedKey(bytes: Data(repeating: 1, count: 32), notAfter: 1, isTestnet: true)
 

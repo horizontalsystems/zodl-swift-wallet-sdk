@@ -8,6 +8,7 @@
 //  these values, so OHTTP is off until the app installs them.
 //
 
+import Foundation
 import os
 
 /// The OHTTP configuration of one network, as the app has it.
@@ -40,19 +41,70 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
     /// exactly as without it. With a key, a valid block sets the relays' shares while it is valid
     /// (``OHTTPEndpoints/relayWeightsBlockID(for:)`` names the block in force).
     public let relayWeightsPublicKey: String
+    // The post-quantum values are optional and experimental; empty (the defaults) means exactly the behaviour
+    // without them. The version 2 envelope is used only when ``OHTTPConfiguration/envelopeV2StateDirectory`` is set
+    // and ``signingPublicKeyV2Ed25519`` is.
+
+    /// The Ed25519 half of the key pair the gateway's version 2 key-configuration envelope is signed with,
+    /// `ed25519:<generation>:<64 hex>`.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let signingPublicKeyV2Ed25519: String
+    /// Its SLH-DSA-SHA2-256s half, `slh-dsa-sha2-256s:<generation>:<128 hex>`, of the same generation; set exactly
+    /// when ``signingPublicKeyV2Ed25519`` is.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let signingPublicKeyPQ: String
+    /// The successor pair's Ed25519 half (another generation), or empty.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let signingPublicKeyV2Ed25519Next: String
+    /// The successor pair's SLH-DSA-SHA2-256s half, or empty.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let signingPublicKeyPQNext: String
+    /// The lowest signing generation of the version 2 envelope this release accepts (default 0).
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let minSigningGeneration: UInt64
+    /// The release's post-quantum floor: `none` (the default, also empty) or `pq1` (only the hybrid suite: a key
+    /// configuration without it leaves the SDK's own OHTTP transport unavailable for the network, never classic).
+    /// `pq1` is refused by ``OHTTPEndpoints/configure(_:)`` unless the network has the version 2 envelope on (its
+    /// key pair and ``OHTTPConfiguration/envelopeV2StateDirectory``). The floor and the version 2 envelope cover
+    /// the SDK's own transport (the light client calls through the gateway and their key fetches); the routes the
+    /// released sync engine makes on its own still read the version 1 envelope and may seal classic, until the
+    /// engine release with the post-quantum client.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let pqFloor: String
+    /// The ML-DSA-87 key of the gateway's version 2 relay weights object, `ml-dsa-87:<generation>:<5184 hex>`, or
+    /// empty. With it, on a network with the version 2 envelope on and a ``relayWeightsPublicKey``, the object a
+    /// version 2 envelope carries sets the relays' shares and may exclude relays (its state in
+    /// `ohttp-relay-weights-v2-<network>.bin` in ``OHTTPConfiguration/envelopeV2StateDirectory``). Empty, malformed or
+    /// without those, the relays work as without it (logged, never an error).
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let relayWeightsPublicKeyPQ: String
 
     public init(
         gatewayHost: String,
         relayURL: String,
         keysDNSName: String,
         signingPublicKey: String,
-        relayWeightsPublicKey: String = ""
+        relayWeightsPublicKey: String = "",
+        signingPublicKeyV2Ed25519: String = "",
+        signingPublicKeyPQ: String = "",
+        signingPublicKeyV2Ed25519Next: String = "",
+        signingPublicKeyPQNext: String = "",
+        minSigningGeneration: UInt64 = 0,
+        pqFloor: String = "",
+        relayWeightsPublicKeyPQ: String = ""
     ) {
         self.gatewayHost = gatewayHost
         self.relayURL = relayURL
         self.keysDNSName = keysDNSName
         self.signingPublicKey = signingPublicKey
         self.relayWeightsPublicKey = relayWeightsPublicKey
+        self.signingPublicKeyV2Ed25519 = signingPublicKeyV2Ed25519
+        self.signingPublicKeyPQ = signingPublicKeyPQ
+        self.signingPublicKeyV2Ed25519Next = signingPublicKeyV2Ed25519Next
+        self.signingPublicKeyPQNext = signingPublicKeyPQNext
+        self.minSigningGeneration = minSigningGeneration
+        self.pqFloor = pqFloor
+        self.relayWeightsPublicKeyPQ = relayWeightsPublicKeyPQ
     }
 
     public var description: String {
@@ -71,6 +123,20 @@ public struct OHTTPNetworkConfiguration: Equatable, Sendable, CustomStringConver
         ]
         if !relayWeightsPublicKey.isEmpty {
             values.append(("relayWeightsPublicKey", Self.shown(relayWeightsPublicKey)))
+        }
+        let postQuantum: [(key: String, value: String)] = [
+            ("signingPublicKeyV2Ed25519", signingPublicKeyV2Ed25519),
+            ("signingPublicKeyPQ", signingPublicKeyPQ),
+            ("signingPublicKeyV2Ed25519Next", signingPublicKeyV2Ed25519Next),
+            ("signingPublicKeyPQNext", signingPublicKeyPQNext),
+            ("pqFloor", pqFloor),
+            ("relayWeightsPublicKeyPQ", relayWeightsPublicKeyPQ)
+        ]
+        for (key, value) in postQuantum where !value.isEmpty {
+            values.append((key, Self.shown(value)))
+        }
+        if minSigningGeneration != 0 {
+            values.append(("minSigningGeneration", "<set>"))
         }
         return values
     }
@@ -97,15 +163,47 @@ public struct OHTTPConfiguration: Equatable, Sendable, CustomStringConvertible {
     public let mainnet: OHTTPNetworkConfiguration?
     /// The configuration of testnet, or nil for OHTTP off on testnet.
     public let testnet: OHTTPNetworkConfiguration?
+    /// A directory in the app's container (Application Support, kept across launches and updates, not shared
+    /// with other apps) for the anti-rollback state of the version 2 key-configuration envelope. The SDK creates
+    /// it if needed, with complete-until-first-authentication file protection and excluded from backups. Set, the
+    /// networks that carry ``OHTTPNetworkConfiguration/signingPublicKeyV2Ed25519`` fetch and accept only the version 2
+    /// envelope, and seal under the higher of their ``OHTTPNetworkConfiguration/pqFloor`` and the floor the envelope
+    /// signs (`pq1`: only the post-quantum hybrid suite); the version 2 relay weights state is kept here too.
+    /// Nil (the default): version 2 is off and every network uses the version 1 envelope, as before; a network that
+    /// carries version 2 keys is then refused by ``OHTTPEndpoints/configure(_:)``. Experimental.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public let envelopeV2StateDirectory: URL?
 
-    public init(mainnet: OHTTPNetworkConfiguration?, testnet: OHTTPNetworkConfiguration?) {
+    public init(
+        mainnet: OHTTPNetworkConfiguration?,
+        testnet: OHTTPNetworkConfiguration?,
+        envelopeV2StateDirectory: URL? = nil
+    ) {
         self.mainnet = mainnet
         self.testnet = testnet
+        self.envelopeV2StateDirectory = envelopeV2StateDirectory
     }
 
     public var description: String {
-        "OHTTPConfiguration(mainnet: \(mainnet?.description ?? "nil"), testnet: \(testnet?.description ?? "nil"))"
+        let stateDirectory = envelopeV2StateDirectory == nil ? "" : ", envelopeV2StateDirectory: <set>"
+        return "OHTTPConfiguration(mainnet: \(mainnet?.description ?? "nil"), testnet: \(testnet?.description ?? "nil")\(stateDirectory))"
     }
+}
+
+/// The counters of the pool of prepared sender contexts of the post-quantum hybrid suite since the process started:
+/// sealings that used one (``hits``) or sealed inline (``misses``), contexts ``prepared``, dropped unused for their age
+/// (``expired``) or a key change (``discarded``), failed preparations, and how many are ``ready`` now. Counts only:
+/// nothing about a request.
+///
+/// - Experimental: post-quantum OHTTP; may change without a major release.
+public struct OHTTPSenderPoolStats: Equatable, Sendable {
+    public let hits: UInt64
+    public let misses: UInt64
+    public let prepared: UInt64
+    public let expired: UInt64
+    public let discarded: UInt64
+    public let prepareFailures: UInt64
+    public let ready: UInt64
 }
 
 extension OHTTPEndpoints {
@@ -137,11 +235,66 @@ extension OHTTPEndpoints {
     public static func configure(_ configuration: OHTTPConfiguration?) throws {
         try installed.withLock { state in
             // The native layer checks the values and installs them first; the copy here changes only once they
-            // are accepted, under the same lock, so both layers always hold the same configuration.
-            try OHTTPNative.configure(mainnet: configuration?.mainnet, testnet: configuration?.testnet)
+            // are accepted, under the same lock, so both layers always hold the same configuration. The version 2
+            // envelope goes first, so that a key it refuses leaves the configuration installed before in place.
+            try prepareEnvelopeV2StateDirectory(configuration?.envelopeV2StateDirectory)
+            try OHTTPNative.configureEnvelopeV2(configuration)
+            do {
+                try OHTTPNative.configure(mainnet: configuration?.mainnet, testnet: configuration?.testnet)
+            } catch {
+                // The networks were refused: the version 2 settings go back to those of the configuration installed
+                // before (accepted then), so that both layers hold one configuration again.
+                try? OHTTPNative.configureEnvelopeV2(state.configuration)
+                throw error
+            }
             state.configuration = configuration
             state.generation += 1
         }
+    }
+
+    /// Creates the version 2 envelope's state directory if needed, protected until the first unlock after a restart
+    /// and excluded from backups (the state is per device; a restored copy could hold an older state).
+    private static func prepareEnvelopeV2StateDirectory(_ directory: URL?) throws {
+        guard var directory else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
+            // A directory that existed already gets the same protection (best effort: not every platform has it).
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: directory.path
+            )
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+        } catch {
+            throw ZcashError.ohttpConfigurationInvalid("The OHTTP version 2 envelope state directory could not be created")
+        }
+    }
+
+    /// The counters of the pool of prepared sender contexts of the post-quantum hybrid suite, for diagnostics and
+    /// measurements. Counts only.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public static func senderPoolStats() -> OHTTPSenderPoolStats {
+        OHTTPNative.senderPoolStats()
+    }
+
+    /// Lets the pool of sender contexts of the hybrid suite fill, and fills it in the background: call it when the app
+    /// comes to the foreground (a sync start calls it too). From then on the pool refills only when a request asks
+    /// it for one. Returns at once; prepares nothing without a hybrid gateway key.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public static func warmSenderPool() {
+        OHTTPNative.warmSenderPool()
+    }
+
+    /// Drops every prepared sender context and stops refilling until the next ``warmSenderPool()``: call it when the app
+    /// goes to the background.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public static func clearSenderPool() {
+        OHTTPNative.clearSenderPool()
     }
 
     /// The configuration ``configure(_:)`` installed last, or nil while there is none and OHTTP is off.

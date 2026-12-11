@@ -375,9 +375,10 @@ actor OHTTPTransport {
     /// status, with its headers (a 429's `Retry-After` among them) intact.
     internal static let maxErrorBodyBytes = 64 * 1024
 
-    /// Maximum size of a signed key-configuration response (64 KiB). ZIP MUST: clients bound the
-    /// key-config response while reading.
-    internal static let maxKeyConfigBytes = 64 * 1024
+    /// Maximum size of a signed key-configuration response (96 KiB, the limit of the version 2 envelope; a
+    /// version 1 envelope is still held to 64 KiB when it is verified). ZIP MUST: clients bound the key-config
+    /// response while reading.
+    internal static let maxKeyConfigBytes = 96 * 1024
 
     /// Maximum size of an OHTTP relay response (256 MiB sealed response + 1 MiB framing overhead).
     /// ZIP MUST: "A Client MUST bound the total size of the Chunked OHTTP response it reads ... MUST
@@ -510,13 +511,14 @@ actor OHTTPTransport {
     /// earlier 429) is back-off, and that relay is passed over; when every relay is paused the fetch fails with
     /// the pause, without any DNS query (ZIP "Outer response contract", "Key configuration"). A failed fetch
     /// is not reported against a relay. Configuration errors (non-https URLs, unknown gateway) fail closed
-    /// without any network requests.
+    /// without any network requests. A relay that a valid version 2 relay weights object excludes is passed over
+    /// (no request of any kind goes to it); when every relay is excluded, the key configuration comes from DNS.
     private func fetchKeyConfig(profile: OHTTPProfileInfo) async throws -> OHTTPVerifiedKey {
         // Validate every relay URL and its signed config URL before any network call
-        let relays = relayList().urls
-        let signedURLs = try relays.map { try Self.signedConfigURL(of: $0) }
+        let relays = keySources().filter { OHTTPNative.relayPermitted($0, for: gatewayHost) }
+        let signedURLs = try relays.map { try Self.signedConfigURL(of: $0, gatewayHost: gatewayHost) }
 
-        var relayError: Error?
+        var relayError: Error? = relays.isEmpty ? OHTTPError.transportError("Every OHTTP relay is excluded now") : nil
         var rateLimit: Error?
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, keyFetchTimeoutMS)) * 1_000_000
         for (index, (relay, signedURL)) in zip(relays, signedURLs).enumerated() {
@@ -532,17 +534,21 @@ actor OHTTPTransport {
                     guard timeoutMS > 0 else { break }
                 }
             }
+            // Excluded since the list was drawn up (a relay weights object taken meanwhile): passed over.
+            guard OHTTPNative.relayPermitted(relay, for: gatewayHost) else {
+                relayError = relayError ?? OHTTPError.transportError("The OHTTP relay is excluded now")
+                continue
+            }
             do {
-                return try await fetchKeyConfigFromRelay(
-                    relay: relay,
-                    signedURL: signedURL,
-                    timeoutMS: timeoutMS,
-                    profile: profile
-                )
+                let key = try await fetchKeyConfigFromRelay(relay: relay, signedURL: signedURL, timeoutMS: timeoutMS, profile: profile)
+                // The key stands; the relay weights object alone is looked for further when one is due.
+                let rest = Array(zip(relays, signedURLs).dropFirst(index + 1))
+                try await lookForRelayWeights(after: key, among: rest, deadline: deadline, profile: profile)
+                return key
             } catch OHTTPError.httpStatusError(let status, let message) where status == 429 {
                 rateLimit = rateLimit ?? OHTTPError.httpStatusError(statusCode: status, message: message)
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
                 let outcome = OHTTPHealthTraffic.current?.failure ?? OHTTPHealthTraffic.outcome(error)
                 switch outcome {
                 case .policyRejected, .rateLimited, .configurationFailure, .responseRejected:
@@ -571,13 +577,7 @@ actor OHTTPTransport {
         let jsonData = try await httpGet(url: signedURL, relay: relay, timeoutMS: timeoutMS, profile: profile)
 
         // Verify through the core (fail-closed: any verification failure throws)
-        let now = testNow ?? Date()
-        let verified: OHTTPVerifiedKey
-        if let testKeyVerifier {
-            verified = try testKeyVerifier(jsonData, now)
-        } else {
-            verified = try OHTTPNative.verifyKeyConfig(gatewayHost: gatewayHost, envelope: jsonData, now: now)
-        }
+        let verified = try await verifiedKey(in: jsonData, now: testNow ?? Date())
 
         try checkNetworkBinding(of: verified)
         return verified
@@ -663,7 +663,8 @@ actor OHTTPTransport {
         request: OHTTPRequest,
         timeoutMS: Int
     ) async throws -> OHTTPCompleted {
-        // The sealing is used for this post only. If the post fails, `sealed.pending` is released with it.
+        // The sealing is used for this post only (under the call's suite, `OHTTPSuitePin.current`). If the post
+        // fails, `sealed.pending` is released with it.
         let sealed = try OHTTPNative.encapsulate(key: key, request: request)
 
         let relay = try await relayForPost()
@@ -716,7 +717,7 @@ actor OHTTPTransport {
 
         var request = URLRequest(url: urlObj, timeoutInterval: TimeInterval(timeoutMS) / 1000.0)
         request.httpMethod = "GET"
-        for (name, value) in profile.keyFetchHeaders {
+        for (name, value) in OHTTPNative.keyFetchHeaders(profile: profile, gatewayHost: gatewayHost) {
             request.setValue(value, forHTTPHeaderField: name)
         }
 
@@ -828,7 +829,130 @@ actor OHTTPTransport {
     }
 }
 
+// MARK: - Key sources and the relay weights lookup
+
 extension OHTTPTransport {
+    /// Test-only: replaces the core's order of key sources, given the relay list.
+    @TaskLocal static var keySourcesForTesting: (@Sendable ([String]) -> [String])?
+
+    /// Test-only: replaces the core's answer to "which relays to ask for the relay weights object alone".
+    @TaskLocal static var relayWeightsSourcesForTesting: (@Sendable () -> [String])?
+
+    /// Test-only: replaces the core's taking of the relay weights object of an envelope.
+    @TaskLocal static var relayWeightsTakerForTesting: (@Sendable (Data) -> Bool)?
+
+    /// The sources asked for the relay weights object alone after a key fetch, and the time each gets.
+    static let maxWeightsOnlySources = 2
+    static let weightsOnlySourceTimeoutMS = 2_000
+
+    /// The relays of ``relayList()`` in the order this key fetch tries them: the core's
+    /// (``OHTTPNative/keySources(for:)``: the list order, or with version 2 relay weights on its own draw among
+    /// the relays above weight 0). A relay the core leaves out (an excluded one) is no source. A transport on
+    /// a relay of its own keeps that relay.
+    private func keySources() -> [String] {
+        let (listed, configured) = relayList()
+        guard configured, listed.count > 1 else { return listed }
+        let ordered = Self.keySourcesForTesting.map { $0(listed) } ?? OHTTPNative.keySources(for: gatewayHost)
+        return ordered.filter { listed.contains($0) }
+    }
+
+    /// After a key fetch through a relay whose envelope gave no valid relay weights object (`key`'s
+    /// ``OHTTPVerifiedKey/weightsSupplied``): asks up to ``maxWeightsOnlySources`` of `sources` (the ones after
+    /// the source that gave the key) for the object alone, when the core names relays for it (one is due). Each is asked for at most
+    /// ``weightsOnlySourceTimeoutMS`` and half of what the key fetch has left, never while excluded or paused;
+    /// its envelope is verified like any other and its key is not used. Nothing here fails the key fetch but the
+    /// caller's own cancellation, and a diagnostics probe asks nothing more.
+    private func lookForRelayWeights(
+        after key: OHTTPVerifiedKey,
+        among sources: [(String, String)],
+        deadline: UInt64,
+        profile: OHTTPProfileInfo
+    ) async throws {
+        // Decided by the fetched envelope itself: one that gave a valid object needs no lookup.
+        guard !key.weightsSupplied, !sources.isEmpty, OHTTPHealthProbe.budget == nil else { return }
+        let wanted = Self.relayWeightsSourcesForTesting.map { $0() }
+            ?? OHTTPNative.relayWeightsSources(for: gatewayHost, now: testNow ?? Date())
+        var asked = 0
+        for (relay, signedURL) in sources where wanted.contains(relay) {
+            guard asked < Self.maxWeightsOnlySources else { break }
+            guard await relayPauseRemaining(relay: relay) == nil else { continue }
+            // Read and checked last, after every wait, right before the fetch.
+            try Task.checkCancellation()
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard deadline > now else { break }
+            guard OHTTPNative.relayPermitted(relay, for: gatewayHost) else { continue }
+            asked += 1
+            let timeoutMS = min(Int((deadline - now) / 1_000_000) / 2, Self.weightsOnlySourceTimeoutMS)
+            guard timeoutMS > 0 else { break }
+            // An auxiliary fetch: no evidence about the route of the request that needed the key.
+            let envelope = try? await OHTTPHealthTraffic.$current.withValue(nil) {
+                try await httpGet(url: signedURL, relay: relay, timeoutMS: timeoutMS, profile: profile)
+            }
+            guard let envelope else { continue }
+            let taken: Bool
+            if let taker = Self.relayWeightsTakerForTesting {
+                taken = taker(envelope)
+            } else {
+                taken = await OHTTPNative.takeRelayWeightsOffExecutor(
+                    gatewayHost: gatewayHost,
+                    envelope: envelope,
+                    now: testNow ?? Date()
+                )
+            }
+            if taken { break }
+        }
+        // A caller cancelled while the lookup ran gets no key.
+        try Task.checkCancellation()
+    }
+
+    /// The gateway key in `envelope`, verified at `now`: by the test verifier when the transport has one, else
+    /// by the core, off this actor's executor (``OHTTPNative/verifyKeyConfigOffExecutor(gatewayHost:envelope:now:)``).
+    private func verifiedKey(in envelope: Data, now: Date) async throws -> OHTTPVerifiedKey {
+        if let testKeyVerifier {
+            return try testKeyVerifier(envelope, now)
+        }
+        return try await OHTTPNative.verifyKeyConfigOffExecutor(gatewayHost: gatewayHost, envelope: envelope, now: now)
+    }
+}
+
+extension OHTTPTransport {
+    /// The DNS source of a network that requires the version 2 envelope: through each resolver in turn, the
+    /// manifest, then the parts it names, assembled by the core (integrity only) and verified like an envelope from
+    /// the relay (the same verifier, budget and anti-rollback state). The version 1 record is never read for such a
+    /// network. When every resolver fails, `relayError` is thrown.
+    private func fetchKeyConfigV2FromDNS(relayError: Error) async throws -> OHTTPVerifiedKey {
+        for index in 0..<OHTTPNative.dohResolverCount() {
+            try OHTTPHealthProbe.budget?.check()
+            do {
+                // One deadline per resolver: the manifest and every part share the key-fetch time.
+                let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, keyFetchTimeoutMS)) * 1_000_000
+                let remainingMS = { () throws -> Int in
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let left = deadline > now ? Int((deadline - now) / 1_000_000) : 0
+                    guard left > 0 else {
+                        throw OHTTPError.transportError("DoH resolver did not answer in time")
+                    }
+                    return left
+                }
+                let manifestURL = try OHTTPNative.dohV2ManifestURL(resolver: index, gatewayHost: gatewayHost)
+                let manifest = try await httpGetForDNS(url: manifestURL, timeoutMS: try remainingMS())
+                var parts: [Data] = []
+                for url in try OHTTPNative.dohV2PartURLs(resolver: index, gatewayHost: gatewayHost, manifest: manifest) {
+                    parts.append(try await httpGetForDNS(url: url, timeoutMS: try remainingMS()))
+                }
+                let envelope = try OHTTPNative.dohV2Assemble(gatewayHost: gatewayHost, manifest: manifest, parts: parts)
+                let verified = try await verifiedKey(in: envelope, now: testNow ?? Date())
+                try checkNetworkBinding(of: verified)
+                return verified
+            } catch {
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
+                try OHTTPHealthProbe.budget?.check()
+                continue
+            }
+        }
+        throw relayError
+    }
+
     /// Performs one OHTTP call: `roundTripOnce`, and once more (sealed afresh) when the gateway refused the
     /// request as stale, an inner 400 with `ohttp-freshness: rejected` ("Request freshness" in the ZIP).
     /// That response carried the gateway clock, which the native core has already learned, so the second
@@ -836,9 +960,12 @@ extension OHTTPTransport {
     nonisolated func roundTrip(request: OHTTPRequest, timeoutMS: Int) async throws -> OHTTPResponse {
         let health = OHTTPHealthTraffic(route: healthRoute, request: request)
         do {
-            let response = try await OHTTPHealthTraffic.$current.withValue(health) {
-                try await Self.withFreshnessRetry {
-                    try await self.roundTripOnce(request: request, timeoutMS: timeoutMS, health: health)
+            // One suite for every attempt of the call (the retry after a freshness refusal included).
+            let response = try await OHTTPSuitePin.$current.withValue(OHTTPSuitePin()) {
+                try await OHTTPHealthTraffic.$current.withValue(health) {
+                    try await Self.withFreshnessRetry {
+                        try await self.roundTripOnce(request: request, timeoutMS: timeoutMS, health: health)
+                    }
                 }
             }
             health.received(response, stage: .complete)
@@ -1035,6 +1162,7 @@ extension OHTTPTransport {
     /// The DoH request carries its own fixed headers (`httpGetForDNS`), none of the profile's relay-facing ones.
     private func fetchKeyConfigFromDNS(relayError: Error) async throws -> OHTTPVerifiedKey {
         // Check if gateway is known (has a DNS source)
+        if OHTTPNative.dnsV2Required(gatewayHost: gatewayHost) { return try await fetchKeyConfigV2FromDNS(relayError: relayError) }
         guard let dohURLs = try? OHTTPNative.dohQueryURLs(gatewayHost: gatewayHost) else {
             // Unknown gateway: fail with original relay error (configuration error)
             throw relayError
@@ -1052,18 +1180,12 @@ extension OHTTPTransport {
                 }
 
                 // Verify envelope (same path as relay)
-                let now = testNow ?? Date()
-                let verified: OHTTPVerifiedKey
-                if let testKeyVerifier {
-                    verified = try testKeyVerifier(envelope, now)
-                } else {
-                    verified = try OHTTPNative.verifyKeyConfig(gatewayHost: gatewayHost, envelope: envelope, now: now)
-                }
+                let verified = try await verifiedKey(in: envelope, now: testNow ?? Date())
 
                 try checkNetworkBinding(of: verified)
                 return verified
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || (error as? OHTTPError)?.endsTheKeyFetch == true { throw error }
                 try OHTTPHealthProbe.budget?.check()
                 continue
             }
@@ -1073,12 +1195,13 @@ extension OHTTPTransport {
         throw relayError
     }
 
-    /// The URL of the signed key configuration of `relay`, checked to be https before any network call.
-    private static func signedConfigURL(of relay: String) throws -> String {
+    /// The URL of the key configuration of `gatewayHost` behind `relay` (the version 2 envelope's when the gateway's
+    /// network requires it), checked to be https before any network call.
+    private static func signedConfigURL(of relay: String, gatewayHost: String) throws -> String {
         guard relay.lowercased().hasPrefix("https://") else {
             throw OHTTPError.transportError("OHTTP endpoints must use https: \(relay)")
         }
-        let signedURL = try OHTTPNative.signedConfigURL(relayURL: relay)
+        let signedURL = try OHTTPNative.keyConfigURL(gatewayHost: gatewayHost, relayURL: relay)
         guard signedURL.lowercased().hasPrefix("https://") else {
             throw OHTTPError.transportError("OHTTP endpoints must use https: \(signedURL)")
         }
@@ -1179,6 +1302,10 @@ extension OHTTPTransport {
         let (relays, configured) = relayList()
         guard configured, relays.count > 1 else {
             try await checkRelayBackoff(relay: relayURL)
+            // The one relay of a network is not a choice of the core, so its exclusion is checked here.
+            if configured, !OHTTPNative.relayPermitted(relayURL, for: gatewayHost) {
+                throw OHTTPError.transportError("The OHTTP relay of the network is excluded now: not sent")
+            }
             return OHTTPRelayPost(url: relayURL, reports: configured)
         }
         var paused: [String] = []
