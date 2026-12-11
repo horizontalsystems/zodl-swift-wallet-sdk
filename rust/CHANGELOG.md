@@ -8,6 +8,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
+  `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
+  minimum fee in zatoshis for a network and a target height, from librustzcash's
+  `zip317::marginal_fee` and `zip317::minimum_fee`. They return `-1` with the last error set for
+  an unknown or unregistered network.
 - Proposals from chosen pools, each returning the encoded proposal as `zcashlc_propose_transfer` does
   (free it with `zcashlc_free_boxed_slice`), or null with a last error:
   - `zcashlc_propose_transfer_from_pools(db_data, db_data_len, account_uuid_bytes, to, value, memo,
@@ -1196,6 +1201,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold
   use 1,000 zatoshis where they used 5,000. Below that height nothing changes.
   `zcashlc_zip317_marginal_fee` still returns 5,000, the fee before the reduction.
+- The claim reserve of `liberated_payment` is `claim_fee_reserve(params, target_height)`, the
+  minimum fee at the claim height, where it was the constant `CLAIM_FEE_RESERVE` (10,000).
 - `zcashlc_get_wallet_summary` reports no spendable Sapling or Orchard value, and proposals that
   spend shielded notes fail, while the wallet's scanned height lags the chain tip by the
   confirmations a spend requires or more, until the wallet has scanned to that depth.

@@ -35,13 +35,22 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain five cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain six cases, listed in the next section,
 and stop compiling until those cases are handled.
 
-## `ZcashError` gained cases — proposals from chosen pools and the draft Quantum Safe API
+## `ZcashError` gained cases — ZIP 317 fees, proposals from chosen pools and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have five new cases, which only `@_spi(QuantumSafe)` members throw. An
-exhaustive `switch` over either type stops compiling until they are handled.
+`ZcashError` and `ZcashErrorCode` have six new cases. An exhaustive `switch` over either type stops
+compiling until they are handled.
+
+Public API throws one of them:
+
+- `rustZip317Fee` (`ZRUST0164`): `Zip317.marginalFee(networkType:targetHeight:)` and
+  `Zip317.minimumFee(networkType:targetHeight:)` throw it when `targetHeight` is negative or above
+  `UInt32.max`, or when the Rust layer does not know the network, for example `.regtest` before its
+  parameters are registered.
+
+Only `@_spi(QuantumSafe)` members throw the other five:
 
 - `rustProposeTransferFromPools` (`ZRUST0177`): `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
   failed in the rust layer with an error that has no case of its own.
@@ -57,11 +66,15 @@ exhaustive `switch` over either type stops compiling until they are handled.
   every account, because the librustzcash revision the SDK builds against has no post-quantum wallet
   layer yet. `quantumSafeAvailability(accountUUID:)` does not throw: it reports `.notSupported`.
 
-The payloads of the first three are the rust layer's message, which never contains a key or a seed.
+The payloads of `rustZip317Fee`, `rustProposeTransferFromPools`, `rustProposeSendMaxFromPools` and
+`rustProposeTransparentTransfer` describe the failure and never contain a key or a seed.
 Cases the rust layer reports itself keep their own codes: an insufficient balance is still
 `rustProposalInsufficientFunds`, and a wallet still catching up is still `rustProposalScanRequired`.
 
 ```swift
+case .rustZip317Fee:
+    // The fee could not be computed for this network and height: report it.
+    break
 case .synchronizerNoShieldedPoolSelected:
     // The caller chose no pool: ask the user to choose at least one.
     break

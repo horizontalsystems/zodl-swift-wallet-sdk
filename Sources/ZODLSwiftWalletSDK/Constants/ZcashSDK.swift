@@ -266,10 +266,20 @@ public protocol NetworkConstants {
     /// Returns the default fee: 10,000 zatoshis, the ZIP 317 minimum fee before the ZIP 2009 fee
     /// reduction. From the ZIP 2009 height (mainnet 3,590,000, testnet 4,465,026) the minimum fee
     /// is 2,000 zatoshis.
+    @available(
+        *,
+        deprecated,
+        message: "The minimum fee depends on the network and on the height since ZIP 2009. Use Zip317.minimumFee(networkType:targetHeight:)."
+    )
     static func defaultFee() -> Zatoshi
 }
 
 public extension NetworkConstants {
+    @available(
+        *,
+        deprecated,
+        message: "The minimum fee depends on the network and on the height since ZIP 2009. Use Zip317.minimumFee(networkType:targetHeight:)."
+    )
     static func defaultFee() -> Zatoshi {
         Zatoshi(10_000)
     }

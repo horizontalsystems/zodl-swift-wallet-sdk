@@ -415,6 +415,8 @@ public enum ZcashErrorCode: String {
     case migrationSubmissionRefused = "ZRUST0162"
     /// Error from rust layer when calling ZcashRustBackend.checkTransactionSubmittable
     case rustCheckTransactionSubmittable = "ZRUST0163"
+    /// Error from rust layer when calling ZcashRustBackend.zip317MarginalFee or ZcashRustBackend.zip317MinimumFee
+    case rustZip317Fee = "ZRUST0164"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
     /// Fetched accounts from SQLite but can't decode them.

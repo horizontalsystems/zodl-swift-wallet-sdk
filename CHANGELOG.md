@@ -8,6 +8,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `Zip317.marginalFee(networkType:targetHeight:)` and `Zip317.minimumFee(networkType:targetHeight:)`
+  return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
+  `targetHeight` on `networkType`, from librustzcash. For a transaction built now, pass the block
+  after the chain tip. They follow the ZIP 2009 fee reduction. They throw the new
+  `ZcashError.rustZip317Fee(_:)` (`ZRUST0164`) when `targetHeight` is negative or above
+  `UInt32.max`, or when the Rust layer does not know the network.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
@@ -146,7 +152,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Proposal.totalFeeRequired()` is lower, and the value at or below which note selection leaves a
   note out, and change counts as dust, falls from 5,000 to 1,000 zatoshis. `Zip317.marginalFee`
   and `NetworkConstants.defaultFee()` keep returning 5,000 and 10,000, the fees before the
-  reduction, and their documentation now says so.
+  reduction. Both are now deprecated: use `Zip317.marginalFee(networkType:targetHeight:)` and
+  `Zip317.minimumFee(networkType:targetHeight:)`.
 - `getAccountsBalances()` reports no spendable Sapling or Orchard value, and proposals that spend
   shielded notes fail, while the wallet's scanned height lags the chain tip by the confirmations a
   spend requires or more. Both recover once the wallet has scanned to that depth; before, notes
@@ -240,10 +247,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with kind `.invalidInput`. A network whose base schedule has no NU8 height, or whose NU8 height
   differs from the schedule's, is refused for a snapshot where the two branches disagree. A
   testnet-based network with NU8 at 4,726,000 agrees and is accepted.
-- `ZcashError` and `ZcashErrorCode` have new cases `rustProposeTransferFromPools` (`ZRUST0177`),
-  `rustProposeSendMaxFromPools` (`ZRUST0178`), `rustProposeTransparentTransfer` (`ZRUST0179`),
-  `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an
-  exhaustive `switch` over either type stops compiling until they are handled.
+- `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
+  `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
+  `rustProposeTransparentTransfer` (`ZRUST0179`), `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`)
+  and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type stops compiling
+  until they are handled.
 
 ## Fixed
 
