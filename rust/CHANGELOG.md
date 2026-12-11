@@ -27,6 +27,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   minimum fee in zatoshis for a network and a target height, from librustzcash's
   `zip317::marginal_fee` and `zip317::minimum_fee`. They return `-1` with the last error set for
   an unknown or unregistered network.
+- `zcashlc_zip317_pq_coin_spend_fee_at(network_id, target_height)` returns the ZIP 317 fee in
+  zatoshis of a transaction that spends one coin of a post-quantum transparent address with a
+  single-key (Bonsai) body, in full, to one transparent address: 53 logical actions, so 265,000
+  zatoshis before the ZIP 2009 fee reduction and 53,000 from it. A shielded destination or shielded
+  change costs more. It returns `-1` with the last error set for an unknown or unregistered
+  network.
 - Proposals from chosen pools, each returning the encoded proposal as `zcashlc_propose_transfer` does
   (free it with `zcashlc_free_boxed_slice`), or null with a last error:
   - `zcashlc_propose_transfer_from_pools(db_data, db_data_len, account_uuid_bytes, to, value, memo,
