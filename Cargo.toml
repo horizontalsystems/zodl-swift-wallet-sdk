@@ -307,10 +307,11 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b
 
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above; the crates.io releases
-# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. Each revision below is the head of the
-# change that moves that crate's `feature/nu8` branch to this librustzcash revision. Remove these
-# with the librustzcash pins, once releases of both build against a librustzcash release.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "b4b85426801747efb10f7b92dad557cacef311d5" }
+# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The Slipstream revision is the head of
+# slipstream-internal's `feature/nu8` branch; the Ledger revision is the head of the change that
+# moves pczt-ledger's `feature/nu8` branch to this librustzcash revision. Remove these with the
+# librustzcash pins, once releases of both build against a librustzcash release.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "a50e29b937a3a64b708bbd2fd148cca49f02fc51" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "1c27fefc8d043510f94c0eea0984ace20d813dbc" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
