@@ -539,14 +539,13 @@ fn transaction_by_id(
 /// ([`MigrationTxState::Planned`]) has no txid, so no txid finds it.
 fn transaction_by_txid(
     state: &MigrationState,
-    txid: [u8; 32],
+    txid: TxId,
 ) -> anyhow::Result<&MigrationTransaction> {
-    let wanted = TxId::from_bytes(txid);
     state
         .transactions()
         .iter()
-        .find(|t| t.txid() == Some(wanted))
-        .ok_or_else(|| anyhow!("no migration transaction with txid {wanted}"))
+        .find(|t| t.txid() == Some(txid))
+        .ok_or_else(|| anyhow!("no migration transaction with txid {txid}"))
 }
 
 /// The built artifact of `row`, its PCZT and txid, or the refusal a path that would submit or
@@ -4574,6 +4573,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         let txid: [u8; 32] = unsafe { slice::from_raw_parts(txid_ptr, 32) }
             .try_into()
             .expect("length 32 by construction");
+        let txid = TxId::from_bytes(txid);
         // A plain load, NOT `reconcile_mined`: this is a retrieval against the run as the last
         // advance left it, and a row promoted since is simply no longer `Proved`, which the seam's
         // own refusal handles.
@@ -4585,7 +4585,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         }) else {
             return Err(anyhow!(
                 "no migration run is stored, so no preparation with txid {} can be served",
-                TxId::from_bytes(txid)
+                txid
             ));
         };
         // As on the delivery executor: a run that has ended serves nothing, whatever was
@@ -4594,7 +4594,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
             return Err(anyhow!(
                 "the stored migration run is already over, so no preparation with txid {} can be \
                  served",
-                TxId::from_bytes(txid)
+                txid
             ));
         }
         let row = transaction_by_txid(&state, txid)?;
@@ -4631,10 +4631,10 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
 fn check_reported_broadcast_txid(
     state: &MigrationState,
     id: MigrationTransferId,
-    txid: [u8; 32],
+    txid: TxId,
 ) -> anyhow::Result<()> {
     if let Some(stored) = state.transactions().iter().find(|t| t.id() == id)
-        && stored.txid() != Some(TxId::from_bytes(txid))
+        && stored.txid() != Some(txid)
     {
         return Err(anyhow!(
             "the reported broadcast txid does not match transfer {}'s own transaction",
@@ -4690,7 +4690,7 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
                     .get_migration()
                     .map_err(|e| anyhow!("migration store read failed: {e}"))?
                     .ok_or_else(|| anyhow!("no migration is stored"))?;
-                check_reported_broadcast_txid(&state, id, txid)?;
+                check_reported_broadcast_txid(&state, id, TxId::from_bytes(txid))?;
                 state.mark_broadcast(id);
                 store
                     .replace_migration(&state)
@@ -17489,14 +17489,14 @@ mod tests {
             ],
         );
         assert_eq!(
-            transaction_by_txid(&state, [1u8; 32])
+            transaction_by_txid(&state, TxId::from_bytes([1u8; 32]))
                 .expect("the built row is found by its own txid")
                 .id(),
             built
         );
         for txid in [[0u8; 32], [2u8; 32]] {
-            let err =
-                transaction_by_txid(&state, txid).expect_err("no txid matches the planned row");
+            let err = transaction_by_txid(&state, TxId::from_bytes(txid))
+                .expect_err("no txid matches the planned row");
             assert!(
                 err.to_string()
                     .contains("no migration transaction with txid"),
@@ -17535,10 +17535,10 @@ mod tests {
                 ),
             ],
         );
-        check_reported_broadcast_txid(&state, built, [1u8; 32])
+        check_reported_broadcast_txid(&state, built, TxId::from_bytes([1u8; 32]))
             .expect("a built row's own txid is accepted");
         for txid in [[0u8; 32], [2u8; 32]] {
-            let err = check_reported_broadcast_txid(&state, planned, txid)
+            let err = check_reported_broadcast_txid(&state, planned, TxId::from_bytes(txid))
                 .expect_err("no txid is a planned row's own");
             assert!(
                 err.to_string().contains("does not match"),
