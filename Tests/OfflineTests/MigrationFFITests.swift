@@ -282,14 +282,14 @@ final class MigrationFFITests: XCTestCase {
         }
     }
 
-    // MARK: - The scheduled lane before NU7 (real FFI)
+    // MARK: - The scheduled lane before a network upgrade (real FFI)
     //
-    // `rustBackend` is moved to chain tip 4,726,000 in `setUp`, past testnet's NU7 activation at
-    // 4,465,026 and its NU8 activation at 4,726,000, so the gate is open for it. These tests use a second, unfunded wallet
+    // `rustBackend` is moved to chain tip 4,726,000 in `setUp`, past testnet's NU7 and NU8 activations
+    // (4,465,026 and 4,726,000), so the gate is open for it. These tests use a second, unfunded wallet
     // born at the bundled checkpoint at 4,000,000, for which the scheduled lane is closed until
     // 4,465,026 unless the backend's bypass holder is set.
 
-    /// A call the NU7 gate guards, by the welding member it goes through, and the error code it
+    /// A call the network-upgrade gate guards, by the welding member it goes through, and the error code it
     /// fails with once it is through the gate on an unfunded wallet with no stored run (`nil` when
     /// it succeeds).
     private struct GatedWeldingCall {
@@ -386,7 +386,7 @@ final class MigrationFFITests: XCTestCase {
         ]
     }
 
-    /// Before testnet's NU7 activation the scheduled lane starts nothing: a proposal is refused with
+    /// Before a testnet network upgrade the scheduled lane starts nothing: a proposal is refused with
     /// the typed error that names the activation height. With the bypass the same call goes through.
     func testProposeIsRefusedBeforeTestnetActivationUnlessBypassed() async throws {
         let directory = try makeUniqueStorageDirectory()
@@ -731,7 +731,7 @@ final class MigrationFFITests: XCTestCase {
     }
 
     /// The FFI struct decodes to the model: each phase constant to its case, and the `-1` sentinel
-    /// of a network with no NU7 activation height to a `nil` height. A phase the header does not
+    /// of a network with no gated network upgrade to a `nil` height. A phase the header does not
     /// name is a malformed answer, not a guess.
     func testAvailabilityMappingDecodesEachPhaseAndTheNoActivationSentinel() throws {
         let cases: [(phase: Int32, expected: MigrationAvailability.Phase)] = [
@@ -1420,7 +1420,7 @@ final class MigrationFFITests: XCTestCase {
 
     /// A restart that planned carries the schedule and `-1`; one that waited for the upgrade carries
     /// no schedule and the activation height. Constructed directly like the rows above: the first
-    /// shape needs a funded wallet over the real FFI, and the second a wallet before NU7.
+    /// shape needs a funded wallet over the real FFI, and the second a wallet before a network upgrade.
     func testRestartOutcomeDecode() throws {
         let waiting = FfiMigrationRestartOutcome(schedule: nil, replan_after_height: 3_543_405)
         XCTAssertEqual(
