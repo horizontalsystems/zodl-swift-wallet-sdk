@@ -16,7 +16,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch id.
 - `zcashlc_ledger_sign_session_new` refuses, as `TransactionNotSignable`, a transaction whose Orchard
   outputs exceed its Orchard spends under NU6.3 or later.
-- The `pczt_ledger` engine is pinned to `b59b764`, which knows Zcash app 3.12.0.
+- The `pczt_ledger` engine is pinned to `74bed96`, which knows Zcash app 3.12.0.
 
 - `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
   through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
