@@ -38,6 +38,22 @@ public enum Zip317 {
         try ZcashRustBackend.zip317MinimumFee(networkType: networkType, targetHeight: targetHeight)
     }
 
+    /// The ZIP 317 fee of a transaction expected to be mined at `targetHeight` on `networkType`
+    /// that spends one coin of a post-quantum transparent address in full to one transparent
+    /// address. This is the cheapest way to spend such a coin: a spend into Orchard or Ironwood,
+    /// or one with shielded change, costs more.
+    ///
+    /// The value is read from librustzcash, never hardcoded. Stateless: safe to call before any
+    /// ``Synchronizer`` exists. It does not need the post-quantum wallet layer and does not throw
+    /// `ZcashError.quantumSafeNotSupported`.
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network.
+    @_spi(QuantumSafe)
+    public static func quantumSafeCoinSpendFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        try ZcashRustBackend.zip317QuantumSafeCoinSpendFee(networkType: networkType, targetHeight: targetHeight)
+    }
+
     /// The ZIP 317 marginal fee before the ZIP 2009 fee reduction: 5,000 zatoshis.
     ///
     /// From the ZIP 2009 height the fee rule charges 1,000 zatoshis per logical action, so this

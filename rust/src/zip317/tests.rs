@@ -122,6 +122,28 @@ fn the_marginal_fee_at_a_height_is_what_the_standard_fee_rule_charges_per_action
     }
 }
 
+/// One single-key PQ coin spent in full to one transparent address costs ZIP 273's 53 logical
+/// actions: 265,000 zatoshis before ZIP 2009 and 53,000 from it.
+#[test]
+fn the_pq_coin_spend_fee_is_53_logical_actions() {
+    for (network_id, reduction) in REDUCTION_HEIGHTS {
+        assert_eq!(
+            zcashlc_zip317_pq_coin_spend_fee_at(network_id, reduction - 1),
+            265_000
+        );
+        assert_eq!(
+            zcashlc_zip317_pq_coin_spend_fee_at(network_id, reduction),
+            53_000
+        );
+        for height in [reduction - 1, reduction] {
+            assert_eq!(
+                zcashlc_zip317_pq_coin_spend_fee_at(network_id, height),
+                53 * zcashlc_zip317_marginal_fee_at(network_id, height)
+            );
+        }
+    }
+}
+
 /// An unknown network is refused with the documented `-1`, and the last error says why.
 #[test]
 fn the_fee_at_a_height_of_an_unknown_network_is_refused() {
@@ -129,6 +151,7 @@ fn the_fee_at_a_height_of_an_unknown_network_is_refused() {
     for fee_at in [
         zcashlc_zip317_marginal_fee_at,
         zcashlc_zip317_minimum_fee_at,
+        zcashlc_zip317_pq_coin_spend_fee_at,
     ] {
         crate::zcashlc_clear_last_error();
         assert_eq!(fee_at(u32::MAX, 3_590_000), FEE_UNAVAILABLE);

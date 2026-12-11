@@ -325,7 +325,7 @@ final class SDKSynchronizerMigrationTests: ZcashTestCase {
         }
     }
 
-    /// Before the NU7 network upgrade, every member that plans, builds, signs, stores or rebuilds a
+    /// Before a network upgrade, every member that plans, builds, signs, stores or rebuilds a
     /// scheduled run throws the welding's refusal as it was thrown, activation height included.
     func testGatedMigrationCallsPropagateTheNetworkUpgradeRefusal() async throws {
         let welding = ZcashRustBackendWeldingMock()

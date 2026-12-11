@@ -4,7 +4,7 @@
 //
 
 import XCTest
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 final class Zip317Tests: XCTestCase {
     /// The height from which ZIP 2009 applies on each network.
@@ -29,6 +29,15 @@ final class Zip317Tests: XCTestCase {
         }
     }
 
+    /// One post-quantum coin spent in full to one transparent address costs 53 logical actions, with
+    /// no synchronizer and no post-quantum wallet layer.
+    func testQuantumSafeCoinSpendFeeIsFiftyThreeLogicalActions() throws {
+        for (network, reduction) in reductionHeights {
+            XCTAssertEqual(try Zip317.quantumSafeCoinSpendFee(networkType: network, targetHeight: reduction - 1), Zatoshi(265_000))
+            XCTAssertEqual(try Zip317.quantumSafeCoinSpendFee(networkType: network, targetHeight: reduction), Zatoshi(53_000))
+        }
+    }
+
     /// A height that no block can have, below zero or above `UInt32.max`, is refused with the
     /// documented error, never by trapping the process.
     func testAHeightOutsideTheBlockHeightRangeThrows() {
@@ -37,6 +46,9 @@ final class Zip317Tests: XCTestCase {
                 XCTAssertEqual((error as? ZcashError)?.code, ZcashErrorCode.rustZip317Fee)
             }
             XCTAssertThrowsError(try Zip317.minimumFee(networkType: .mainnet, targetHeight: height)) { error in
+                XCTAssertEqual((error as? ZcashError)?.code, ZcashErrorCode.rustZip317Fee)
+            }
+            XCTAssertThrowsError(try Zip317.quantumSafeCoinSpendFee(networkType: .mainnet, targetHeight: height)) { error in
                 XCTAssertEqual((error as? ZcashError)?.code, ZcashErrorCode.rustZip317Fee)
             }
         }

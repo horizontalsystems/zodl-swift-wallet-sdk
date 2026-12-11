@@ -37,6 +37,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   minimum fee in zatoshis for a network and a target height, from librustzcash's
   `zip317::marginal_fee` and `zip317::minimum_fee`. They return `-1` with the last error set for
   an unknown or unregistered network.
+- `zcashlc_zip317_pq_coin_spend_fee_at(network_id, target_height)` returns the ZIP 317 fee in
+  zatoshis of a transaction that spends one coin of a post-quantum transparent address with a
+  single-key (Bonsai) body, in full, to one transparent address: 53 logical actions, so 265,000
+  zatoshis before the ZIP 2009 fee reduction and 53,000 from it. A shielded destination or shielded
+  change costs more. It returns `-1` with the last error set for an unknown or unregistered
+  network.
 - Proposals from chosen pools, each returning the encoded proposal as `zcashlc_propose_transfer` does
   (free it with `zcashlc_free_boxed_slice`), or null with a last error:
   - `zcashlc_propose_transfer_from_pools(db_data, db_data_len, account_uuid_bytes, to, value, memo,
@@ -1329,6 +1335,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   testnet to a transaction built for a block at or above that height. Mainnet has no NU8
   activation height in this release; a network set with `zcashlc_set_custom_network` has one only
   when it passes an NU8 height.
+- The migration's network-upgrade gate covers NU8, and any later network upgrade that librustzcash
+  gives an activation height, as it covers NU7. On testnet (NU7 at 4,465,026, NU8 at 4,726,000),
+  while the wallet's next block is at or above NU7 and below NU8, the gated entry points refuse new
+  scheduled work with `MIGRATION_PAUSED_UNTIL_UPGRADE:4726000`, as they refuse it below NU7 with the
+  NU7 height. `zcashlc_migration_advance_step` answers
+  `ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE` with `network_upgrade_height` 4,726,000 for a
+  rebuild or a re-plan. A run with a transaction still unmined when NU8 activates is answered
+  `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE` carrying the stranding upgrade's height
+  (4,726,000), not NU7's. When that transaction may already have been sent, the step is
+  `ZCASHLC_ADVANCE_STEP_REEVALUATE` until the wallet's scan reaches the block before that upgrade
+  (4,725,999). `zcashlc_migration_restart_step` returns `replan_after_height` 4,726,000 in that
+  window. `zcashlc_migration_availability` returns `ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE` with
+  `activation_height` 4,726,000. `activation_height` is now the upcoming gated activation at the
+  wallet's next height, otherwise the last one (from NU8 on, 4,726,000); with `upgrade_gate_bypass`
+  it is the first gated activation (NU7). Mainnet's answers are unchanged until a release gives
+  mainnet an NU8 height.
 
 ### Removed
 
