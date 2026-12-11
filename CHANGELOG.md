@@ -295,6 +295,25 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with kind `.invalidInput`. A network whose base schedule has no NU8 height, or whose NU8 height
   differs from the schedule's, is refused for a snapshot where the two branches disagree. A
   testnet-based network with NU8 at 4,726,000 agrees and is accepted.
+- The migration's network-upgrade gate now covers NU8, and any later network upgrade that
+  librustzcash gives an activation height, as it covers NU7. On a network with an NU8 height
+  (testnet: 4,726,000; mainnet has none in this release), while the wallet's next block is at or
+  above NU7 and below NU8, new scheduled migration work is paused until NU8, as it is before NU7.
+  The calls that plan, build, sign, store or rebuild a scheduled run throw
+  `ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)`. `migrationAdvanceStep` answers
+  `.pausedForNetworkUpgrade(activationHeight: 4_726_000)` for a rebuild or a re-plan.
+  `migrationAvailability()` reports `.pausedUntilNetworkUpgrade` with `activationHeight` 4,726,000.
+  `restartCurrentMigrationStep` answers `.cancelledUntilNetworkUpgrade(activationHeight:
+  4_726_000)`. The immediate lane, and proving and broadcasting a run already signed, are not
+  paused. A run with a transaction still unmined when NU8 activates is reported as
+  `.interruptedByNetworkUpgrade(activationHeight: 4_726_000)`, not at NU7's height. When that
+  transaction may already have been sent, the run is declared interrupted only once the wallet has
+  scanned block 4,725,999; until then `migrationAdvanceStep` answers `.reevaluate`.
+  `MigrationAvailability.activationHeight` is the upcoming gated upgrade's height, otherwise the
+  last one's (from NU8 on, 4,726,000). With the internal upgrade-gate bypass it is NU7's height.
+  Mainnet's answers are unchanged until a release gives mainnet an NU8 height, and then the same
+  applies there. An app that labels any of these heights as NU7 must name the height, or the network
+  upgrade, instead.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
   `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
   `rustProposeTransparentTransfer` (`ZRUST0179`), `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`)

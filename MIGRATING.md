@@ -252,6 +252,40 @@ do {
 `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
 `ZcashError.rustCreatePCZTFromProposal` in the same case.
 
+## The migration's network-upgrade gate covers NU8
+
+The migration pauses new scheduled work before NU7 and judges a run that an upgrade stranded. It now
+does the same at NU8, and at any later upgrade that librustzcash gives an activation height. On
+testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. Mainnet has no NU8 height in this release,
+so its answers do not change.
+
+`migrationAvailability()` on testnet, by the wallet's next block:
+
+| Next block | Before | Now |
+|---|---|---|
+| Below 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,465,026 | the same |
+| 4,465,026 to 4,725,999 | `.available`, `activationHeight` 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,726,000 |
+| 4,726,000 and above | `.available`, `activationHeight` 4,465,026 | `.available`, `activationHeight` 4,726,000 |
+
+The calls that plan, build, sign, store or rebuild a scheduled run throw
+`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window. The immediate lane
+is never paused.
+
+A run already in flight is paused in the same window. A rebuild or a re-plan gets
+`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight: 4_726_000)`, which past NU7
+used to be open. `restartCurrentMigrationStep` answers
+`.cancelledUntilNetworkUpgrade(activationHeight: 4_726_000)`.
+
+A run with a transaction still unmined when NU8 activates is stranded by NU8:
+
+- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight: 4_465_026)`
+  at once, NU7's height.
+- Now: it answers `.interruptedByNetworkUpgrade(activationHeight: 4_726_000)`. When the transaction
+  may already have been sent, it answers `.reevaluate` until the wallet has scanned block 4,725,999.
+
+No code edit is needed. An app that shows these heights must show the returned height, or say "the
+network upgrade", and not name NU7.
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now

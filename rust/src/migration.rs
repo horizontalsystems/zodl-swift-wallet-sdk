@@ -148,8 +148,8 @@ use crate::migration_engine::{
 };
 use crate::migration_finalize;
 use crate::migration_gate::{
-    GatePhase, SubmissionRefusal, UpgradeVerdict, check_submittable, gate_phase, nu7_activation,
-    pczt_consensus_branch_id, upgrade_verdict,
+    GatePhase, SubmissionRefusal, UpgradeVerdict, availability_activation, check_submittable,
+    first_gated_activation, gate_phase, pczt_consensus_branch_id, upgrade_verdict,
 };
 use crate::migration_plan_cache;
 use crate::{
@@ -424,28 +424,49 @@ impl CallCtx {
     }
 }
 
-/// The phase of the network-upgrade gate ([`crate::migration_gate`]) at the wallet's next height,
-/// `tip + 1`, with the tip read through `tip` only when the answer needs it.
+/// The wallet's next height, `tip + 1`, when the network-upgrade gate ([`crate::migration_gate`])
+/// has to be judged at it, with the tip read through `tip` only then.
 ///
 /// The gate is judged at the wallet's own next height and never at a server's or a wall-clock
-/// estimate. It is open at every height, without reading the tip, when `bypass` is set (internal
-/// builds only) or the network has no NU7 activation height, so a wallet that has no chain tip yet
-/// still answers for those. This is the one judgment both the calls the gate refuses
-/// ([`upgrade_gate_closed_until`]) and the availability read
-/// ([`zcashlc_migration_availability`]) make, so the platform is never offered what the gate then
-/// refuses.
+/// estimate. There is no next height to judge, and the tip is not read, when `bypass` is set
+/// (internal builds only) or the network has no gated activation height, so a wallet that has no
+/// chain tip yet still answers for those.
+fn gate_next_height(
+    params: &impl Parameters,
+    bypass: bool,
+    tip: impl FnOnce() -> anyhow::Result<BlockHeight>,
+) -> anyhow::Result<Option<BlockHeight>> {
+    if bypass || first_gated_activation(params).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(target_from_tip(tip()?)))
+}
+
+/// The phase of the network-upgrade gate ([`crate::migration_gate`]) at the wallet's next height,
+/// `tip + 1`, with the tip read through `tip` only when the answer needs it (see
+/// [`gate_next_height`]).
+///
+/// This is the one judgment both the calls the gate refuses ([`upgrade_gate_closed_until`]) and
+/// the availability read ([`zcashlc_migration_availability`]) make, so the platform is never
+/// offered what the gate then refuses.
 fn current_gate_phase(
     params: &impl Parameters,
     bypass: bool,
     tip: impl FnOnce() -> anyhow::Result<BlockHeight>,
 ) -> anyhow::Result<GatePhase> {
-    if bypass || nu7_activation(params).is_none() {
-        return Ok(GatePhase::Open);
-    }
-    Ok(gate_phase(params, target_from_tip(tip()?), false))
+    Ok(phase_at(params, gate_next_height(params, bypass, tip)?))
 }
 
-/// The NU7 activation height the scheduled lane is closed until at the wallet's next height, or
+/// The gate's phase at the wallet's next height, once [`gate_next_height`] has decided whether a
+/// height is needed at all: `None` (the bypass, or no gated activation) is open.
+fn phase_at(params: &impl Parameters, next: Option<BlockHeight>) -> GatePhase {
+    match next {
+        None => GatePhase::Open,
+        Some(next_height) => gate_phase(params, next_height, false),
+    }
+}
+
+/// The gated activation height the scheduled lane is closed until at the wallet's next height, or
 /// `None` when the network-upgrade gate ([`crate::migration_gate`]) lets it through. See
 /// [`current_gate_phase`] for how the gate is judged.
 fn upgrade_gate_closed_until(ctx: &CallCtx, bypass: bool) -> anyhow::Result<Option<BlockHeight>> {
@@ -2354,8 +2375,10 @@ pub const ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE: u32 = 1;
 pub struct FfiMigrationAvailability {
     /// The gate's phase (see the `ZCASHLC_MIGRATION_*` constants).
     pub phase: u32,
-    /// The NU7 activation height of the wallet's network, in every phase; `-1` when the network
-    /// has none, and then the phase is always [`ZCASHLC_MIGRATION_AVAILABLE`].
+    /// The gated activation height of the wallet's network, in every phase: the upcoming gated
+    /// activation at the wallet's next height, otherwise the last one. With the upgrade-gate bypass
+    /// (no tip is read) it is the first gated activation. `-1` when the network has none, and then
+    /// the phase is always [`ZCASHLC_MIGRATION_AVAILABLE`].
     pub activation_height: i64,
     /// Whether the immediate lane (one transaction that migrates the whole balance) is open.
     /// Always `true`: this gate pauses only new scheduled work. Retained for FFI compatibility.
@@ -2363,8 +2386,7 @@ pub struct FfiMigrationAvailability {
 }
 
 impl FfiMigrationAvailability {
-    /// The availability for the gate's `phase` on a network whose NU7 activation height is
-    /// `activation`. Exhaustive over the phases (no wildcard arm): a new phase must be assigned an
+    /// The availability for the gate's `phase`, reporting the gated `activation` height. Exhaustive over the phases (no wildcard arm): a new phase must be assigned an
     /// explicit number and an answer for the immediate lane here, not fall into the last arm.
     fn new(phase: GatePhase, activation: Option<BlockHeight>) -> Self {
         let (phase, immediate_available) = match phase {
@@ -3097,10 +3119,7 @@ pub unsafe extern "C" fn zcashlc_migration_advance_step(
                     None,
                 ));
             }
-            UpgradeVerdict::Interrupted => {
-                let activation = nu7_activation(&ctx.network).ok_or_else(|| {
-                    anyhow!("the upgrade gate interrupted a run on a network with no NU7 height")
-                })?;
+            UpgradeVerdict::Interrupted { activation } => {
                 return Ok(FfiMigrationAdvanceStep::network_upgrade(
                     ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE,
                     activation,
@@ -3385,17 +3404,18 @@ pub unsafe extern "C" fn zcashlc_migration_block_rate_samples(
 }
 
 /// What the migration may start at the wallet's next height, for the platform to decide which
-/// options to offer before anything is planned: the phase of the NU7 network-upgrade gate
-/// ([`crate::migration_gate`]) as [`FfiMigrationAvailability::phase`], the network's NU7 activation
-/// height, and whether the immediate lane is open.
+/// options to offer before anything is planned: the phase of the network-upgrade gate
+/// ([`crate::migration_gate`]) as [`FfiMigrationAvailability::phase`], the gated activation height
+/// ([`FfiMigrationAvailability::activation_height`]), and whether the immediate lane is open.
 ///
 /// The read is judged at the wallet's own next height, `tip + 1`, exactly as the calls the gate
 /// refuses are, and never at a server's height or a wall-clock estimate. It opens the wallet
 /// read-only, the way the read entry points do, and takes no account: the gate depends on the chain
-/// alone. A wallet with no chain tip, on a network that has an NU7 activation height, fails with the
-/// usual "sync first" error and returns NULL: the gate cannot be judged. The answer needs no tip
-/// when `upgrade_gate_bypass` is set or the network has no NU7 height, and then the phase is
-/// [`ZCASHLC_MIGRATION_AVAILABLE`] at every height.
+/// alone. A wallet with no chain tip, on a network that has a gated activation height, fails with
+/// the usual "sync first" error and returns NULL: the gate cannot be judged. The answer needs no
+/// tip when `upgrade_gate_bypass` is set or the network has no gated upgrade, and then the phase is
+/// [`ZCASHLC_MIGRATION_AVAILABLE`] at every height. The reported height is the upcoming gated
+/// activation, else the last one; with no tip read it is the first gated activation.
 ///
 /// `upgrade_gate_bypass` is for internal builds: it opens the gate at every height, as it does for
 /// the calls the gate refuses.
@@ -3419,11 +3439,10 @@ pub unsafe extern "C" fn zcashlc_migration_availability(
         crate::require_wallet_db(&db_path, "using the migration surface")?;
         let wallet =
             unsafe { crate::wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
-        let phase =
-            current_gate_phase(&network, upgrade_gate_bypass, || wallet_chain_tip(&wallet))?;
+        let next = gate_next_height(&network, upgrade_gate_bypass, || wallet_chain_tip(&wallet))?;
         Ok(Box::into_raw(Box::new(FfiMigrationAvailability::new(
-            phase,
-            nu7_activation(&network),
+            phase_at(&network, next),
+            availability_activation(&network, next),
         ))))
     });
     unwrap_exc_or_null(res)
@@ -14442,31 +14461,113 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// The gate takes the network's own activation height: testnet is past its NU7 at 4,500,000,
-    /// so everything is open there, and the height reported is testnet's.
+    /// On testnet the gate covers NU7 and NU8: the scheduled lane stays paused between them, until
+    /// NU8, and the height reported is the upcoming gated upgrade's (else the last one's). The
+    /// bypass reports the first gated activation.
     #[test]
-    fn availability_is_open_on_testnet_after_activation() {
+    fn availability_on_testnet_pauses_until_nu8_between_nu7_and_nu8() {
         let path = init_fixture_db_on("zcashlc_availability_testnet", NETWORK_ID_TESTNET);
         let path_bytes = path.to_str().unwrap().as_bytes();
-        assert!(
-            unsafe {
-                crate::zcashlc_update_chain_tip(
+        for (tip, bypass, phase, activation_height) in [
+            (
+                4_465_024,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_465_026,
+            ),
+            (
+                4_465_025,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (
+                4_500_000,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (
+                4_725_998,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (4_725_999, false, ZCASHLC_MIGRATION_AVAILABLE, 4_726_000),
+            (4_800_000, false, ZCASHLC_MIGRATION_AVAILABLE, 4_726_000),
+            (4_500_000, true, ZCASHLC_MIGRATION_AVAILABLE, 4_465_026),
+        ] {
+            assert!(
+                unsafe {
+                    crate::zcashlc_update_chain_tip(
+                        path_bytes.as_ptr(),
+                        path_bytes.len(),
+                        tip,
+                        NETWORK_ID_TESTNET,
+                    )
+                },
+                "chain-tip update must succeed"
+            );
+            assert_eq!(
+                read_availability(path_bytes, NETWORK_ID_TESTNET, bypass),
+                Ok(ReadAvailability {
+                    phase,
+                    activation_height,
+                    immediate_available: true,
+                }),
+                "tip {tip}, bypass {bypass}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// New scheduled work is refused between testnet's NU7 and NU8, at NU8's height, and no longer
+    /// from the block before NU8 is the wallet's next.
+    #[test]
+    fn scheduled_work_is_refused_until_testnet_nu8() {
+        let path = init_fixture_db_on("zcashlc_refused_until_nu8", NETWORK_ID_TESTNET);
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        let account = [7u8; 16];
+        let propose = |tip: i32| -> Option<String> {
+            assert!(
+                unsafe {
+                    crate::zcashlc_update_chain_tip(
+                        path_bytes.as_ptr(),
+                        path_bytes.len(),
+                        tip,
+                        NETWORK_ID_TESTNET,
+                    )
+                },
+                "chain-tip update must succeed"
+            );
+            crate::zcashlc_clear_last_error();
+            let ptr = unsafe {
+                zcashlc_migration_propose_transfers(
                     path_bytes.as_ptr(),
                     path_bytes.len(),
-                    4_500_000,
+                    account.as_ptr(),
                     NETWORK_ID_TESTNET,
+                    false,
                 )
-            },
-            "chain-tip update must succeed"
-        );
+            };
+            if ptr.is_null() {
+                ffi_helpers::error_handling::error_message()
+            } else {
+                unsafe { zcashlc_free_migration_schedule(ptr) };
+                None
+            }
+        };
 
         assert_eq!(
-            read_availability(path_bytes, NETWORK_ID_TESTNET, false),
-            Ok(ReadAvailability {
-                phase: ZCASHLC_MIGRATION_AVAILABLE,
-                activation_height: 4_465_026,
-                immediate_available: true,
-            })
+            propose(4_500_000),
+            Some(format!("{PAUSED_UNTIL_UPGRADE_PREFIX}:4726000"))
+        );
+        let at_nu8 = propose(4_725_999);
+        assert!(
+            !at_nu8
+                .as_deref()
+                .is_some_and(|error| error.starts_with(PAUSED_UNTIL_UPGRADE_PREFIX)),
+            "the gate is open when NU8 is the next block: {at_nu8:?}"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -14543,7 +14644,8 @@ mod tests {
 
         let phase = current_gate_phase(&network, false, || Err(anyhow!("the wallet has no tip")))
             .expect("a network with no NU7 height needs no tip");
-        let availability = FfiMigrationAvailability::new(phase, nu7_activation(&network));
+        let availability =
+            FfiMigrationAvailability::new(phase, availability_activation(&network, None));
 
         assert_eq!(availability.phase, ZCASHLC_MIGRATION_AVAILABLE);
         assert_eq!(availability.activation_height, -1);
