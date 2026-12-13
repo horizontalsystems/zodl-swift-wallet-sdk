@@ -17,7 +17,9 @@ use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{
     Account as _,
+    error::Error as DataApiError,
     testing::{AddressType, FakeCompactOutput, TestBuilder, TestState},
+    wallet::input_selection::GreedyInputSelectorError,
 };
 use zcash_client_sqlite::{
     ReceivedNoteId,
@@ -441,9 +443,10 @@ fn a_send_max_of_too_many_notes_is_too_large() {
     assert_redacted(&e, &["700"]);
 }
 
-// Error classification, of constructed `zcash_client_backend` errors. The categories
-// `send_max::classify` shares with every other path are tested with the shared classifier in
-// `error_report::tests`; an oversized proposal is covered end to end above.
+// Error classification, of constructed `zcash_client_backend` errors, by the classifier every
+// proposing path shares, `ClassifiedError::classify_greedy_proposing`. The categories it takes
+// from `ClassifiedError::classify_proposing` are tested in `error_report::tests`; an oversized
+// proposal is covered end to end above.
 
 /// A `zcash_client_backend` send-max failure with display-only type parameters.
 type BackendError =
@@ -466,7 +469,7 @@ fn an_unpayable_recipient_is_classified_as_unsupported() {
     ];
 
     for error in &errors {
-        let e = classify(CONTEXT, error);
+        let e = ClassifiedError::classify_greedy_proposing(CONTEXT, error);
         assert_eq!(e.kind(), ErrorKind::NoSupportedReceivers, "{error:?}");
         assert_redacted(&e, &[&external_recipient(&st).encode()]);
     }
@@ -476,7 +479,10 @@ fn an_unpayable_recipient_is_classified_as_unsupported() {
 fn sync_required_is_classified_as_scan_required() {
     let error: BackendError = DataApiError::ScanRequired;
 
-    assert_eq!(classify(CONTEXT, &error).kind(), ErrorKind::ScanRequired);
+    assert_eq!(
+        ClassifiedError::classify_greedy_proposing(CONTEXT, &error).kind(),
+        ErrorKind::ScanRequired
+    );
 }
 
 /// Anything outside the send-max categories is classified as any other wallet error is, and
@@ -485,7 +491,7 @@ fn sync_required_is_classified_as_scan_required() {
 fn any_other_failure_is_classified_generally_and_redacted() {
     let error: BackendError = DataApiError::DataSource("the database is locked".to_owned());
 
-    let e = classify(CONTEXT, &error);
+    let e = ClassifiedError::classify_greedy_proposing(CONTEXT, &error);
 
     assert_eq!(e.kind(), ErrorKind::DataSourceFailed);
     assert_redacted(&e, &["locked"]);

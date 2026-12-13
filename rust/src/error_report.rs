@@ -25,6 +25,7 @@ use std::os::raw::c_char;
 
 use tracing::debug;
 use zcash_client_backend::data_api::error::{Error as WalletError, PcztError};
+use zcash_client_backend::data_api::wallet::input_selection::GreedyInputSelectorError;
 use zcash_client_backend::fees::ChangeError;
 use zcash_client_backend::proposal::ProposalError;
 use zcash_client_backend::zip321::{PaymentError, Zip321Error};
@@ -198,8 +199,10 @@ impl ClassifiedError {
             ProposalError::Zip321(Zip321Error::TransparentMemo(_)) => {
                 Self::transparent_memo(context)
             }
-            // A post-quantum receiver is payable only by a version 7 transaction, so before NU8
-            // the address has no receiver this wallet can pay. The version is not reported.
+            // A post-quantum receiver is payable only by a version 7 transaction, and upstream
+            // raises this once NU8 is active for a proposal pinned to another version. The wallet
+            // never pins one, so no path reaches it today; before NU8 the selector refuses the
+            // address instead (see `classify_greedy_proposing`). The version is not reported.
             ProposalError::PqReceiverRequiresV7(_) => Self::no_supported_receivers(context),
             // The amount and the payment's index are the user's own payment, and stay out of the
             // message.
@@ -281,6 +284,27 @@ impl ClassifiedError {
         }
     }
 
+    /// Classifies a failure from proposing a payment with the wallet's input selector,
+    /// `GreedyInputSelector`, which every payment the wallet proposes uses: a transfer, a payment
+    /// URI, a transfer from chosen pools or from transparent funds, and the user's send-max.
+    ///
+    /// On top of [`Self::classify_proposing`], it reports a recipient the selector finds no
+    /// receiver to pay as [`ErrorKind::NoSupportedReceivers`], as when upstream reports it itself.
+    /// Before NU8 that includes a unified address whose only receiver is post-quantum. The message
+    /// carries neither the address nor its receivers.
+    pub fn classify_greedy_proposing<DbE, CtE, FeeE, ChE, NoteRef>(
+        context: &'static str,
+        e: &WalletError<DbE, CtE, GreedyInputSelectorError, FeeE, ChE, NoteRef>,
+    ) -> Self {
+        match e {
+            WalletError::NoteSelection(
+                GreedyInputSelectorError::UnsupportedAddress(_)
+                | GreedyInputSelectorError::UnsupportedTexAddress,
+            ) => Self::no_supported_receivers(context),
+            other => Self::classify_proposing(context, other),
+        }
+    }
+
     /// Classifies a wallet error from proposal construction or transaction creation.
     ///
     /// `context` names the FFI entry point the failure came from, as described on
@@ -305,7 +329,9 @@ impl ClassifiedError {
             // Upstream lifts the two interesting selector failures out before this point
             // (`InputSelectorError::SyncRequired` becomes `ScanRequired` and its
             // `InsufficientFunds` becomes ours), so what is left is the selector's own error and
-            // there is nothing more specific to say without rendering it.
+            // there is nothing more specific to say without rendering it. Proposing with the
+            // wallet's selector recognises its unpayable recipient; see
+            // [`Self::classify_greedy_proposing`].
             WalletError::NoteSelection(_) => {
                 (ErrorKind::NoteSelectionFailed, "input selection failed")
             }

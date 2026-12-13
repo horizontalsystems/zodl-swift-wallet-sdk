@@ -22,11 +22,8 @@ use zcash_address::ZcashAddress;
 use zcash_client_backend::{
     data_api::{
         InputSource, MaxSpendMode, WalletRead, WalletWrite,
-        error::Error as DataApiError,
         wallet::{
-            ConfirmationsPolicy,
-            input_selection::{GreedyInputSelectorError, LockedInputPolicy},
-            propose_send_max_transfer,
+            ConfirmationsPolicy, input_selection::LockedInputPolicy, propose_send_max_transfer,
         },
     },
     fees::StandardFeeRule,
@@ -78,8 +75,17 @@ pub(crate) struct SendMaxRequest {
 /// broadcast, not held open for a later commitment.
 ///
 /// `context` names the FFI entry point, as [`ClassifiedError::new`] describes. A failure is
-/// returned classified by [`classify`], and its unredacted description is logged at `debug!`,
-/// where it stays on the device.
+/// returned classified by [`ClassifiedError::classify_greedy_proposing`], as a transfer's is, and
+/// its unredacted description is logged at `debug!`, where it stays on the device. The categories
+/// a wallet acts on, and the [`ErrorKind`] each crosses the FFI as:
+///
+/// - insufficient funds, [`ErrorKind::InsufficientFunds`], with its amounts;
+/// - a transaction too large for a block, [`ErrorKind::TransactionTooLarge`];
+/// - a memo for a recipient that cannot receive one, [`ErrorKind::TransparentMemo`];
+/// - a recipient with no receiver this wallet can pay, [`ErrorKind::NoSupportedReceivers`];
+/// - a wallet that must scan before it can propose, [`ErrorKind::ScanRequired`].
+///
+/// None of the messages carries the recipient, the memo or an amount.
 pub(crate) fn propose<DbT, P>(
     db: &mut DbT,
     params: &P,
@@ -108,7 +114,7 @@ where
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
-        classify(context, &e)
+        ClassifiedError::classify_greedy_proposing(context, &e)
     })?;
 
     // `propose_transfer` rejects a proposal whose transaction would not fit in a block, but
@@ -123,40 +129,4 @@ where
     size_bound::enforce(&proposal, params, &request.size_bound, context)?;
 
     Ok(proposal)
-}
-
-/// The refusal of a recipient that exposes no receiver this wallet can pay.
-fn unsupported_recipient(context: &'static str) -> ClassifiedError {
-    ClassifiedError::new(
-        context,
-        ErrorKind::NoSupportedReceivers,
-        "the recipient address exposes no receiver this wallet can pay",
-    )
-}
-
-/// Sorts a `zcash_client_backend` send-max failure into the condition it describes.
-///
-/// The categories a wallet acts on, and the [`ErrorKind`] each crosses the FFI as:
-///
-/// - insufficient funds, [`ErrorKind::InsufficientFunds`], with its amounts;
-/// - a transaction too large for a block, [`ErrorKind::TransactionTooLarge`];
-/// - a memo for a recipient that cannot receive one, [`ErrorKind::TransparentMemo`];
-/// - a recipient with no receiver this wallet can pay, [`ErrorKind::NoSupportedReceivers`];
-/// - a wallet that must scan before it can propose, [`ErrorKind::ScanRequired`].
-///
-/// Only the unpayable recipient needs the concrete input selector's error to recognise, so it
-/// is the one arm here; every other category, and anything else, is classified by
-/// [`ClassifiedError::classify_proposing`], as it is when proposing a transfer. None of the messages carries
-/// the recipient, the memo or an amount.
-pub(crate) fn classify<DE, TE, FE, CE, N>(
-    context: &'static str,
-    error: &DataApiError<DE, TE, GreedyInputSelectorError, FE, CE, N>,
-) -> ClassifiedError {
-    match error {
-        DataApiError::NoteSelection(
-            GreedyInputSelectorError::UnsupportedAddress(_)
-            | GreedyInputSelectorError::UnsupportedTexAddress,
-        ) => unsupported_recipient(context),
-        other => ClassifiedError::classify_proposing(context, other),
-    }
 }

@@ -189,6 +189,11 @@ fn any_other_proposal_error_is_still_an_invalid_proposal() {
 
 /// The three refusals `zcash_client_backend` raises for a post-quantum receiver are each their
 /// own kind, with a constant message that carries neither the amount nor the version.
+///
+/// `PqReceiverRequiresV7` is not reached from any SDK path today: upstream raises it only once
+/// NU8 is active and a proposal is pinned to a version other than 7, and the SDK never pins one.
+/// Before NU8 the input selector refuses the address instead, which proposing classifies as
+/// `NoSupportedReceivers` too (see `pool_selection::tests` and `send_max::tests`).
 #[test]
 fn a_post_quantum_refusal_is_classified_and_redacted() {
     let dust = ProposalError::PqPaymentBelowDustThreshold {

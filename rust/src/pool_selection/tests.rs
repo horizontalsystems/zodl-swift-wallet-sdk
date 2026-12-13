@@ -10,6 +10,7 @@ use std::ffi::CString;
 use std::ptr;
 
 use transparent::bundle::{OutPoint, TxOut};
+use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::{
     data_api::{
         Account as _, WalletRead, WalletWrite,
@@ -183,6 +184,20 @@ fn sapling_recipient(st: &TestWallet) -> ZcashAddress {
         .to_diversifiable_full_viewing_key()
         .default_address();
     Address::from(address).to_zcash_address(st.network())
+}
+
+/// A revision 2 unified address whose only receiver is a post-quantum P2SH receiver (ZIP 273),
+/// decoded from its encoding as the FFI decodes a recipient.
+fn post_quantum_only_recipient(st: &TestWallet) -> ZcashAddress {
+    let ua = unified::Address::try_from_items(
+        unified::Revision::R2,
+        vec![unified::Uitem::Data(unified::Receiver::PqP2sh(
+            unified::PqP2shReceiver::from_parts(unified::PqScheme::BONSAI, [0x5A; 32]),
+        ))],
+    )
+    .expect("a post-quantum P2SH receiver alone is valid at revision 2");
+    let encoded = ua.encode(&st.network().network_type());
+    recipient(&encoded, CONTEXT).expect("the address decodes")
 }
 
 /// A transfer of `value` to `recipient` under `spend_policy`, as the FFI proposes it for an
@@ -365,6 +380,39 @@ fn a_transfer_beyond_the_chosen_pool_is_insufficient_funds() {
     assert_eq!(e.kind(), ErrorKind::InsufficientFunds);
     let Shortfall { available, .. } = e.amounts().expect("a shortfall");
     assert_eq!(available.into_u64(), SAPLING_NOTES.iter().sum::<u64>());
+}
+
+/// Before NU8 a post-quantum receiver cannot be paid, so a transfer to a unified address with no
+/// other receiver is refused as having no receiver this wallet can pay, as the send-max is,
+/// whichever funds it spends: every pool (`zcashlc_propose_transfer` and
+/// `zcashlc_propose_transfer_from_uri`), chosen pools (`zcashlc_propose_transfer_from_pools`) or
+/// transparent funds (`zcashlc_propose_transparent_transfer`). The wallet can pay from each.
+#[test]
+fn a_transfer_to_a_post_quantum_only_address_is_unsupported_before_nu8() {
+    let (mut st, _) = transparent_wallet();
+    let recipient = post_quantum_only_recipient(&st);
+    let encoded = recipient.encode();
+    let policies = [
+        ("every pool", SpendPolicy::default()),
+        (
+            "Orchard",
+            shielded_spend_policy(shielded_pools(ORCHARD, CONTEXT).unwrap()),
+        ),
+        ("transparent funds", transparent_spend_policy()),
+    ];
+
+    for (funds, spend_policy) in policies {
+        let e = propose(
+            &mut st,
+            transfer(recipient.clone(), SMALL_PAYMENT, spend_policy),
+        )
+        .expect_err("a post-quantum receiver cannot be paid before NU8");
+
+        assert_eq!(e.kind(), ErrorKind::NoSupportedReceivers, "{funds}");
+        let rendered = e.to_string();
+        assert_eq!(rendered, format!("{CONTEXT}: {}", e.message()), "{funds}");
+        assert!(!rendered.contains(&encoded), "{funds}: {rendered}");
+    }
 }
 
 // Send-max

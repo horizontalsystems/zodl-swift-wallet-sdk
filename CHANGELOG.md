@@ -172,13 +172,27 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
-- A send, or a send-max, to a unified address whose only receiver is post-quantum transparent now
-  proposes a version 7 transaction once NU8 is active, where the send-max was refused. Before NU8 the
-  proposal fails with `RedactedRustError.kind` `.noSupportedReceivers`, as for any address with no
-  receiver the wallet can pay. An amount below the smallest a post-quantum output may carry fails
-  with kind `.invalidAmount`. Creating a PCZT (Keystone, Ledger) for such a payment still fails
-  with `ZcashError.rustCreatePCZTFromProposal`, now with a redacted message, and with kind
-  `.noSupportedReceivers` where the call reports a kind. No edit is needed at a call site.
+- A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
+  is proposed as a version 7 transaction once NU8 is active, where it was refused. Before NU8 a
+  payment of more than zero zatoshis to it is refused as one to an address with no receiver the
+  wallet can pay: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
+  variant throw `ZcashError.rustProposeTransfer`,
+  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
+  `ZcashError.rustProposeTransferFromPools`,
+  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
+  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  and its `sizeBound:` variant throw `ZcashError.rustProposeTransferFromURI`, each with
+  `RedactedRustError.kind` `.noSupportedReceivers`. `proposeTransfer` and
+  `proposefulfillingPaymentURI` reported `.noteSelectionFailed`, so a `catch` that matched it for
+  such an address must match `.noSupportedReceivers` instead.
+  `proposeSendMax(accountUUID:recipient:memo:mode:)`, its `sizeBound:` variant and
+  `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` throw
+  `ZcashError.rustProposalUnsupportedAddress` before NU8, as before; that case carries no kind.
+  Once NU8 is active, an amount below the smallest a post-quantum output may carry fails with
+  kind `.invalidAmount`, in the same cases as above and in `ZcashError.rustProposeSendMaxTransfer`
+  or `ZcashError.rustProposeSendMaxFromPools` for a send-max. Creating a PCZT (Keystone, Ledger)
+  for such a payment still fails with `ZcashError.rustCreatePCZTFromProposal`, now with a redacted
+  message; that case carries the message only, not a kind.
 - `Synchronizer.proveMigrationTransactions(accountUUID:_:maxProofs:)` no longer throws
   `ZcashError.rustMigrationProveTransactions` before the wallet's first scan: it leaves the preparation
   for a later call. While the scan is behind the chain tip, it proves a preparation only once the scan
@@ -318,7 +332,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
   `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these methods
-  fails at note selection as before, because the wallet cannot build a post-quantum output yet.
+  fails with kind `.noSupportedReceivers` before NU8, where it failed with kind
+  `.noteSelectionFailed`, and is proposed as a version 7 transaction once NU8 is active.
 - From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
   one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw
   `ZcashError.rustCreateToAddress` with kind `.builderFailed`, and

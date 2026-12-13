@@ -163,16 +163,23 @@ holds a `0x04` item, or with a UFVK whose P2SH viewing key item (ZIP 48) holds t
 twice, fails its first open: `prepare(with:walletBirthday:name:keySource:)` throws
 `ZcashError.rustInitDataDb`, so handle that error rather than treat the wallet as prepared.
 
-## A zero-valued payment to a post-quantum-only unified address fails as an invalid payment request
+## A payment to a post-quantum-only unified address fails with new kinds
 
 A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
-transparent-only. A payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`, before
-any note is selected, where it failed with kind `.noteSelectionFailed`. A payment of any other
-amount to such an address, through `proposeTransfer(accountUUID:recipient:amount:memo:)` or the
-other methods named below, still fails with kind `.noteSelectionFailed`.
+transparent-only. Through `proposeTransfer(accountUUID:recipient:amount:memo:)` and the other
+methods named below, a payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`,
+before any note is selected, and before NU8 a payment of any other amount fails with kind
+`.noSupportedReceivers`, as one to any address with no receiver the wallet can pay. Both failed
+with kind `.noteSelectionFailed`. Once NU8 is active, a payment of any other amount is proposed as
+a version 7 transaction, and an amount below the smallest a post-quantum output may carry fails
+with kind `.invalidAmount`.
+
 `proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant still throw
-`ZcashError.rustProposalUnsupportedAddress` for such an address, as before, and so does
-`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`.
+`ZcashError.rustProposalUnsupportedAddress` for such an address before NU8, as before, and so does
+`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`. Once NU8 is active they
+propose a version 7 transaction, and a balance below the smallest a post-quantum output may carry
+fails with kind `.invalidAmount` in `ZcashError.rustProposeSendMaxTransfer` (or
+`ZcashError.rustProposeSendMaxFromPools`).
 
 Before:
 
@@ -181,7 +188,7 @@ do {
     let proposal = try await synchronizer.proposeTransfer(
         accountUUID: account,
         recipient: recipient,
-        amount: Zatoshi(0),
+        amount: amount,
         memo: nil
     )
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .noteSelectionFailed {
@@ -196,16 +203,19 @@ do {
     let proposal = try await synchronizer.proposeTransfer(
         accountUUID: account,
         recipient: recipient,
-        amount: Zatoshi(0),
+        amount: amount,
         memo: nil
     )
-} catch ZcashError.rustProposeTransfer(let report) where report.kind == .noteSelectionFailed {
+} catch ZcashError.rustProposeTransfer(let report) where report.kind == .noSupportedReceivers {
     showRecipientNotSupported()
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidPaymentRequest {
     showZeroAmountNotAllowed()
+} catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidAmount {
+    showAmountTooSmallForRecipient()
 }
 ```
 
+`proposeTransfer(accountUUID:recipient:amount:memo:sizeBound:)` (`ZcashError.rustProposeTransfer`),
 `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
 (`ZcashError.rustProposeTransferFromPools`),
 `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
