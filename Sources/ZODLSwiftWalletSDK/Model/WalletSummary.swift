@@ -54,7 +54,7 @@ public struct AccountBalance: Equatable {
     /// yet. A Quantum Safe move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
     /// the moved value never leaves the account's total. It comes from the same snapshot as the other
-    /// pools.
+    /// pools. Currently always zero: librustzcash cannot yet report post-quantum balances.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
     /// The account's transparent balance. It never includes post-quantum transparent funds, which

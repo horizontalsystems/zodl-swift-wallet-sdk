@@ -10,10 +10,11 @@ import XCTest
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 /// The draft Quantum Safe API reports not supported until librustzcash can give the account's
-/// post-quantum address and the move: availability is `.notSupported` and
-/// the address, propose and submit calls throw `ZcashError.quantumSafeNotSupported`. Movable
-/// funds is real and is covered by `QuantumSafeMovableFundsTests`. Checked on both shipped synchronizers, on the closure and
-/// Combine adapters over a real synchronizer, and on the protocol defaults.
+/// post-quantum address and the move: availability is `.notSupported` and the address, move fee,
+/// receiver provisioning, propose and submit calls throw `ZcashError.quantumSafeNotSupported`.
+/// Movable funds is real and is covered by `QuantumSafeMovableFundsTests`. Checked on both shipped
+/// synchronizers, on the closure and Combine adapters over a real synchronizer, and on the protocol
+/// defaults.
 final class QuantumSafeDraftAPITests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
     private let sources: Set<QuantumSafeMoveSource> = [
@@ -206,6 +207,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let synchronizer = SynchronizerUsingDefaults()
         await assertReportsNotSupported(synchronizer)
         await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
+        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeConditions(accountUUID: self.accountUUID) }
     }
 
     // MARK: - Helpers

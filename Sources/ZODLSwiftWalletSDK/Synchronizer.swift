@@ -354,8 +354,8 @@ public protocol Synchronizer: AnyObject {
     /// the account's post-quantum address and build the move, so it can stay `.notSupported` while every
     /// condition here holds.
     ///
-    /// Throws for an account the wallet does not know and when the wallet cannot be read. Before the wallet
-    /// has scanned, `isUpgradeActive` is `false`.
+    /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
+    /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.
     ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)
@@ -393,7 +393,7 @@ public protocol Synchronizer: AnyObject {
     /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
     /// not know, is thrown as it is rather than reported as not supported.
     ///
-    /// Every source is listed, including one so small that moving it on its own would deliver nothing after
+    /// Every source with a non-zero spendable value is listed, including one so small that moving it on its own would deliver nothing after
     /// the network fee. A caller that wants to leave such sources out applies its own threshold, using
     /// `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
     ///
@@ -404,8 +404,15 @@ public protocol Synchronizer: AnyObject {
     /// Returns the network fee that `proposeQuantumSafeMove(accountUUID:sources:)` would charge for the same
     /// `sources`, without building a proposal.
     ///
-    /// The fee does not depend on the amounts, so it can be read for amounts below the fee itself, for
-    /// example to decide whether a source is worth moving.
+    /// The fee depends on what librustzcash's coin selection would spend for these sources: how many notes
+    /// and transparent coins, and whether and where the move leaves change. It can therefore differ between
+    /// amounts from the same pool. `.max` and `.transparent` price moving all of that source, while
+    /// `.amount(_:)` prices only the notes that amount needs, plus change. Price exactly the sources you
+    /// will show or propose, and again when the amounts change.
+    ///
+    /// Unlike `proposeQuantumSafeMove(accountUUID:sources:)`, this answers even for amounts below the fee,
+    /// so it can tell whether a source is worth moving, for example by comparing a pool's spendable value
+    /// with the fee of `.shielded(pool, .max)`.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
     /// librustzcash cannot yet price a move for chosen sources.
@@ -423,9 +430,11 @@ public protocol Synchronizer: AnyObject {
     ///
     /// Only the holder of the seed can derive these receivers: none can be derived from public data, so
     /// the wallet cannot make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards.
-    /// The seed is used for the derivation only and is never logged.
+    /// The seed must be the one the account was derived from. It is used for the derivation only and is
+    /// never logged. Calling this again is harmless: it stores only the receivers the wallet does not have
+    /// yet.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), because librustzcash cannot
+    /// This is a stand-in today. It currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), because librustzcash cannot
     /// yet store post-quantum receivers.
     ///
     /// - Parameter accountUUID: the account to provision.

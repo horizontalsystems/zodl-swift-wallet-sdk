@@ -2,12 +2,13 @@
 
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
-The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
-`quantumSafeMovableFunds(accountUUID:)`,
-`proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (again with a
-completion or a publisher on the closure and Combine protocols). Their default implementations, which
-throw or report not supported, are in that group too, so a conformer declared in a file that imports
-the SDK plainly no longer conforms.
+The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`,
+`quantumSafeConditions(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
+`quantumSafeMovableFunds(accountUUID:)`, `quantumSafeMoveFee(accountUUID:sources:)`,
+`provisionQuantumSafeReceivers(accountUUID:seed:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+`submitQuantumSafeMove(_:spendingKey:)` (again with a completion or a publisher on the closure and
+Combine protocols). Their default implementations, which throw or report not supported, are in that
+group too, so a conformer declared in a file that imports the SDK plainly no longer conforms.
 
 Before:
 
@@ -54,17 +55,20 @@ Public API throws two of them:
 
 Only `@_spi(QuantumSafe)` members throw the other two:
 
-- `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` throws it when
-  the wallet cannot read the account's Quantum Safe conditions, for example for an account it does
-  not know.
+- `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` and
+  `quantumSafeConditions(accountUUID:)` throw it when the wallet cannot read the account's Quantum
+  Safe conditions, for example for an account it does not know.
 - `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeAddress(accountUUID:)`,
-  `proposeQuantumSafeMove(accountUUID:sources:)` and
-  `submitQuantumSafeMove(_:spendingKey:)` throw it for every account, because the librustzcash
-  revision the SDK builds against cannot yet give an account's post-quantum address or build the move. `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for
-  an account not derived from the wallet's seed and on mainnet, which do not change, and before NU8 is
-  active, including before the wallet knows the chain tip, which passes. Otherwise it returns the
-  account's movable funds. `quantumSafeAvailability(accountUUID:)` throws neither case: it reports
-  `.notSupported`.
+  `quantumSafeMoveFee(accountUUID:sources:)`, `provisionQuantumSafeReceivers(accountUUID:seed:)`,
+  `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` throw it
+  for every account, because the librustzcash revision the SDK builds against cannot yet give an
+  account's post-quantum address, price or build the move, or store post-quantum receivers. The
+  protocol default of `quantumSafeConditions(accountUUID:)` throws it too, although the SDK's
+  synchronizers read the conditions. `quantumSafeMovableFunds(accountUUID:)` throws it only where no
+  move can happen: for an account not derived from the wallet's seed and on mainnet, which do not
+  change, and before NU8 is active, including before the wallet knows the chain tip, which passes.
+  Otherwise it returns the account's movable funds. `quantumSafeAvailability(accountUUID:)` throws
+  neither case: it reports `.notSupported`.
 
 The payload of `rustZip317Fee` describes the failure and never contains a key or a seed.
 Cases the rust layer reports itself keep their own codes: an insufficient balance is still
