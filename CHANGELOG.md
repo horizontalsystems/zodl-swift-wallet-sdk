@@ -70,12 +70,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
     reported only by `quantumSafeBalance(accountUUID:)`, never in `AccountBalance.unshielded`, and
     shielding never spends them.
-- `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
-  wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
-  pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's
-  output or change have no pool entry. The payment amount is derived from the balance identity
-  (inputs minus fee minus change), with an input re-spending an earlier step's payment valued at
-  that payment's amount in the earlier step's ZIP 321 request.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
   sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a
