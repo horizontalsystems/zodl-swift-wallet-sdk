@@ -72,16 +72,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
   - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
-    `transparent == nil`. It throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no
-    move can ever happen: an account not derived from the wallet's seed (Ledger, Keystone, view-only),
-    mainnet, or before NU8. A failure to read the wallet is thrown as it is. Once librustzcash can price
-    a move, a source too small to deliver anything after the network fee will be left out.
+    `transparent == nil`. The transparent value is what shielding could spend now, under the
+    confirmations `proposeShielding` requires, so it can be below `AccountBalance.unshielded`, which
+    counts outputs at any confirmation depth. It throws the new `ZcashError.quantumSafeNotSupported`
+    (`ZQSAFE0001`) where no move can happen: an account not derived from the wallet's seed (Ledger,
+    Keystone, view-only) and mainnet, which do not change, and before NU8, which passes; until the
+    wallet knows the chain tip, for example before its first sync, every account counts as before NU8.
+    A failure to read the wallet is thrown as it is. Once librustzcash can price a move, a source too
+    small to deliver anything after the network fee will be left out.
   - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
     `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
     (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
     `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
-  - A conformer that does not implement these members inherits defaults with the same behaviour.
+  - A conformer that does not implement these members inherits defaults that report not supported:
+    `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw
+    `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), `quantumSafeMovableFunds(accountUUID:)`
+    included, although the SDK's synchronizers return movable funds.
   - Once supported, a move is a single transaction from the chosen pools to the account's post-quantum
     address. Its total is the sum of the chosen amounts (all spendable for `.max`) and it pays its network
     fee out of that total. Which pool each zatoshi comes from, whether the transparent funds move in full

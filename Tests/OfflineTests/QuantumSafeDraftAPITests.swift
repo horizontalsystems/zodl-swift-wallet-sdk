@@ -188,8 +188,12 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
     // MARK: - Protocol defaults
 
+    /// The shipped synchronizers report movable funds, but the protocol default still throws, so a conformer
+    /// that implements none of the API reports none of it as supported.
     func testAConformerThatImplementsNoneOfItInheritsNotSupported() async {
-        await assertReportsNotSupported(SynchronizerUsingDefaults())
+        let synchronizer = SynchronizerUsingDefaults()
+        await assertReportsNotSupported(synchronizer)
+        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
     }
 
     // MARK: - Helpers

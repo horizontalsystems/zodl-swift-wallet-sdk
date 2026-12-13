@@ -464,15 +464,21 @@ public protocol Synchronizer: AnyObject {
 
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
-    /// A shielded pool is listed with its spendable value, and the transparent funds with their
-    /// spendable value; a source with nothing spendable is left out, so an account with nothing to move
-    /// gets no pools and `transparent == nil`. Value that is pending or locked is not spendable and is
-    /// not listed. The funds are read from the wallet's balances, so the answer is as current as they are.
+    /// A shielded pool is listed with its spendable value, and the transparent funds with the value that
+    /// shielding could spend now, under the confirmations
+    /// `proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` requires. A source whose
+    /// value is zero is left out, so an account with nothing to move gets no pools and `transparent == nil`.
+    /// Value that is pending or locked, and transparent outputs without those confirmations, are not
+    /// spendable and are not listed: the transparent value can be below `AccountBalance.unshielded`, which
+    /// counts outputs at any confirmation depth. The funds are read from the wallet, so the answer is as
+    /// current as its balances.
     ///
-    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can ever happen: for an
-    /// account that is not derived from the wallet's seed (a Ledger, Keystone or view-only account),
-    /// on mainnet, or before NU8 is active. A failure to read the wallet, such as an account it does not
-    /// know, is thrown as it is rather than reported as not supported.
+    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: for an account
+    /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account) and on mainnet,
+    /// which do not change, and before NU8 is active at the block after the chain tip, which passes. The
+    /// wallet judges NU8 only once it knows the chain tip, so until then, for example before its first
+    /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
+    /// not know, is thrown as it is rather than reported as not supported.
     ///
     /// Currently every source is listed, including one so small that moving it on its own would deliver
     /// nothing after the network fee. Once librustzcash can price a move for a selection without a

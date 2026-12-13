@@ -80,11 +80,13 @@ public struct QuantumSafeMoveProposal: Equatable, Sendable {
 /// The funds a Quantum Safe move can take, by source.
 @_spi(QuantumSafe)
 public struct QuantumSafeMovableFunds: Equatable, Sendable {
-    /// The spendable value of each shielded pool whose funds can be moved. A pool is absent when it
-    /// holds nothing that can be moved.
+    /// The spendable value of each shielded pool whose funds can be moved. A pool is absent when its
+    /// spendable value is zero.
     public let shieldedPools: [ShieldedPool: Zatoshi]
-    /// The transparent value a move takes in full, or `nil` when the transparent funds are too small
-    /// to move.
+    /// The spendable value of the account's transparent funds (never its post-quantum transparent funds):
+    /// the outputs that shielding could spend now, under the confirmations `proposeShielding` requires.
+    /// `nil` when that value is zero. How much of it a move takes is decided by librustzcash's coin
+    /// selection when the move is proposed, and `QuantumSafeMoveProposal.amountsBySource` reports it.
     public let transparent: Zatoshi?
 
     public init(shieldedPools: [ShieldedPool: Zatoshi], transparent: Zatoshi?) {
@@ -94,21 +96,22 @@ public struct QuantumSafeMovableFunds: Equatable, Sendable {
 }
 
 extension QuantumSafeMovableFunds {
-    /// The funds of `balance` a move can take: each shielded pool's spendable value and the transparent
-    /// value, each only when it is not zero. Value that is pending, change awaiting confirmation or
-    /// locked is not spendable and so is not movable. A missing balance holds nothing.
-    static func spendable(in balance: AccountBalance?) -> QuantumSafeMovableFunds {
-        guard let balance else {
-            return QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
-        }
+    /// The funds a move can take: each shielded pool's spendable value in `balance`, and `transparent`,
+    /// each only when it is not zero. Shielded value that is pending, change awaiting confirmation or
+    /// locked is not spendable and so is not movable. A missing balance holds no shielded funds.
+    ///
+    /// `transparent` is the account's spendable transparent value, as `getVerifiedTransparentBalance`
+    /// reads it under the shielding confirmations policy. It is not taken from `balance`, because
+    /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth.
+    static func spendable(in balance: AccountBalance?, transparent: Zatoshi) -> QuantumSafeMovableFunds {
         let pools: [ShieldedPool: Zatoshi] = [
-            .sapling: balance.saplingBalance.spendableValue,
-            .orchard: balance.orchardBalance.spendableValue,
-            .ironwood: balance.ironwoodBalance.spendableValue
+            .sapling: balance?.saplingBalance.spendableValue ?? .zero,
+            .orchard: balance?.orchardBalance.spendableValue ?? .zero,
+            .ironwood: balance?.ironwoodBalance.spendableValue ?? .zero
         ]
         return QuantumSafeMovableFunds(
             shieldedPools: pools.filter { $0.value > .zero },
-            transparent: balance.unshielded > .zero ? balance.unshielded : nil
+            transparent: transparent > .zero ? transparent : nil
         )
     }
 }

@@ -29,19 +29,25 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         )
     }
 
+    /// The account's transparent outputs at any confirmation depth, as `AccountBalance.unshielded` reports them.
+    private let totalTransparent: Int64 = 300_000
+
+    /// The part of `totalTransparent` that the wallet's shielding confirmations policy lets it spend.
+    private let verifiedTransparent: Int64 = 200_000
+
     private var balance: AccountBalance {
         AccountBalance(
             saplingBalance: poolBalance(500_000, pending: 9),
             orchardBalance: .zero,
             ironwoodBalance: poolBalance(700_000),
-            unshielded: Zatoshi(300_000)
+            unshielded: Zatoshi(totalTransparent)
         )
     }
 
     private var expectedFunds: QuantumSafeMovableFunds {
         QuantumSafeMovableFunds(
             shieldedPools: [.sapling: Zatoshi(500_000), .ironwood: Zatoshi(700_000)],
-            transparent: Zatoshi(300_000)
+            transparent: Zatoshi(verifiedTransparent)
         )
     }
 
@@ -58,17 +64,17 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         )
     }
 
-    // MARK: - spendable(in:)
+    // MARK: - spendable(in:transparent:)
 
     func testEveryNonZeroSpendablePoolIsListedWithItsSpendableValue() {
         let all = AccountBalance(
             saplingBalance: poolBalance(1, pending: 50),
             orchardBalance: poolBalance(2, pending: 50),
             ironwoodBalance: poolBalance(3, pending: 50),
-            unshielded: Zatoshi(4)
+            unshielded: Zatoshi(40)
         )
         XCTAssertEqual(
-            QuantumSafeMovableFunds.spendable(in: all),
+            QuantumSafeMovableFunds.spendable(in: all, transparent: Zatoshi(4)),
             QuantumSafeMovableFunds(
                 shieldedPools: [.sapling: Zatoshi(1), .orchard: Zatoshi(2), .ironwood: Zatoshi(3)],
                 transparent: Zatoshi(4)
@@ -83,21 +89,35 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
             unshielded: .zero
         )
         XCTAssertEqual(
-            QuantumSafeMovableFunds.spendable(in: pending),
+            QuantumSafeMovableFunds.spendable(in: pending, transparent: .zero),
             QuantumSafeMovableFunds(shieldedPools: [.orchard: Zatoshi(2)], transparent: nil)
         )
     }
 
-    func testNoBalanceHasNothingToMove() {
+    /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth, so the transparent
+    /// value is the one given, which the shielding confirmations policy lets the wallet spend.
+    func testTheTransparentValueIsTheSpendableOneNotTheBalancesTotal() {
         XCTAssertEqual(
-            QuantumSafeMovableFunds.spendable(in: nil),
+            QuantumSafeMovableFunds.spendable(in: balance, transparent: Zatoshi(verifiedTransparent)).transparent,
+            Zatoshi(verifiedTransparent)
+        )
+        XCTAssertNil(QuantumSafeMovableFunds.spendable(in: balance, transparent: .zero).transparent)
+    }
+
+    func testNoBalanceHasNoShieldedFundsToMove() {
+        XCTAssertEqual(
+            QuantumSafeMovableFunds.spendable(in: nil, transparent: .zero),
             QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
+        )
+        XCTAssertEqual(
+            QuantumSafeMovableFunds.spendable(in: nil, transparent: Zatoshi(5)),
+            QuantumSafeMovableFunds(shieldedPools: [:], transparent: Zatoshi(5))
         )
     }
 
     func testAZeroBalanceHasNothingToMove() {
         XCTAssertEqual(
-            QuantumSafeMovableFunds.spendable(in: .zero),
+            QuantumSafeMovableFunds.spendable(in: .zero, transparent: .zero),
             QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
         )
     }
@@ -115,22 +135,27 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         }
     }
 
+    /// The transparent value is what the shielding confirmations policy lets the wallet spend, not
+    /// `AccountBalance.unshielded`, which counts outputs at any confirmation depth.
     func testSDKSynchronizerReportsTheSpendableFundsWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance])
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
 
         XCTAssertEqual(funds, expectedFunds)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
     }
 
     func testSDKSynchronizerReportsNothingForAnAccountWithoutABalance() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([:])
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = 0
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
@@ -157,6 +182,17 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
     }
 
+    func testSDKSynchronizerPropagatesATransparentBalanceReadFailure() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        let failure = ZcashError.rustGetVerifiedTransparentBalance(accountUUID, "database failure")
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance])
+        backend.getVerifiedTransparentBalanceAccountUUIDThrowableError = failure
+        let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
+
+        await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
+    }
+
     // MARK: - SlipstreamSynchronizer
 
     func testSlipstreamSynchronizerThrowsNotSupportedWhenAnyConditionFails() async throws {
@@ -169,15 +205,29 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         }
     }
 
+    /// As on `SDKSynchronizer`, the transparent value is the one the shielding confirmations policy lets the
+    /// wallet spend.
     func testSlipstreamSynchronizerReportsTheSpendableFundsWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
 
         XCTAssertEqual(funds, expectedFunds)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
+    }
+
+    func testSlipstreamSynchronizerPropagatesATransparentBalanceReadFailure() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        let failure = ZcashError.rustGetVerifiedTransparentBalance(accountUUID, "database failure")
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getVerifiedTransparentBalanceAccountUUIDThrowableError = failure
+        let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
+
+        await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
     }
 
     func testSlipstreamSynchronizerPropagatesAConditionsFailure() async throws {
