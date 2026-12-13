@@ -92,3 +92,23 @@ public struct QuantumSafeMovableFunds: Equatable, Sendable {
         self.transparent = transparent
     }
 }
+
+extension QuantumSafeMovableFunds {
+    /// The funds of `balance` a move can take: each shielded pool's spendable value and the transparent
+    /// value, each only when it is not zero. Value that is pending, change awaiting confirmation or
+    /// locked is not spendable and so is not movable. A missing balance holds nothing.
+    static func spendable(in balance: AccountBalance?) -> QuantumSafeMovableFunds {
+        guard let balance else {
+            return QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
+        }
+        let pools: [ShieldedPool: Zatoshi] = [
+            .sapling: balance.saplingBalance.spendableValue,
+            .orchard: balance.orchardBalance.spendableValue,
+            .ironwood: balance.ironwoodBalance.spendableValue
+        ]
+        return QuantumSafeMovableFunds(
+            shieldedPools: pools.filter { $0.value > .zero },
+            transparent: balance.unshielded > .zero ? balance.unshielded : nil
+        )
+    }
+}

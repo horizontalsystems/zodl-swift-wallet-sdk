@@ -58,8 +58,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults that throw instead of proposing.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Every call currently reports not supported,
-  because the librustzcash revision the SDK builds against does not ship the post-quantum wallet layer yet:
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address, the post-quantum
+  balance and the move currently report not supported, because librustzcash cannot yet give an account's
+  post-quantum address or post-quantum balance, or build the move. Movable funds works now:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
@@ -69,15 +70,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the SDK can build the move. It currently returns `.notSupported` even when the three conditions hold,
     because librustzcash cannot give the account's post-quantum address or build the move yet. For an
     account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
+  - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
+    transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
+    `transparent == nil`. It throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no
+    move can ever happen: an account not derived from the wallet's seed (Ledger, Keystone, view-only),
+    mainnet, or before NU8. A failure to read the wallet is thrown as it is. Once librustzcash can price
+    a move, a source too small to deliver anything after the network fee will be left out.
   - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
-    `quantumSafeMovableFunds(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
-    `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of
-    `TransactionSubmitResult` as `createProposedTransactions`) throw the new
-    `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+    `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
+    (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
+    `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults with the same behaviour.
-  - Once supported, a move is a single transaction that pays its network fee out of the moved
-    total and makes the moved amount public on the blockchain. Post-quantum transparent funds are
+  - Once supported, a move is a single transaction from the chosen pools to the account's post-quantum
+    address. Its total is the sum of the chosen amounts (all spendable for `.max`) and it pays its network
+    fee out of that total. Which pool each zatoshi comes from, whether the transparent funds move in full
+    and where change goes are decided by librustzcash's coin selection, and
+    `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
+    asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
     reported only by `quantumSafeBalance(accountUUID:)`, never in `AccountBalance.unshielded`, and
     shielding never spends them.
 - `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the

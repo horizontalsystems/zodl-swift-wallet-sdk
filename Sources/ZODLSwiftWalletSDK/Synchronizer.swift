@@ -438,8 +438,8 @@ public protocol Synchronizer: AnyObject {
 
     /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
-    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
+    /// librustzcash cannot yet give the account's post-quantum address from the wallet.
     ///
     /// - Parameter accountUUID: the account whose address to return.
     @_spi(QuantumSafe)
@@ -455,8 +455,8 @@ public protocol Synchronizer: AnyObject {
     /// from. The moved value therefore never leaves the account's total, provided this balance is
     /// read after the `SynchronizerState` whose `accountsBalances` it is added to.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
-    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
+    /// librustzcash cannot yet report the post-quantum balance apart from the transparent one.
     ///
     /// - Parameter accountUUID: the account whose balance to return.
     @_spi(QuantumSafe)
@@ -464,12 +464,19 @@ public protocol Synchronizer: AnyObject {
 
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
-    /// A shielded pool is listed with its spendable value, and the transparent funds with the value a
-    /// move takes in full. A source is left out when moving all of it on its own would not deliver,
-    /// after that move's network fee, more than the smallest amount a transaction output may carry.
+    /// A shielded pool is listed with its spendable value, and the transparent funds with their
+    /// spendable value; a source with nothing spendable is left out, so an account with nothing to move
+    /// gets no pools and `transparent == nil`. Value that is pending or locked is not spendable and is
+    /// not listed. The funds are read from the wallet's balances, so the answer is as current as they are.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
-    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can ever happen: for an
+    /// account that is not derived from the wallet's seed (a Ledger, Keystone or view-only account),
+    /// on mainnet, or before NU8 is active. A failure to read the wallet, such as an account it does not
+    /// know, is thrown as it is rather than reported as not supported.
+    ///
+    /// Currently every source is listed, including one so small that moving it on its own would deliver
+    /// nothing after the network fee. Once librustzcash can price a move for a selection without a
+    /// proposal, such sources will be left out.
     ///
     /// - Parameter accountUUID: the account whose movable funds to return.
     @_spi(QuantumSafe)
@@ -477,15 +484,21 @@ public protocol Synchronizer: AnyObject {
 
     /// Proposes moving funds from the chosen `sources` to the account's post-quantum transparent address.
     ///
-    /// The move is always a single transaction. `.amount(_:)` takes exactly that amount from its pool,
-    /// `.max` takes the pool's whole spendable value, and `.transparent` takes all of the account's
-    /// transparent funds, never its post-quantum transparent funds. The network fee is paid out of the
-    /// moved total, so `amountReceived` is the sum of `amountsBySource` less `networkFee`. Any change
-    /// returns to the Ironwood pool. The moved amount, and the address's balance and later payments,
-    /// are public on the blockchain.
+    /// The move is always a single transaction from the chosen pools to the account's post-quantum
+    /// transparent address, never from its post-quantum transparent funds. The total moved is the sum of
+    /// the chosen amounts: `.amount(_:)` asks for exactly that amount from its pool, `.max` for all of
+    /// the pool's spendable value, and `.transparent` for the account's transparent funds. The network
+    /// fee is paid out of that total, so `amountReceived` is the sum of `amountsBySource` less
+    /// `networkFee`.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, as the
-    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    /// The user chooses the pools and the total, and librustzcash's coin selection does the rest: which
+    /// pool each zatoshi comes from, whether the transparent funds move in full, and where change goes.
+    /// `amountsBySource` therefore reports what was actually taken from each source, which can differ
+    /// from the amounts asked for. The moved amount, and the address's balance and later payments, are
+    /// public on the blockchain.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
+    /// librustzcash cannot yet give the account's post-quantum address or build the move.
     ///
     /// - Parameter accountUUID: the account whose funds to move.
     /// - Parameter sources: where to take funds from, and how much of each.
@@ -501,8 +514,8 @@ public protocol Synchronizer: AnyObject {
     /// pending or failed move is handled like any other transaction: the transaction is created and
     /// stored in the wallet before this returns, and iterating the stream submits it to the network.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, as the
-    /// librustzcash revision this SDK builds against does not ship the post-quantum wallet layer yet.
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, because
+    /// librustzcash cannot yet give the account's post-quantum address or build the move.
     ///
     /// - Parameter proposal: the proposal the user confirmed.
     /// - Parameter spendingKey: the spending key of the account the proposal moves funds of.

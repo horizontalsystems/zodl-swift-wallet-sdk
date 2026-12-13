@@ -142,8 +142,9 @@ public enum ZcashTransaction {
         /// For such a transaction `value` is just the negated fee, so this is the amount to present
         /// to a user rather than the balance delta. When this is non-`nil`, present the transaction as
         /// a Quantum Safe move, ahead of what `poolCrossingValue` and `zip318Kind` report for it.
-        /// Currently always `nil`: the librustzcash revision this SDK builds against cannot build a
-        /// Quantum Safe move yet.
+        /// Currently always `nil`: librustzcash cannot yet report which transactions move funds to an
+        /// account's post-quantum address.
+        // UPSTREAM(lrz): report moves to the account's post-quantum address
         @_spi(QuantumSafe)
         public var quantumSafeMoveValue: Zatoshi? { nil }
     }
