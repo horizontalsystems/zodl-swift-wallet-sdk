@@ -8,6 +8,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_propose_send_max_transfer` to a unified address whose only receiver is post-quantum
+  transparent (typecode `0x04`) proposes a version 7 transaction once NU8 is active, where it
+  failed. `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools` and
+  `zcashlc_propose_transfer_from_uri` fail with kind `NoSupportedReceivers` for such an address
+  before NU8, and with kind `InvalidAmount` for an amount below the smallest a post-quantum
+  output may carry. `zcashlc_create_pczt_from_proposal` fails with kind `NoSupportedReceivers`
+  for a proposal that pays such an address, since a PCZT cannot carry the output; every other
+  failure keeps its message and has no kind.
 - `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
   through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
   `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and

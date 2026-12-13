@@ -156,6 +156,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- A send, or a send-max, to a unified address whose only receiver is post-quantum transparent now
+  proposes a version 7 transaction once NU8 is active, where the send-max was refused. Before NU8 the
+  proposal fails with `RedactedRustError.kind` `.noSupportedReceivers`, as for any address with no
+  receiver the wallet can pay. An amount below the smallest a post-quantum output may carry fails
+  with kind `.invalidAmount`. Creating a PCZT (Keystone, Ledger) for such a payment still fails
+  with `ZcashError.rustCreatePCZTFromProposal`, now with a redacted message, and with kind
+  `.noSupportedReceivers` where the call reports a kind. No edit is needed at a call site.
 - `Synchronizer.proveMigrationTransactions(accountUUID:_:maxProofs:)` no longer throws
   `ZcashError.rustMigrationProveTransactions` before the wallet's first scan: it leaves the preparation
   for a later call. While the scan is behind the chain tip, it proves a preparation only once the scan

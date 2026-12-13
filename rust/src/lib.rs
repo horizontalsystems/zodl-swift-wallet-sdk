@@ -43,6 +43,7 @@ use zcash_client_backend::{
         TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
+        error::{Error as WalletError, PcztError},
         scanning::ScanPriority,
         wallet::{
             self, SignerView, SpendingKeys, create_pczt_from_proposal,
@@ -132,6 +133,8 @@ mod ohttp_relay_sources;
 mod ohttp_state_files;
 mod ohttp_weights_v2;
 mod payment_uri;
+#[cfg(test)]
+mod pczt_pq_tests;
 mod pczt_txid;
 #[cfg(test)]
 mod pczt_validation_tests;
@@ -3765,6 +3768,25 @@ where
     )
 }
 
+/// The failure `zcashlc_create_pczt_from_proposal` reports for `e`, which
+/// `create_pczt_from_proposal` returned.
+///
+/// Only the refusal of a payment to a post-quantum receiver is classified, since a wallet can act
+/// on it (pay without a PCZT, or not at all). Every other failure keeps its message.
+fn pczt_creation_error<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
+    e: &WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,
+) -> anyhow::Error
+where
+    WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>: std::fmt::Display,
+{
+    // UPSTREAM(lrz): PCZT support for post-quantum receivers
+    if matches!(e, WalletError::Pczt(PcztError::PqReceiverNotSupported)) {
+        debug!("create_pczt_from_proposal failed: {e}");
+        return anyhow::Error::from(ClassifiedError::classify("create_pczt_from_proposal", e));
+    }
+    anyhow!("Error creating PCZT from single-step proposal: {}", e)
+}
+
 /// Creates a transaction from the given proposal.
 ///
 /// Returns the row index of the newly-created transaction in the `transactions` table
@@ -4033,7 +4055,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
-            .map_err(|e| anyhow!("Error creating PCZT from single-step proposal: {}", e))?;
+            .map_err(|e| pczt_creation_error(&e))?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {
                 anyhow!("Failed to serialize PCZT: {:?}", e)

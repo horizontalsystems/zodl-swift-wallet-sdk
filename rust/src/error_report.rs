@@ -24,11 +24,15 @@ use std::fmt;
 use std::os::raw::c_char;
 
 use tracing::debug;
-use zcash_client_backend::data_api::error::Error as WalletError;
+use zcash_client_backend::data_api::error::{Error as WalletError, PcztError};
 use zcash_client_backend::fees::ChangeError;
 use zcash_client_backend::proposal::ProposalError;
 use zcash_client_backend::zip321::{PaymentError, Zip321Error};
 use zcash_protocol::value::Zatoshis;
+
+/// The message of every [`ErrorKind::NoSupportedReceivers`] classification.
+const NO_SUPPORTED_RECEIVERS_MESSAGE: &str =
+    "the recipient address exposes no receiver this wallet can pay";
 
 /// Stable discriminants for the conditions a wallet is expected to render itself rather than
 /// show as an opaque error.
@@ -46,7 +50,8 @@ pub enum ErrorKind {
     /// The spendable balance does not cover the payment plus its fee. Amounts are reported
     /// alongside, not in the message.
     InsufficientFunds = 2,
-    /// The requested amount is negative or out of the representable range.
+    /// The requested amount is negative or out of the representable range, or is below the
+    /// smallest amount a post-quantum output may carry.
     InvalidAmount = 3,
     /// The recipient address could not be parsed, or is not one this wallet can pay.
     InvalidRecipient = 4,
@@ -193,12 +198,31 @@ impl ClassifiedError {
             ProposalError::Zip321(Zip321Error::TransparentMemo(_)) => {
                 Self::transparent_memo(context)
             }
+            // A post-quantum receiver is payable only by a version 7 transaction, so before NU8
+            // the address has no receiver this wallet can pay. The version is not reported.
+            ProposalError::PqReceiverRequiresV7(_) => Self::no_supported_receivers(context),
+            // The amount and the payment's index are the user's own payment, and stay out of the
+            // message.
+            ProposalError::PqPaymentBelowDustThreshold { .. } => Self::new(
+                context,
+                ErrorKind::InvalidAmount,
+                "the amount is below the smallest a post-quantum output may carry",
+            ),
             _ => Self::new(
                 context,
                 ErrorKind::ProposalInvalid,
                 "the transaction proposal was rejected as invalid",
             ),
         }
+    }
+
+    /// An [`ErrorKind::NoSupportedReceivers`] classification, however upstream reported it.
+    fn no_supported_receivers(context: &'static str) -> Self {
+        Self::new(
+            context,
+            ErrorKind::NoSupportedReceivers,
+            NO_SUPPORTED_RECEIVERS_MESSAGE,
+        )
     }
 
     /// An [`ErrorKind::TransparentMemo`] classification, however upstream reported it.
@@ -348,7 +372,12 @@ impl ClassifiedError {
             ),
             WalletError::NoSupportedReceivers(_) => (
                 ErrorKind::NoSupportedReceivers,
-                "the recipient address exposes no receiver this wallet can pay",
+                NO_SUPPORTED_RECEIVERS_MESSAGE,
+            ),
+            // A PCZT cannot carry a post-quantum output yet.
+            WalletError::Pczt(PcztError::PqReceiverNotSupported) => (
+                ErrorKind::NoSupportedReceivers,
+                NO_SUPPORTED_RECEIVERS_MESSAGE,
             ),
             WalletError::KeyNotAvailable(_) => (
                 ErrorKind::KeyNotAvailable,
@@ -370,9 +399,10 @@ impl ClassifiedError {
                 ErrorKind::ExpiryHeightInvalid,
                 "the requested expiry height conflicts with the canonical ZIP 318 crossing",
             ),
-            // Variants behind upstream feature gates (`AddressNotRecognized`, `Pczt`) and any
-            // variant added by a future release land here. A dependency bump can widen the
-            // enum without silently widening what this module is willing to print.
+            // Variants behind upstream feature gates (`AddressNotRecognized`, the rest of `Pczt`,
+            // which is `#[non_exhaustive]`) and any variant added by a future release land here.
+            // A dependency bump can widen the enum without silently widening what this module is
+            // willing to print.
             _ => (
                 ErrorKind::Unclassified,
                 "an unclassified wallet error occurred",

@@ -32,7 +32,6 @@ use zcash_client_backend::{
     fees::StandardFeeRule,
     proposal::Proposal,
 };
-use zcash_keys::address::{Address, TransparentReceiver};
 use zcash_protocol::{ShieldedPool, consensus::Parameters, memo::MemoBytes};
 
 use crate::error_report::{ClassifiedError, ErrorKind};
@@ -94,15 +93,6 @@ where
     <DbT as WalletRead>::Error: fmt::Display,
     P: Parameters + Clone,
 {
-    // Upstream's send-max proposal pays a unified address whose only receiver is post-quantum
-    // as a transparent recipient, but its transaction builder cannot build a post-quantum output
-    // yet, so such a send-max would pass review and fail only once its transaction is built.
-    // Refuse it here, as any other recipient with no receiver this wallet can pay is refused.
-    if is_post_quantum_only(params, &request.recipient) {
-        debug!("{context} failed: the recipient's only receiver is post-quantum");
-        return Err(unsupported_recipient(context));
-    }
-
     let proposal = propose_send_max_transfer::<_, _, _, std::convert::Infallible>(
         db,
         params,
@@ -133,19 +123,6 @@ where
     size_bound::enforce(&proposal, params, &request.size_bound, context)?;
 
     Ok(proposal)
-}
-
-/// Whether `recipient` is a unified address whose only receiver is a post-quantum P2SH receiver
-/// (ZIP 273): no Orchard or Sapling receiver, and no P2PKH or P2SH receiver. A recipient that does
-/// not decode for `params` is left for upstream to refuse.
-fn is_post_quantum_only<P: Parameters>(params: &P, recipient: &ZcashAddress) -> bool {
-    match Address::try_from_zcash_address(params, recipient.clone()) {
-        Ok(Address::Unified(ua)) => {
-            !(ua.has_orchard() || ua.has_sapling())
-                && matches!(ua.transparent(), Some(TransparentReceiver::PqP2sh(_)))
-        }
-        _ => false,
-    }
 }
 
 /// The refusal of a recipient that exposes no receiver this wallet can pay.
