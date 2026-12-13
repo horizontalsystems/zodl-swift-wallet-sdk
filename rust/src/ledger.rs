@@ -257,8 +257,10 @@ fn is_output_not_reviewable(violation: &LedgerViolation) -> bool {
 
 /// The kind of a pre-flight refusal. An app too old to sign only when updating the app would clear
 /// every violation (each is an age or an unreviewable-output violation, and one is an age
-/// violation); otherwise a refused user address, then an output the app version cannot review, then
-/// the spent account declared as its own sibling, and finally a transaction no app can sign.
+/// violation); otherwise a refused user address, then a zero-valued output to an address the
+/// account's keys open (no app version shows one, so an unreviewable output beside it cannot turn
+/// it into an update), then an output the app version cannot review, then the spent account
+/// declared as its own sibling, and finally a transaction no app can sign.
 fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
     let any = |matches: fn(&LedgerViolation) -> bool| violations.iter().any(matches);
     if any(is_app_age)
@@ -274,6 +276,13 @@ fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
         )
     }) {
         LedgerErrorKind::UserAddressRefused
+    } else if any(|v| {
+        matches!(
+            v,
+            LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed { .. })
+        )
+    }) {
+        LedgerErrorKind::TransactionNotSignable
     } else if any(is_output_not_reviewable) {
         LedgerErrorKind::OutputNotReviewable
     } else if any(|v| {

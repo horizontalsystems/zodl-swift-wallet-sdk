@@ -19,7 +19,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the 3.12.0 floor reviews such a memo.
 - `zcashlc_ledger_sign_session_new` refuses, as `TransactionNotSignable`, a transaction whose Orchard
   outputs exceed its Orchard spends under NU6.3 or later.
-- The `pczt_ledger` engine is pinned to `74bed96`, which knows Zcash app 3.12.0.
+- `zcashlc_ledger_sign_session_new` refuses, as `LedgerErrorKind` `8` (`TransactionNotSignable`),
+  a transaction with a zero-valued shielded output to an address the account's keys open, such as a
+  0 ZEC payment carrying a memo (`LimitViolation::ZeroValuedOutputNotReviewed`): the Zcash app from
+  3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
+  and before `OutputNotReviewable`, so an unreviewable output beside it never turns it into
+  `AppTooOld` or `OutputNotReviewable`.
+- The `pczt_ledger` engine is pinned to `e451875`, on the side branch
+  `feature/firmware-3.12.0-lrz-5cb957b`: `74bed96`, which knows Zcash app 3.12.0, plus the
+  zero-valued output refusal, built against this library's librustzcash `5cb957bc`. The pin moves to
+  the merged head of zodl-inc/pczt-ledger#34 once this library is on librustzcash `e7a3eb01`.
 
 - `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
   through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).

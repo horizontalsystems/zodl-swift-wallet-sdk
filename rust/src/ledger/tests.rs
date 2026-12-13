@@ -849,13 +849,15 @@ fn orchard_spend_pczt(wallet: &Wallet) -> Pczt {
 /// V5, a real Orchard spend paying one Orchard output to `recipient`, recoverable by the account's
 /// external outgoing viewing key, and transparent change to the account's internal address.
 fn orchard_spend_pczt_to(wallet: &Wallet, recipient: orchard::Address) -> Pczt {
-    orchard_spend_pczt_with_memo(wallet, recipient, MemoBytes::empty())
+    orchard_spend_pczt_with_memo(wallet, recipient, 100_000, MemoBytes::empty())
 }
 
-/// [`orchard_spend_pczt_to`], with `memo` on the Orchard output.
+/// [`orchard_spend_pczt_to`], paying `value` zatoshis with `memo` on the Orchard output, the rest
+/// less the 15,000 zatoshi fee going to transparent change.
 fn orchard_spend_pczt_with_memo(
     wallet: &Wallet,
     recipient: orchard::Address,
+    value: u64,
     memo: MemoBytes,
 ) -> Pczt {
     let fvk = wallet.ufvk.orchard().expect("orchard").clone();
@@ -880,12 +882,12 @@ fn orchard_spend_pczt_with_memo(
         .add_orchard_output::<zip317::FeeRule>(
             Some(fvk.to_ovk(Scope::External)),
             recipient,
-            Zatoshis::const_from_u64(100_000),
+            Zatoshis::const_from_u64(value),
             memo,
         )
         .expect("orchard output");
     builder
-        .add_transparent_output(&internal, Zatoshis::const_from_u64(885_000))
+        .add_transparent_output(&internal, Zatoshis::const_from_u64(985_000 - value))
         .expect("transparent change output");
     finish(
         builder
@@ -1296,7 +1298,7 @@ fn an_app_newer_than_3_12_0_signs_a_transfer_whose_memo_has_non_ascii_text() {
     let memo = MemoBytes::from_bytes("Café ☕\nthanks for lunch".as_bytes()).expect("memo fits");
     for version in [(3, 12, 0), (3, 12, 1), (3, 13, 0)] {
         let state = build_session(
-            orchard_spend_pczt_with_memo(&wallet, recipient, memo.clone()),
+            orchard_spend_pczt_with_memo(&wallet, recipient, 100_000, memo.clone()),
             wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
             &|address| wallet.lookup(address),
         )
@@ -1305,6 +1307,36 @@ fn an_app_newer_than_3_12_0_signs_a_transfer_whose_memo_has_non_ascii_text() {
 
         let (_, received) = run_ceremony(state, &wallet);
         assert!(received.contains(&0x57), "app {version:?}: the Orchard spend was signed");
+    }
+}
+
+/// A 0 ZEC payment with a memo to another wallet's address is refused before the device: an app from
+/// v3.11.1 treats every zero-valued output as a dummy and shows neither it nor its memo, so it
+/// would be signed unreviewed. No app version shows one, so it is not signable rather than too old.
+#[test]
+fn a_zero_valued_payment_with_a_memo_is_refused_before_the_device() {
+    let wallet = Wallet::new();
+    let other = UnifiedSpendingKey::from_seed(&v5_network(), &[2u8; 32], AccountId::ZERO)
+        .expect("a spending key derives")
+        .to_unified_full_viewing_key();
+    let recipient = other
+        .orchard()
+        .expect("orchard")
+        .address_at(0u32, Scope::External);
+    let memo = MemoBytes::from_bytes(b"=:b:bc1qdestination").expect("memo fits");
+    for version in [(3, 12, 0), (3, 12, 1)] {
+        let error = build_session(
+            orchard_spend_pczt_with_memo(&wallet, recipient, 0, memo.clone()),
+            wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
+            &|address| wallet.lookup(address),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("app {version:?} is offered a zero-valued payment"));
+        assert_eq!(error.kind(), LedgerErrorKind::TransactionNotSignable, "{version:?}");
+        assert!(
+            error.to_string().contains("does not show zero-valued outputs"),
+            "{version:?}: {error}"
+        );
     }
 }
 
@@ -1790,6 +1822,43 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
             }
         )]),
         LedgerErrorKind::TransactionNotSignable
+    );
+
+    // A zero-valued output to an address the account's keys open: no app version shows one, so it
+    // is not signable, alone or beside an output a newer app could review.
+    let zero_valued = || {
+        LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed {
+            section: Section::Ironwood,
+            index: 1,
+        })
+    };
+    assert_eq!(
+        kind(vec![zero_valued()]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::OutputExtensionUnsupported {
+                section: Section::Orchard,
+                index: 0,
+                tag: pczt_ledger::apdu::encode::OUTPUT_EXTENSION_USER_ADDRESS,
+                version: (3, 10, 0),
+            }),
+            zero_valued(),
+        ]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+    // A refused user address still comes first.
+    assert_eq!(
+        kind(vec![
+            zero_valued(),
+            LedgerViolation::Plan(PlanError::UserAddressRefused {
+                section: Section::Orchard,
+                index: 0,
+                reason: UserAddressRefusal::MissingPaidReceiver,
+            }),
+        ]),
+        LedgerErrorKind::UserAddressRefused
     );
 
     // The reason names the output and the rule, never the address.

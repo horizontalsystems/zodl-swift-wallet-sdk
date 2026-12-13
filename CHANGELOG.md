@@ -205,6 +205,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Synchronizer.signPCZTWithLedger` reports a memo the connected app cannot review as
   `ZcashError.ledgerTransactionNotSignable`, not as `ZcashError.ledgerAppTooOld`: no app from 3.12.0
   refuses one, so updating the app cannot help.
+- `Synchronizer.signPCZTWithLedger` refuses a transaction with a zero-valued shielded output to
+  another address, such as a 0 ZEC payment carrying a memo, with
+  `ZcashError.ledgerTransactionNotSignable` before anything is sent: the Zcash app from 3.11.1 does
+  not show such an output or its memo for review. This takes precedence over
+  `ZcashError.ledgerOutputNotReviewable` and `ZcashError.ledgerAppTooOld`, since no app version shows
+  one.
 - From NU6.3, `Synchronizer.signPCZTWithLedger` refuses a transaction that would move value into the
   Orchard pool with `ZcashError.ledgerTransactionNotSignable` before anything is sent: the device
   would refuse it and the network would not mine it.
