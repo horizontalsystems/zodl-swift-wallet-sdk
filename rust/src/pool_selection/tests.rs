@@ -28,7 +28,9 @@ use zcash_client_sqlite::{
     },
 };
 use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
-use zcash_primitives::block::BlockHash;
+use zcash_primitives::{
+    block::BlockHash, transaction::fees::transparent::PQ_OUTPUT_DUST_THRESHOLD,
+};
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
 
 use super::*;
@@ -96,6 +98,32 @@ fn unscanned_wallet() -> TestWallet {
         .with_block_cache(BlockCache::new())
         .with_account_from_sapling_activation(BlockHash([0; 32]))
         .build()
+}
+
+/// A wallet on [`nu8_network`](crate::test_networks::nu8_network), where a post-quantum receiver
+/// is payable, holding one spendable Orchard note of the larger of [`ORCHARD_NOTES`].
+fn nu8_wallet() -> TestWallet {
+    let mut st = TestBuilder::new()
+        .with_data_store_factory(TestDbFactory::default())
+        .with_block_cache(BlockCache::new())
+        .with_network(crate::test_networks::nu8_network())
+        .with_account_from_sapling_activation(BlockHash([0; 32]))
+        .build();
+    let orchard = orchard_fvk(&st);
+    let (first, _, _) = st.generate_next_block(
+        &orchard,
+        AddressType::DefaultExternal,
+        Zatoshis::const_from_u64(ORCHARD_NOTES[1]),
+    );
+    for _ in 0..CONFIRMATIONS {
+        st.generate_empty_block();
+    }
+    let tip = st.latest_cached_block().unwrap().height();
+    st.scan_cached_blocks(
+        first,
+        usize::try_from(u32::from(tip) - u32::from(first) + 1).unwrap(),
+    );
+    st
 }
 
 /// A wallet holding spendable Sapling notes of [`SAPLING_NOTES`] and Orchard notes of
@@ -413,6 +441,37 @@ fn a_transfer_to_a_post_quantum_only_address_is_unsupported_before_nu8() {
         assert_eq!(rendered, format!("{CONTEXT}: {}", e.message()), "{funds}");
         assert!(!rendered.contains(&encoded), "{funds}: {rendered}");
     }
+}
+
+/// Once NU8 is active a post-quantum receiver is payable, but not below the smallest amount a
+/// post-quantum output may carry. Upstream refuses such a payment only while the change strategy
+/// rejects dust, which the SDK's strategy does (`zip317_helper`), so this pins that choice. The
+/// refusal is an invalid amount whose message names neither the amount nor the address.
+#[test]
+fn a_transfer_below_the_post_quantum_dust_threshold_is_an_invalid_amount_after_nu8() {
+    let mut st = nu8_wallet();
+    let recipient = post_quantum_only_recipient(&st);
+    let encoded = recipient.encode();
+    let threshold = PQ_OUTPUT_DUST_THRESHOLD.into_u64();
+    let below = threshold - 1;
+
+    let e = propose(
+        &mut st,
+        transfer(recipient.clone(), below, SpendPolicy::default()),
+    )
+    .expect_err("a post-quantum output below the dust threshold is refused");
+
+    assert_eq!(e.kind(), ErrorKind::InvalidAmount);
+    let rendered = e.to_string();
+    assert_eq!(rendered, format!("{CONTEXT}: {}", e.message()));
+    assert!(!rendered.contains(&encoded), "{rendered}");
+    assert!(!rendered.contains(&below.to_string()), "{rendered}");
+
+    propose(
+        &mut st,
+        transfer(recipient, threshold, SpendPolicy::default()),
+    )
+    .expect("a post-quantum output of the dust threshold itself is proposed");
 }
 
 // Send-max

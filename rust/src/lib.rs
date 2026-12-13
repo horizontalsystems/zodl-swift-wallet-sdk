@@ -2861,6 +2861,9 @@ fn zip317_helper<DbT>(
             StandardFeeRule::Zip317,
             change_memo,
             ShieldedPool::Orchard,
+            // Rejecting dust is also what makes upstream refuse a post-quantum payment below the
+            // post-quantum dust threshold instead of proposing it (pinned in `pool_selection`'s
+            // tests).
             DustOutputPolicy::default(),
             split_policy,
         ),

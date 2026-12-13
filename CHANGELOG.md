@@ -9,15 +9,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Added
 
 - `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) is the error of reading the Quantum Safe conditions
-  from the wallet. `quantumSafeAvailability(accountUUID:)` never throws it: it reports `.notSupported`.
-- `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) is thrown by
-  `getSingleUseTransparentAddress(accountUUID:)` when the account has reached its gap limit of
-  single-use (swap) addresses. A single-use address is never released: an unpaid one keeps counting
-  toward the limit, and a paid one frees its place only once its payment has 100 confirmations.
-  Tell the user to wait for earlier deposits to confirm, then try again. Every other failure still
-  throws `rustGetSingleUseTransparentAddress(_:)`, now with the redacted message of the failure.
-  `RustErrorKind` gains `.gapLimitReached` (24): an exhaustive `switch` over it stops compiling
-  until the new case is handled.
+  from the wallet. `quantumSafeMovableFunds(accountUUID:)` throws it for an account the wallet does not
+  know, or when the wallet cannot be read. `quantumSafeAvailability(accountUUID:)` never throws it: in
+  the same cases it reports `.notSupported`.
 - `Zip317.marginalFee(networkType:targetHeight:)` and `Zip317.minimumFee(networkType:targetHeight:)`
   return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
   `targetHeight` on `networkType`, from librustzcash. For a transaction built now, pass the block
@@ -27,8 +21,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)` (SPI group `QuantumSafe`) returns the
   ZIP 317 fee of a transaction that spends one post-quantum transparent coin in full to one
   transparent address: 53,000 zatoshis from the ZIP 2009 height. A shielded destination or shielded
-  change costs more. It works now, without the post-quantum wallet layer. It throws
-  `ZcashError.rustZip317Fee(_:)` like `Zip317.marginalFee(networkType:targetHeight:)`.
+  change costs more. It does not need librustzcash's post-quantum wallet support and does not throw
+  `ZcashError.quantumSafeNotSupported`. It throws `ZcashError.rustZip317Fee(_:)` like
+  `Zip317.marginalFee(networkType:targetHeight:)`.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
@@ -386,9 +381,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   upgrade, instead.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
   `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
-  `rustProposeTransparentTransfer` (`ZRUST0179`), `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`)
-  and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type stops compiling
-  until they are handled.
+  `rustProposeTransparentTransfer` (`ZRUST0179`), `rustGetSingleUseTransparentAddressGapLimitReached`
+  (`ZRUST0180`), `rustQuantumSafeConditions` (`ZRUST0181`), `synchronizerNoShieldedPoolSelected`
+  (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
+  stops compiling until they are handled. See `MIGRATING.md`.
+- `getSingleUseTransparentAddress(accountUUID:)` throws the new
+  `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) when the account has
+  reached its gap limit of single-use (swap) addresses, where it threw
+  `rustGetSingleUseTransparentAddress(_:)`: a `catch` keyed on that case no longer sees it. A
+  single-use address is never released: an unpaid one keeps counting toward the limit, and a paid one
+  frees its place only once its payment has 100 confirmations. Tell the user to wait for earlier
+  deposits to confirm, then try again. Every other failure still throws
+  `rustGetSingleUseTransparentAddress(_:)`, whose payload is now the redacted message of the failure.
+- `RustErrorKind` gains `.gapLimitReached` (24). An exhaustive `switch` over it stops compiling until
+  the new case is handled; see `MIGRATING.md`.
 
 ## Fixed
 

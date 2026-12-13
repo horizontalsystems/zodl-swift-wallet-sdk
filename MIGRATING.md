@@ -35,22 +35,28 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain six cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain eight cases, listed in the next section,
 and stop compiling until those cases are handled.
 
-## `ZcashError` gained cases — ZIP 317 fees, proposals from chosen pools and the draft Quantum Safe API
+## `ZcashError` gained cases — ZIP 317 fees, single-use addresses, proposals from chosen pools and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have six new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have eight new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
-Public API throws one of them:
+Public API throws two of them:
 
 - `rustZip317Fee` (`ZRUST0164`): `Zip317.marginalFee(networkType:targetHeight:)` and
   `Zip317.minimumFee(networkType:targetHeight:)` throw it when `targetHeight` is negative or above
   `UInt32.max`, or when the Rust layer does not know the network, for example `.regtest` before its
   parameters are registered.
+- `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`):
+  `Synchronizer.getSingleUseTransparentAddress(accountUUID:)` throws it when the account has reached
+  its gap limit of single-use (swap) addresses, where it threw `rustGetSingleUseTransparentAddress`.
+  A `catch` keyed on `rustGetSingleUseTransparentAddress` no longer sees this failure. It carries no
+  payload. Tell the user to wait for earlier deposits to confirm, then try again: a paid address
+  frees its place once its payment has 100 confirmations.
 
-Only `@_spi(QuantumSafe)` members throw the other five:
+Only `@_spi(QuantumSafe)` members throw the other six:
 
 - `rustProposeTransferFromPools` (`ZRUST0177`): `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
   failed in the rust layer with an error that has no case of its own.
@@ -60,11 +66,18 @@ Only `@_spi(QuantumSafe)` members throw the other five:
   failed in the rust layer with an error that has no case of its own.
 - `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`): either `fromShieldedPools` proposal was given an
   empty set of pools. It throws before the wallet is read.
+- `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` throws it when
+  the wallet cannot read the account's Quantum Safe conditions, for example for an account it does
+  not know.
 - `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeAddress(accountUUID:)`,
-  `quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
-  `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` throw it for
-  every account, because the librustzcash revision the SDK builds against has no post-quantum wallet
-  layer yet. `quantumSafeAvailability(accountUUID:)` does not throw: it reports `.notSupported`.
+  `quantumSafeBalance(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+  `submitQuantumSafeMove(_:spendingKey:)` throw it for every account, because the librustzcash
+  revision the SDK builds against cannot yet give an account's post-quantum address or balance, or
+  build the move. `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for
+  an account not derived from the wallet's seed and on mainnet, which do not change, and before NU8 is
+  active, including before the wallet knows the chain tip, which passes. Otherwise it returns the
+  account's movable funds. `quantumSafeAvailability(accountUUID:)` throws neither case: it reports
+  `.notSupported`.
 
 The payloads of `rustZip317Fee`, `rustProposeTransferFromPools`, `rustProposeSendMaxFromPools` and
 `rustProposeTransparentTransfer` describe the failure and never contain a key or a seed.
@@ -75,6 +88,12 @@ Cases the rust layer reports itself keep their own codes: an insufficient balanc
 case .rustZip317Fee:
     // The fee could not be computed for this network and height: report it.
     break
+case .rustGetSingleUseTransparentAddressGapLimitReached:
+    // Every single-use address is in use: ask the user to wait for earlier deposits to confirm.
+    break
+case .rustQuantumSafeConditions:
+    // The wallet could not be read for this account: report it.
+    break
 case .synchronizerNoShieldedPoolSelected:
     // The caller chose no pool: ask the user to choose at least one.
     break
@@ -84,6 +103,34 @@ case .rustProposeTransferFromPools, .rustProposeSendMaxFromPools, .rustProposeTr
 case .quantumSafeNotSupported:
     // Quantum Safe is not available in this SDK yet: keep the feature hidden.
     break
+```
+
+## `RustErrorKind` gained a case — `gapLimitReached`
+
+`RustErrorKind`, the type of `RedactedRustError.kind`, has a new case, `gapLimitReached` (24): the
+account has reached its gap limit of single-use transparent addresses. The SDK does not hand it out
+in a `RedactedRustError` today: `getSingleUseTransparentAddress(accountUUID:)` throws
+`ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) for it instead.
+
+An exhaustive `switch` over `RustErrorKind` stops compiling until the new case is handled. Treat it as
+"wait for earlier deposits to confirm, then try again", not as a bad request.
+
+```swift
+// Before: exhaustive over the cases the last release had.
+switch error.kind {
+case .proposalInvalid:
+    showAsBadRequest(error.message)
+// ... the rest of RustErrorKind's cases
+}
+
+// After: the new case is "wait, then try again".
+switch error.kind {
+case .proposalInvalid:
+    showAsBadRequest(error.message)
+case .gapLimitReached:
+    waitForEarlierDepositsThenRetry()
+// ... the rest of RustErrorKind's cases
+}
 ```
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`

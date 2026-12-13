@@ -209,8 +209,9 @@ fn the_ffi_reports_the_conditions_of_an_imported_account_on_a_wallet_below_nu8()
         crate::test_support::temp_wallet_db_with_account(crate::NETWORK_ID_TESTNET);
     let account_uuid = uuid::Uuid::parse_str(&account_uuid).unwrap().into_bytes();
 
-    // Imported, not seed derived. The testnet wallet is scanned, but NU8 has no activation
-    // height on testnet yet. Testnet is a supported network.
+    // Imported, not seed derived. The testnet wallet's chain tip is around
+    // `SYNTHETIC_SNAPSHOT_HEIGHT` (4,200,000), below testnet's NU8 activation at 4,726,000, so NU8
+    // is not active. Testnet is a supported network.
     assert_eq!(
         conditions_through_ffi(&db_path, &account_uuid),
         Some((false, false, true))
