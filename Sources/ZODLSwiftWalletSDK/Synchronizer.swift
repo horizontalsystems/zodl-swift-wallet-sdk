@@ -424,9 +424,13 @@ public protocol Synchronizer: AnyObject {
 
     /// Reports whether the account can hold funds under the post-quantum protections.
     ///
-    /// Currently always `.notSupported`: the librustzcash revision this SDK builds against does not
-    /// ship the post-quantum wallet layer yet. Once it does, this reports `.available` only after NU8
-    /// has activated at the chain tip.
+    /// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is
+    /// active at the block after the chain tip, and the network is not mainnet. For an account the wallet
+    /// does not know, before the wallet has scanned, or when the wallet cannot be read, the answer is
+    /// `.notSupported`.
+    ///
+    /// Currently always `.notSupported` even when all three hold: the librustzcash revision this SDK builds
+    /// against cannot give the account's post-quantum address or build the move yet.
     ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)

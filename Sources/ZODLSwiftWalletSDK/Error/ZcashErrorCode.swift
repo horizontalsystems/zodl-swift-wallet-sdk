@@ -233,6 +233,8 @@ public enum ZcashErrorCode: String {
     case rustProposeSendMaxFromPools = "ZRUST0178"
     /// Error from rust layer when calling ZcashRustBackend.proposeTransparentTransfer
     case rustProposeTransparentTransfer = "ZRUST0179"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
+    case rustQuantumSafeConditions = "ZRUST0181"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get

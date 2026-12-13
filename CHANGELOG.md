@@ -8,6 +8,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) is the error of reading the Quantum Safe conditions
+  from the wallet. `quantumSafeAvailability(accountUUID:)` never throws it: it reports `.notSupported`.
 - `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) is thrown by
   `getSingleUseTransparentAddress(accountUUID:)` when the account has reached its gap limit of
   single-use (swap) addresses. A single-use address is never released: an unpaid one keeps counting
@@ -62,7 +64,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
     `QuantumSafeMovableFunds`.
-  - `quantumSafeAvailability(accountUUID:)` returns `.notSupported`.
+  - `quantumSafeAvailability(accountUUID:)` returns `.available` only when the account is derived from the
+    wallet's seed, NU8 is active at the block after the chain tip, and the network is not mainnet, and
+    the SDK can build the move. It currently returns `.notSupported` even when the three conditions hold,
+    because librustzcash cannot give the account's post-quantum address or build the move yet. For an
+    account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
   - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
     `quantumSafeMovableFunds(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
     `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of

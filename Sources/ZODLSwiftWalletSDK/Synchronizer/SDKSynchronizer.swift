@@ -598,7 +598,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
 
     @_spi(QuantumSafe)
     public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
-        .notSupported
+        // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
+        QuantumSafeGate.availability(
+            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID),
+            isMoveBuildable: QuantumSafeGate.isMoveBuildable
+        )
     }
 
     @_spi(QuantumSafe)

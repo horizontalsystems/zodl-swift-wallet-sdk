@@ -31,30 +31,12 @@ use zcash_protocol::{
 };
 
 use crate::error_report::{ClassifiedError, ErrorKind};
+use crate::test_networks::nu8_network;
 
 type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
 
 const NOTE_VALUE: u64 = 100_000;
 const PAYMENT: u64 = 10_000;
-
-/// A network on which every network upgrade through NU8 activates the block after Sapling, as
-/// upstream's post-quantum tests set it up.
-fn nu8_network() -> LocalNetwork {
-    let after_sapling = TestBuilder::<(), ()>::DEFAULT_NETWORK.sapling.unwrap() + 1;
-    LocalNetwork {
-        blossom: Some(after_sapling),
-        heartwood: Some(after_sapling),
-        canopy: Some(after_sapling),
-        nu5: Some(after_sapling),
-        nu6: Some(after_sapling),
-        nu6_1: Some(after_sapling),
-        nu6_2: Some(after_sapling),
-        nu6_3: Some(after_sapling),
-        nu7: Some(after_sapling),
-        nu8: Some(after_sapling),
-        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
-    }
-}
 
 /// A wallet on [`nu8_network`] holding one spendable Orchard note of [`NOTE_VALUE`].
 fn nu8_wallet() -> TestWallet {

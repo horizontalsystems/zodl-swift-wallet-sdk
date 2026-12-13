@@ -139,6 +139,7 @@ mod pczt_txid;
 #[cfg(test)]
 mod pczt_validation_tests;
 mod pool_selection;
+mod quantum_safe;
 mod retained_marks;
 mod sapling_prover;
 mod send_max;
@@ -146,6 +147,8 @@ mod single_use_address;
 mod size_bound;
 mod tor;
 use tor::startup::*;
+#[cfg(test)]
+mod test_networks;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -693,6 +696,47 @@ pub unsafe extern "C" fn zcashlc_get_account(
                     ffi::Account::from_account(&account, &network)
                 })?,
         )))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Returns the conditions for Move to Quantum Safe to be available for the account: whether it is
+/// derived from the wallet's seed, whether NU8 is active at the block after the wallet's chain tip
+/// (never, for a wallet that has not scanned), and whether the network is not mainnet.
+///
+/// Returns null on error, including an `account_uuid_bytes` that is not an account of the wallet;
+/// the error is available through `zcashlc_last_error_message`.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`ffi::zcashlc_free_quantum_safe_conditions`] to free the memory associated with the
+///   returned pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut ffi::QuantumSafeConditions {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+
+        let conditions = quantum_safe::quantum_safe_conditions(&db_data, &network, account_uuid)?;
+        Ok(Box::into_raw(Box::new(ffi::QuantumSafeConditions::from(
+            conditions,
+        ))))
     });
     unwrap_exc_or_null(res)
 }

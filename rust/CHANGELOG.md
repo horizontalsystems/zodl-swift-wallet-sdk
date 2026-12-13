@@ -33,6 +33,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
+  conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
+  (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
+  wallet has no such account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and
+  is never active for a wallet that has not scanned. Free the result with
+  `zcashlc_free_quantum_safe_conditions`.
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.

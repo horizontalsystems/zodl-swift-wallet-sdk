@@ -241,7 +241,14 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
     }
 
     private func makeInitializer() throws -> Initializer {
-        mockContainer.mock(type: ZcashRustBackendWelding.self, isSingleton: true) { _ in ZcashRustBackendWeldingMock() }
+        // The synchronizers read the wallet's conditions; every condition holds, so only the switch keeps the answer `.notSupported`.
+        let backend = ZcashRustBackendWeldingMock()
+        backend.quantumSafeConditionsAccountUUIDReturnValue = QuantumSafeConditions(
+            isSeedAccount: true,
+            isUpgradeActive: true,
+            isNetworkSupported: true
+        )
+        mockContainer.mock(type: ZcashRustBackendWelding.self, isSingleton: true) { _ in backend }
         mockContainer.mock(type: LightWalletService.self, isSingleton: true) { _ in LightWalletServiceMock() }
         mockContainer.mock(type: TransactionRepository.self, isSingleton: true) { _ in TransactionRepositoryMock() }
         mockContainer.mock(type: Logger.self, isSingleton: true) { _ in submissionLifecycleLogger() }
