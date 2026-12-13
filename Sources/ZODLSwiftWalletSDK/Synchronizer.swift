@@ -354,23 +354,6 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
 
-    /// Returns the account's post-quantum transparent balance.
-    ///
-    /// These funds are reported only here: `AccountBalance.unshielded` never includes them, and
-    /// shielding never spends them. A Quantum Safe move counts in this balance, as
-    /// `valuePendingSpendability` until it is confirmed, from the moment
-    /// `submitQuantumSafeMove(_:spendingKey:)` returns, whatever its submission stream later reports.
-    /// A move that expires unmined leaves this balance, and its value returns to the pools it came
-    /// from. The moved value therefore never leaves the account's total, provided this balance is
-    /// read after the `SynchronizerState` whose `accountsBalances` it is added to.
-    ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet report the post-quantum balance apart from the transparent one.
-    ///
-    /// - Parameter accountUUID: the account whose balance to return.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance
-
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
     /// A shielded pool is listed with its spendable value, and the transparent funds with the value that
@@ -2621,10 +2604,6 @@ public extension Synchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        throw ZcashError.quantumSafeNotSupported
-    }
-
     func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
         throw ZcashError.quantumSafeNotSupported
     }
@@ -2780,10 +2759,6 @@ public extension ClosureSynchronizer {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
 
-    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void) {
-        completion(.failure(ZcashError.quantumSafeNotSupported))
-    }
-
     func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
@@ -2813,10 +2788,6 @@ public extension CombineSynchronizer {
     }
 
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
-        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
-    }
-
-    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 

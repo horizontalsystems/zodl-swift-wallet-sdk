@@ -3,7 +3,7 @@
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
 The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
-`quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
+`quantumSafeMovableFunds(accountUUID:)`,
 `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (again with a
 completion or a publisher on the closure and Combine protocols). Their default implementations, which
 throw or report not supported, are in that group too, so a conformer declared in a file that imports
@@ -58,10 +58,9 @@ Only `@_spi(QuantumSafe)` members throw the other two:
   the wallet cannot read the account's Quantum Safe conditions, for example for an account it does
   not know.
 - `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeAddress(accountUUID:)`,
-  `quantumSafeBalance(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+  `proposeQuantumSafeMove(accountUUID:sources:)` and
   `submitQuantumSafeMove(_:spendingKey:)` throw it for every account, because the librustzcash
-  revision the SDK builds against cannot yet give an account's post-quantum address or balance, or
-  build the move. `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for
+  revision the SDK builds against cannot yet give an account's post-quantum address or build the move. `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for
   an account not derived from the wallet's seed and on mainnet, which do not change, and before NU8 is
   active, including before the wallet knows the chain tip, which passes. Otherwise it returns the
   account's movable funds. `quantumSafeAvailability(accountUUID:)` throws neither case: it reports

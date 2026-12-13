@@ -238,10 +238,6 @@ public protocol ClosureSynchronizer {
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void)
 
-    /// Closure counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void)
-
     /// Closure counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void)

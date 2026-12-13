@@ -219,10 +219,6 @@ public protocol CombineSynchronizer {
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error>
 
-    /// Combine counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error>
-
     /// Combine counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error>

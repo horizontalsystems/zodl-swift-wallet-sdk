@@ -124,13 +124,6 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error> {
-        AsyncToCombineGateway.executeThrowingAction() {
-            try await self.synchronizer.quantumSafeBalance(accountUUID: accountUUID)
-        }
-    }
-
-    @_spi(QuantumSafe)
     public func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error> {
         AsyncToCombineGateway.executeThrowingAction() {
             try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)

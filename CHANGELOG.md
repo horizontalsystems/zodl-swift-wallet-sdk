@@ -29,9 +29,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch ID of NU8.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address, the post-quantum
-  balance and the move currently report not supported, because librustzcash cannot yet give an account's
-  post-quantum address or post-quantum balance, or build the move. Movable funds works now:
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address and the move currently
+  report not supported, because librustzcash cannot yet give an account's post-quantum address or build the
+  move. Movable funds works now:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
@@ -53,8 +53,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     first sync, every account counts as before NU8. A failure to read the wallet is thrown as it is.
     Once librustzcash can price a move, a source too small to deliver anything after the network fee
     will be left out.
-  - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
-    `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
+  - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
+    post-quantum transparent balance, from the same snapshot as the other pools. It is always zero
+    until librustzcash reports post-quantum balances, is never part of `AccountBalance.unshielded`, and
+    shielding never spends it. A Quantum Safe move counts in it as `valuePendingSpendability` from the
+    moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
+    has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
+    for the shielded pools.
+  - `quantumSafeAddress(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
     (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
     `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
@@ -68,7 +74,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and where change goes are decided by librustzcash's coin selection, and
     `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
     asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
-    reported only by `quantumSafeBalance(accountUUID:)`, never in `AccountBalance.unshielded`, and
+    reported only by `AccountBalance.quantumSafeBalance`, never in `AccountBalance.unshielded`, and
     shielding never spends them.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and

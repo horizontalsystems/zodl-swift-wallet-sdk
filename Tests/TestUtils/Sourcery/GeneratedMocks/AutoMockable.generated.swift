@@ -1965,30 +1965,6 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
-    // MARK: - quantumSafeBalance
-
-    var quantumSafeBalanceAccountUUIDThrowableError: Error?
-    var quantumSafeBalanceAccountUUIDCallsCount = 0
-    var quantumSafeBalanceAccountUUIDCalled: Bool {
-        return quantumSafeBalanceAccountUUIDCallsCount > 0
-    }
-    var quantumSafeBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
-    var quantumSafeBalanceAccountUUIDReturnValue: PoolBalance!
-    var quantumSafeBalanceAccountUUIDClosure: ((AccountUUID) async throws -> PoolBalance)?
-
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        if let error = quantumSafeBalanceAccountUUIDThrowableError {
-            throw error
-        }
-        quantumSafeBalanceAccountUUIDCallsCount += 1
-        quantumSafeBalanceAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = quantumSafeBalanceAccountUUIDClosure {
-            return try await closure(accountUUID)
-        } else {
-            return quantumSafeBalanceAccountUUIDReturnValue
-        }
-    }
-
     // MARK: - quantumSafeMovableFunds
 
     var quantumSafeMovableFundsAccountUUIDThrowableError: Error?

@@ -3588,10 +3588,12 @@ extension FfiAccountBalance {
 
     /// Converts an [`FfiAccountBalance`] into a [`AccountBalance`].
     func toAccountBalance() -> AccountBalance {
+        // UPSTREAM(lrz): report post-quantum transparent balances (COR-3361)
         .init(
             saplingBalance: self.sapling_balance.toPoolBalance(),
             orchardBalance: self.orchard_balance.toPoolBalance(),
             ironwoodBalance: self.ironwood_balance.toPoolBalance(),
+            quantumSafeBalance: .zero,
             unshielded: Zatoshi(self.unshielded)
         )
     }

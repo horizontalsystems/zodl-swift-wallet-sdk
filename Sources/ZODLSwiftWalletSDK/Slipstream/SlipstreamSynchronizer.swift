@@ -2101,12 +2101,6 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): post-quantum balance apart from transparent (COR-3361)
-    @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        throw ZcashError.quantumSafeNotSupported
-    }
-
     @_spi(QuantumSafe)
     public func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
         // A failed read, such as an account the wallet does not know, propagates: this call throws, and
