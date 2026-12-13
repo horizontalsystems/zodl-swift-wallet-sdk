@@ -541,6 +541,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+    }
+
     // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {

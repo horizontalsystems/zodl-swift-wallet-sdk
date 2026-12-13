@@ -61,6 +61,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
     for the shielded pools.
+  - `quantumSafeConditions(accountUUID:)` returns the type `QuantumSafeConditions` (`isSeedAccount`,
+    `isUpgradeActive`, `isNetworkSupported` and `allHold`), the three conditions behind availability as the
+    wallet reports them. They are real now, so availability can stay `.notSupported` while they all hold,
+    because it also needs librustzcash to build the move. It throws for an account the wallet does not know
+    and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
+    conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
   - `quantumSafeAddress(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
     (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
     `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).

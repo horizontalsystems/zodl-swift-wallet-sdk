@@ -117,6 +117,13 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
     }
 
     @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeConditions(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
         AsyncToCombineGateway.executeThrowingAction() {
             try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)

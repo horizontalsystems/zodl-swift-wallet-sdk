@@ -154,6 +154,13 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     }
 
     @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeConditions(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
             try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)

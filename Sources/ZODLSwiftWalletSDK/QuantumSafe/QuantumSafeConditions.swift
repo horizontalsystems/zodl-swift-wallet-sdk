@@ -5,15 +5,17 @@
 import Foundation
 
 /// The three conditions for Move to Quantum Safe to be available for an account, as the wallet reports them.
-struct QuantumSafeConditions: Equatable, Sendable {
+@_spi(QuantumSafe)
+public struct QuantumSafeConditions: Equatable, Sendable {
     /// The account is derived from the wallet's seed, not imported from a viewing key.
-    let isSeedAccount: Bool
+    public let isSeedAccount: Bool
     /// NU8 is active at the block after the wallet's chain tip. Never, for a wallet that has not scanned.
-    let isUpgradeActive: Bool
+    public let isUpgradeActive: Bool
     /// The network is not mainnet.
-    let isNetworkSupported: Bool
+    public let isNetworkSupported: Bool
 
-    var allHold: Bool {
+    /// Whether all three conditions hold.
+    public var allHold: Bool {
         isSeedAccount && isUpgradeActive && isNetworkSupported
     }
 }

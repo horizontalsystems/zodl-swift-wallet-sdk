@@ -345,6 +345,22 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
+    /// Returns the three conditions Move to Quantum Safe needs for an account, as the wallet reports them:
+    /// the account is derived from the wallet's seed, NU8 is active at the block after the chain tip, and
+    /// the network is not mainnet.
+    ///
+    /// The conditions are real and do not depend on librustzcash being able to build the move.
+    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to give
+    /// the account's post-quantum address and build the move, so it can stay `.notSupported` while every
+    /// condition here holds.
+    ///
+    /// Throws for an account the wallet does not know and when the wallet cannot be read. Before the wallet
+    /// has scanned, `isUpgradeActive` is `false`.
+    ///
+    /// - Parameter accountUUID: the account to ask about.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
+
     /// Returns the account's most recently issued post-quantum transparent address, where a Quantum Safe
     /// move delivers its funds, and issues the first one when none is issued yet.
     ///
@@ -2639,6 +2655,10 @@ public extension Synchronizer {
         .notSupported
     }
 
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
         throw ZcashError.quantumSafeNotSupported
     }
@@ -2805,6 +2825,10 @@ public extension ClosureSynchronizer {
         completion(.notSupported)
     }
 
+    func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
     func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
@@ -2847,6 +2871,10 @@ public extension ClosureSynchronizer {
 public extension CombineSynchronizer {
     func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never> {
         Just(QuantumSafeAvailability.notSupported).eraseToAnyPublisher()
+    }
+
+    func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {

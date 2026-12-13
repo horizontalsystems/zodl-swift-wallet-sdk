@@ -234,6 +234,10 @@ public protocol ClosureSynchronizer {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void)
 
+    /// Closure counterpart of `Synchronizer.quantumSafeConditions(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void)
+
     /// Closure counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void)

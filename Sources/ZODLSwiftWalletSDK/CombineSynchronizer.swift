@@ -215,6 +215,10 @@ public protocol CombineSynchronizer {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never>
 
+    /// Combine counterpart of `Synchronizer.quantumSafeConditions(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error>
+
     /// Combine counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error>
