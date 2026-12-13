@@ -2134,7 +2134,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
 
     // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
     @_spi(QuantumSafe)
-    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
         throw ZcashError.quantumSafeNotSupported
     }
 

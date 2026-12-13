@@ -236,7 +236,7 @@ public protocol CombineSynchronizer {
 
     /// Combine counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
     @_spi(QuantumSafe)
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) -> SinglePublisher<Void, Error>
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error>
 
     /// Combine counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)

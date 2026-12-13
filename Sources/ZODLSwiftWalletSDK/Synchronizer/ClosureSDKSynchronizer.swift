@@ -186,7 +186,7 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8], completion: @escaping (Result<Void, Error>) -> Void) {
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
             try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
         }

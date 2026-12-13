@@ -2044,10 +2044,10 @@ class SynchronizerMock: Synchronizer {
     var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
         return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
     }
-    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: [UInt8])?
-    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, [UInt8]) async throws -> Void)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
 
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
         if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
             throw error
         }

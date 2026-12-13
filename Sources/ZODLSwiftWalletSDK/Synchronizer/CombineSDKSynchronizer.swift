@@ -148,7 +148,7 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) -> SinglePublisher<Void, Error> {
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error> {
         AsyncToCombineGateway.executeThrowingAction() {
             try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
         }

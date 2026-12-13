@@ -438,10 +438,10 @@ public protocol Synchronizer: AnyObject {
     /// yet store post-quantum receivers.
     ///
     /// - Parameter accountUUID: the account to provision.
-    /// - Parameter seed: the seed the account is derived from.
+    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receivers and is not kept.
     // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
     @_spi(QuantumSafe)
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
     /// Proposes moving funds from the chosen `sources` to the account's post-quantum transparent address.
     ///
@@ -2683,7 +2683,7 @@ public extension Synchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
         throw ZcashError.quantumSafeNotSupported
     }
 
@@ -2854,8 +2854,8 @@ public extension ClosureSynchronizer {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
 
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8], completion: @escaping (Result<Void, Error>) -> Void) {
-        completion(.failure(ZcashError.quantumSafeNotSupported))
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void) {
+        completion(ZcashError.quantumSafeNotSupported)
     }
 
     func proposeQuantumSafeMove(
@@ -2901,7 +2901,7 @@ public extension CombineSynchronizer {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) -> SinglePublisher<Void, Error> {
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 

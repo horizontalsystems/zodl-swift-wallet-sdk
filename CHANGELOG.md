@@ -10,7 +10,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `WalletSeed` is a wallet seed held in memory the SDK wipes when it is released, and redacted in
   `description`, `debugDescription`, `dump` and reflection. Build it with `WalletSeed(bytes:)`, which
-  copies the bytes, so drop or wipe your own array afterwards.
+  copies the bytes, so drop or wipe your own array afterwards. `provisionQuantumSafeReceivers(accountUUID:seed:)`
+  takes it.
 - `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) is the error of reading the Quantum Safe conditions
   from the wallet. `quantumSafeMovableFunds(accountUUID:)` and `quantumSafeConditions(accountUUID:)`
   throw it for an account the wallet does not know, or when the wallet cannot be read. `quantumSafeAvailability(accountUUID:)` never throws it: in
@@ -82,8 +83,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     would charge for the same sources and amounts, as its coin selection would choose them, including
     amounts below that fee; the fee can differ between amounts from the same source.
     `provisionQuantumSafeReceivers(accountUUID:seed:)` stores the account's post-quantum receivers from
-    its seed (`[UInt8]`), which `quantumSafeAddress(accountUUID:)` then reads from the wallet. Both have
+    its seed (`seed: WalletSeed`), which `quantumSafeAddress(accountUUID:)` then reads from the wallet. Both have
     Closure and Combine variants and throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until librustzcash supports them.
+    The Closure form of `provisionQuantumSafeReceivers` is `completion: @escaping (Error?) -> Void`, and its Combine
+    form returns `CompletablePublisher<Error>`, as `start(retry:)` does.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw

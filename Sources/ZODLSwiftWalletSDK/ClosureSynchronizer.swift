@@ -256,7 +256,7 @@ public protocol ClosureSynchronizer {
 
     /// Closure counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
     @_spi(QuantumSafe)
-    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8], completion: @escaping (Result<Void, Error>) -> Void)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void)
 
     /// Closure counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)
