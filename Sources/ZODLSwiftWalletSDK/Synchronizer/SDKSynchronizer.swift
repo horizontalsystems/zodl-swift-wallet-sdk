@@ -561,10 +561,22 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
         // the balance, which the stale-tip mask zeroes, because this read is not masked.
         let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
-        // UPSTREAM(lrz): the fee of a move for a selection, without a proposal (COR-3362 item 4)
-        // Nothing is left out here: a source whose move would deliver no more than the smallest output
-        // needs the fee of that move, which librustzcash cannot give without building the proposal.
         return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
+    }
+
+    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+        throw ZcashError.quantumSafeNotSupported
     }
 
     // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)

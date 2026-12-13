@@ -345,7 +345,11 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
-    /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
+    /// Returns the account's most recently issued post-quantum transparent address, where a Quantum Safe
+    /// move delivers its funds, and issues the first one when none is issued yet.
+    ///
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` must have stored the account's post-quantum
+    /// receivers first: this call reads them from the wallet and cannot derive them.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
     /// librustzcash cannot yet give the account's post-quantum address from the wallet.
@@ -373,13 +377,46 @@ public protocol Synchronizer: AnyObject {
     /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
     /// not know, is thrown as it is rather than reported as not supported.
     ///
-    /// Currently every source is listed, including one so small that moving it on its own would deliver
-    /// nothing after the network fee. Once librustzcash can price a move for a selection without a
-    /// proposal, such sources will be left out.
+    /// Every source is listed, including one so small that moving it on its own would deliver nothing after
+    /// the network fee. A caller that wants to leave such sources out applies its own threshold, using
+    /// `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
     ///
     /// - Parameter accountUUID: the account whose movable funds to return.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds
+
+    /// Returns the network fee that `proposeQuantumSafeMove(accountUUID:sources:)` would charge for the same
+    /// `sources`, without building a proposal.
+    ///
+    /// The fee does not depend on the amounts, so it can be read for amounts below the fee itself, for
+    /// example to decide whether a source is worth moving.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
+    /// librustzcash cannot yet price a move for chosen sources.
+    ///
+    /// - Parameter accountUUID: the account whose funds would move.
+    /// - Parameter sources: where the move would take funds from.
+    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi
+
+    /// Stores the account's post-quantum receivers in the wallet.
+    ///
+    /// Only the holder of the seed can derive these receivers: none can be derived from public data, so
+    /// the wallet cannot make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards.
+    /// The seed is used for the derivation only and is never logged.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), because librustzcash cannot
+    /// yet store post-quantum receivers.
+    ///
+    /// - Parameter accountUUID: the account to provision.
+    /// - Parameter seed: the seed the account is derived from.
+    // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws
 
     /// Proposes moving funds from the chosen `sources` to the account's post-quantum transparent address.
     ///
@@ -469,6 +506,8 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    // UPSTREAM(lrz): spend post-quantum transparent coins (COR-3360)
+    // Signing them will need post-quantum keys derived from the seed (ZIP 333), which a `UnifiedSpendingKey` does not carry.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
@@ -2608,6 +2647,17 @@ public extension Synchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
     func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>
@@ -2763,6 +2813,18 @@ public extension ClosureSynchronizer {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
 
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    ) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8], completion: @escaping (Result<Void, Error>) -> Void) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
     func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>,
@@ -2792,6 +2854,17 @@ public extension CombineSynchronizer {
     }
 
     func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<Zatoshi, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) -> SinglePublisher<Void, Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 

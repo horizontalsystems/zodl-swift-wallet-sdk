@@ -101,6 +101,18 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         }
         assertFailure(address)
 
+        let fee = await withCheckedContinuation { continuation in
+            synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]) { continuation.resume(returning: $0) }
+        }
+        assertFailure(fee)
+
+        let provisioning = await withCheckedContinuation { continuation in
+            synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: Array(repeating: 0, count: 32)) {
+                continuation.resume(returning: $0)
+            }
+        }
+        assertFailure(provisioning)
+
         let move = await withCheckedContinuation { continuation in
             synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources) { continuation.resume(returning: $0) }
         }
@@ -128,6 +140,14 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
             await gate.wait()
             return try await underlying.quantumSafeAddress(accountUUID: uuid)
         }
+        mock.quantumSafeMoveFeeAccountUUIDSourcesClosure = { uuid, sources in
+            await gate.wait()
+            return try await underlying.quantumSafeMoveFee(accountUUID: uuid, sources: sources)
+        }
+        mock.provisionQuantumSafeReceiversAccountUUIDSeedClosure = { uuid, seed in
+            await gate.wait()
+            try await underlying.provisionQuantumSafeReceivers(accountUUID: uuid, seed: seed)
+        }
         mock.proposeQuantumSafeMoveAccountUUIDSourcesClosure = { uuid, sources in
             await gate.wait()
             return try await underlying.proposeQuantumSafeMove(accountUUID: uuid, sources: sources)
@@ -140,8 +160,8 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
         let availability = expectation(description: "availability")
         let availabilities = OSAllocatedUnfairLock(initialState: [QuantumSafeAvailability]())
-        let failures = expectation(description: "the other three calls fail")
-        failures.expectedFulfillmentCount = 3
+        let failures = expectation(description: "the other five calls fail")
+        failures.expectedFulfillmentCount = 5
         let errors = OSAllocatedUnfairLock(uncheckedState: [Error]())
         var cancellables: [AnyCancellable] = []
 
@@ -163,6 +183,8 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
             )
         }
         record(synchronizer.quantumSafeAddress(accountUUID: accountUUID))
+        record(synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]))
+        record(synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: Array(repeating: 0, count: 32)))
         record(synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources))
         record(synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey))
 
@@ -172,7 +194,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
         XCTAssertEqual(availabilities.withLock { $0 }, [.notSupported])
         let received = errors.withLockUnchecked { $0 }
-        XCTAssertEqual(received.count, 3)
+        XCTAssertEqual(received.count, 5)
         XCTAssertTrue(received.allSatisfy { ($0 as? ZcashError) == .quantumSafeNotSupported })
     }
 
@@ -193,6 +215,12 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         XCTAssertEqual(availability, .notSupported)
 
         await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeAddress(accountUUID: self.accountUUID) }
+        await assertThrowsNotSupported {
+            _ = try await synchronizer.quantumSafeMoveFee(accountUUID: self.accountUUID, sources: [.transparent])
+        }
+        await assertThrowsNotSupported {
+            try await synchronizer.provisionQuantumSafeReceivers(accountUUID: self.accountUUID, seed: Array(repeating: 0, count: 32))
+        }
         await assertThrowsNotSupported {
             _ = try await synchronizer.proposeQuantumSafeMove(accountUUID: self.accountUUID, sources: self.sources)
         }

@@ -1989,6 +1989,49 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: [UInt8])?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, [UInt8]) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
+    }
+
     // MARK: - proposeQuantumSafeMove
 
     var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?

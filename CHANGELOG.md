@@ -51,8 +51,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     account not derived from the wallet's seed (Ledger, Keystone, view-only) and mainnet, which do not
     change, and before NU8, which passes; until the wallet knows the chain tip, for example before its
     first sync, every account counts as before NU8. A failure to read the wallet is thrown as it is.
-    Once librustzcash can price a move, a source too small to deliver anything after the network fee
-    will be left out.
+    Every source is listed, including one too small to deliver anything after the network fee; a caller
+    that wants to leave such sources out applies its own threshold, using
+    `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
     post-quantum transparent balance, from the same snapshot as the other pools. It is always zero
     until librustzcash reports post-quantum balances, is never part of `AccountBalance.unshielded`, and
@@ -63,6 +64,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `quantumSafeAddress(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
     (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
     `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+  - `quantumSafeMoveFee(accountUUID:sources:)` returns the fee `proposeQuantumSafeMove(accountUUID:sources:)`
+    would charge for the same sources, for any amounts, and `provisionQuantumSafeReceivers(accountUUID:seed:)`
+    stores the account's post-quantum receivers from its seed (`[UInt8]`), which
+    `quantumSafeAddress(accountUUID:)` then reads from the wallet. Both have Closure and Combine variants and
+    throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until librustzcash supports them.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw

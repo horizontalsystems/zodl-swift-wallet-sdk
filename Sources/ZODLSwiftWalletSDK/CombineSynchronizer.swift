@@ -223,6 +223,17 @@ public protocol CombineSynchronizer {
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error>
 
+    /// Combine counterpart of `Synchronizer.quantumSafeMoveFee(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<Zatoshi, Error>
+
+    /// Combine counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8]) -> SinglePublisher<Void, Error>
+
     /// Combine counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)
     func proposeQuantumSafeMove(

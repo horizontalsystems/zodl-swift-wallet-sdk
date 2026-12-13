@@ -168,6 +168,24 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     }
 
     @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: [UInt8], completion: @escaping (Result<Void, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+        }
+    }
+
+    @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>,
