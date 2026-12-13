@@ -92,6 +92,9 @@ pub enum ErrorKind {
     /// A memo was given for a recipient that cannot receive one, such as a transparent or
     /// ZIP 320 (TEX) address.
     TransparentMemo = 23,
+    /// The account reached its gap limit of single-use addresses: earlier ones must be paid and
+    /// confirmed before another can be issued.
+    GapLimitReached = 24,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.

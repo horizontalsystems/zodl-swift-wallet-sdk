@@ -8,6 +8,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) is thrown by
+  `getSingleUseTransparentAddress(accountUUID:)` when the account has reached its gap limit of
+  single-use (swap) addresses. A single-use address is never released: an unpaid one keeps counting
+  toward the limit, and a paid one frees its place only once its payment has 100 confirmations.
+  Tell the user to wait for earlier deposits to confirm, then try again. Every other failure still
+  throws `rustGetSingleUseTransparentAddress(_:)`, now with the redacted message of the failure.
+  `RustErrorKind` gains `.gapLimitReached` (24): an exhaustive `switch` over it stops compiling
+  until the new case is handled.
 - `Zip317.marginalFee(networkType:targetHeight:)` and `Zip317.minimumFee(networkType:targetHeight:)`
   return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
   `targetHeight` on `networkType`, from librustzcash. For a transaction built now, pass the block

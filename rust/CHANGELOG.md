@@ -22,6 +22,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
+  the account reached its gap limit of single-use addresses. The call returns null as before; other
+  failures keep their kind. An unknown kind value still reads as `Unclassified`.
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
   `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
   minimum fee in zatoshis for a network and a target height, from librustzcash's

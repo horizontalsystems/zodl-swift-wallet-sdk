@@ -37,6 +37,8 @@ public enum RustErrorKind: UInt32, Equatable {
     case anchorNotFound = 21
     case transactionTooLarge = 22
     case transparentMemo = 23
+    /// The account reached its gap limit of single-use addresses.
+    case gapLimitReached = 24
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

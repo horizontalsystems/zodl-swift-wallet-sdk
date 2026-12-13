@@ -139,6 +139,7 @@ mod pool_selection;
 mod retained_marks;
 mod sapling_prover;
 mod send_max;
+mod single_use_address;
 mod size_bound;
 mod tor;
 use tor::startup::*;
@@ -1277,6 +1278,11 @@ pub unsafe extern "C" fn zcashlc_get_current_address(
 /// Generates and returns an ephemeral address for one-time use, such as when receiving a swap from
 /// a decentralized exchange.
 ///
+/// A reservation never expires: an unpaid single-use address keeps counting toward the gap
+/// limit, and a paid one frees the window only after its payment has 100 confirmations. When the
+/// account has reached the gap limit, the call returns null and the error report carries
+/// [`ErrorKind::GapLimitReached`].
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -1303,39 +1309,14 @@ pub unsafe extern "C" fn zcashlc_get_single_use_taddr(
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        // The deposit comes from outside the wallet, so no expiry is known and the reservation
-        // is never released.
-        match db_data.reserve_next_n_ephemeral_addresses(account_uuid, 1, TransactionExpiry::NEVER)
-        {
-            Ok(addrs) => {
-                if let Some((addr, meta)) = addrs.first() {
-                    match meta.exposure() {
-                        Exposure::Exposed {
-                            gap_metadata:
-                                GapMetadata::InGap {
-                                    gap_position,
-                                    gap_limit,
-                                },
-                            ..
-                        } => Ok(ffi::SingleUseTaddr::from_rust(
-                            &network,
-                            addr,
-                            gap_position,
-                            gap_limit,
-                        )),
-                        _ => Err(anyhow!(
-                            "Exposure metadata invalid for a newly generated address."
-                        )),
-                    }
-                } else {
-                    Err(anyhow!("Unable to reserve a new one-time-use address"))
-                }
-            }
-            Err(e) => Err(anyhow!(
-                "Error while generating one-time-use address: {}",
-                e
-            )),
-        }
+        let (addr, gap_position, gap_limit) =
+            single_use_address::reserve_single_use_address(&mut db_data, account_uuid)?;
+        Ok(ffi::SingleUseTaddr::from_rust(
+            &network,
+            &addr,
+            gap_position,
+            gap_limit,
+        ))
     });
     unwrap_exc_or_null(res)
 }

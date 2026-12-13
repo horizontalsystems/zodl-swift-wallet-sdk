@@ -1897,8 +1897,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
 
         guard let singleUseTaddrPtr else {
-            throw ZcashError.rustGetSingleUseTransparentAddress(
-                lastErrorMessage(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
+            throw singleUseAddressError(
+                for: lastErrorReport(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
             )
         }
 
@@ -3397,6 +3397,19 @@ nonisolated func proposalError(
 
     default:
         return wrap(report)
+    }
+}
+
+/// Maps a failed single-use address reservation to the `ZcashError` the wallet should act on: a
+/// reached gap limit is its own case, and anything else is `rustGetSingleUseTransparentAddress`
+/// with the redacted message.
+nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .gapLimitReached:
+        return ZcashError.rustGetSingleUseTransparentAddressGapLimitReached
+
+    default:
+        return ZcashError.rustGetSingleUseTransparentAddress(report.message)
     }
 }
 
