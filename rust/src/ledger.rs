@@ -1241,6 +1241,7 @@ fn stamp_transparent_input_derivations(
 
     let mut bare = BTreeSet::new();
     let updater = Updater::new(pczt)
+        .map_err(|e| LedgerError::invalid_input(format!("the PCZT is invalid: {e:?}")))?
         .update_transparent_with(|updater| {
             for (index, input) in updater.bundle().inputs().iter().enumerate() {
                 if input.bip32_derivation().is_empty() {
@@ -1469,7 +1470,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
 
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
         let pczt = Pczt::parse(pczt_bytes)
-            .map_err(|_| LedgerError::invalid_input("the PCZT could not be parsed"))?;
+            .map_err(|e| LedgerError::invalid_input(format!("the PCZT is invalid: {e:?}")))?;
 
         let inputs = SessionInputs {
             network,

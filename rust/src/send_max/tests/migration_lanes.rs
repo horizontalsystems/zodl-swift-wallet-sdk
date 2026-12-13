@@ -403,7 +403,7 @@ fn an_immediate_sweep_pczt_has_a_stable_txid_from_creation() {
             .circuit_version(),
         )
     };
-    let mut prover = pczt::roles::prover::Prover::new(pczt);
+    let mut prover = pczt::roles::prover::Prover::new(pczt).expect("the built PCZT is valid");
     if prover.requires_orchard_proof() {
         prover = prover
             .create_orchard_proof(

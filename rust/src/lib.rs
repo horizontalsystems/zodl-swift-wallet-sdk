@@ -39,7 +39,7 @@ use zcash_client_backend::{
     address::Address,
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
-        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionStatus,
+        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
         TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
@@ -133,6 +133,8 @@ mod ohttp_state_files;
 mod ohttp_weights_v2;
 mod payment_uri;
 mod pczt_txid;
+#[cfg(test)]
+mod pczt_validation_tests;
 mod pool_selection;
 mod retained_marks;
 mod sapling_prover;
@@ -1301,7 +1303,10 @@ pub unsafe extern "C" fn zcashlc_get_single_use_taddr(
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        match db_data.reserve_next_n_ephemeral_addresses(account_uuid, 1) {
+        // The deposit comes from outside the wallet, so no expiry is known and the reservation
+        // is never released.
+        match db_data.reserve_next_n_ephemeral_addresses(account_uuid, 1, TransactionExpiry::NEVER)
+        {
             Ok(addrs) => {
                 if let Some((addr, meta)) = addrs.first() {
                     match meta.exposure() {
@@ -4130,7 +4135,7 @@ pub unsafe extern "C" fn zcashlc_pczt_requires_sapling_proofs(
         let pczt_bytes = unsafe { slice::from_raw_parts(pczt_ptr, pczt_len) };
         let pczt = Pczt::parse(pczt_bytes).map_err(|e| anyhow!("Invalid PCZT: {:?}", e))?;
 
-        let prover = Prover::new(pczt);
+        let prover = Prover::new(pczt).map_err(|e| anyhow!("the PCZT is invalid: {e:?}"))?;
 
         Ok(prover.requires_sapling_proofs())
     });
@@ -4198,7 +4203,7 @@ pub unsafe extern "C" fn zcashlc_add_proofs_to_pczt(
         let pczt_branch_id = BranchId::try_from(*pczt.global().consensus_branch_id())
             .map_err(|_| anyhow!("PCZT has an invalid consensus branch id"))?;
 
-        let mut prover = Prover::new(pczt);
+        let mut prover = Prover::new(pczt).map_err(|e| anyhow!("the PCZT is invalid: {e:?}"))?;
 
         // Orchard and Ironwood share the Orchard-family proving system. The circuit
         // governing each pool under this PCZT's consensus branch selects the proving
@@ -12637,8 +12642,10 @@ mod ohttp_single_use_taddr_timing_tests {
             db.update_chain_tip(BlockHeight::from_u32(exposed_at))
                 .unwrap();
             let account_id = account_uuid_from_bytes(account.as_ptr()).unwrap();
+            // The deposit comes from outside the wallet, so no expiry is known and the
+            // reservation is never released.
             let address = db
-                .reserve_next_n_ephemeral_addresses(account_id, 1)
+                .reserve_next_n_ephemeral_addresses(account_id, 1, TransactionExpiry::NEVER)
                 .unwrap()[0]
                 .0;
             db.schedule_next_check(&address, 0).unwrap();

@@ -1236,10 +1236,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `5cb957bc` (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash `main` at `e7a3eb01` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
   `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
   0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
+  Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs two
+  new schema upgrades the first time.
+- A PCZT that decodes but fails validation (for example, two transparent inputs spending one outpoint)
+  makes `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
+  `zcashlc_extract_and_store_from_pczt`, `zcashlc_pczt_txid`,
+  `zcashlc_migration_keystone_build_sign_batch_qr_parts`,
+  `zcashlc_migration_keystone_apply_batch_signatures` and `zcashlc_ledger_sign_session_new` fail
+  with an error message that says the PCZT is invalid, and `zcashlc_pczt_requires_sapling_proofs`
+  returns `false`, as before. `zcashlc_ledger_sign_session_new` reported "the PCZT could not be
+  parsed" for it.
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
   3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
   it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold

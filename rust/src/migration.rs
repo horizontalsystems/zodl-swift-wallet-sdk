@@ -7868,6 +7868,7 @@ mod tests {
             let pczt = pczt::parse(pczt_bytes)
                 .unwrap_or_else(|e| panic!("{label} must parse as a PCZT: {e:?}"));
             pczt::roles::verifier::Verifier::new(pczt)
+                .expect("the PCZT parsed above passed validation")
                 .with_orchard::<core::convert::Infallible, _>(|bundle| {
                     check_bundle(
                         bundle,

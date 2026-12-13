@@ -1120,6 +1120,7 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt_and_extracts() {
     // post-NU6.2 circuit; the extractor builds the matching verifying key from the bundle itself.
     let proving_key = ProvingKey::build(OrchardCircuitVersion::FixedPostNu6_2);
     let proven = Prover::new(original)
+        .expect("the unredacted PCZT is valid")
         .create_orchard_proof(crate::system_rng(), &proving_key)
         .expect("the unredacted PCZT proves")
         .finish();

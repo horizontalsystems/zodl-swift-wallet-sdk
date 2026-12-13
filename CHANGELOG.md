@@ -195,10 +195,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash `main` at `5cb957bc` (`zcash_client_backend` 0.25.0,
+- The Rust core builds against librustzcash `main` at `e7a3eb01` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), and runs
   `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0,
   `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
+  The wallet database gains two schema upgrades, which run the first time a wallet database is opened
+  with this version; an existing wallet needs no action.
+- A PCZT that decodes but fails validation, for example one whose two transparent inputs spend the
+  same outpoint, is refused with an error that says the PCZT is invalid, instead of failing later
+  or being taken for another kind of bad input. This includes starting a Ledger signing session,
+  which failed with "the PCZT could not be parsed".
 - Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
   height 3,590,000 (testnet 4,465,026) pays 1,000 zatoshis per logical action and at least 2,000,
   where it paid 5,000 and at least 10,000; below that height nothing changes. From that height
