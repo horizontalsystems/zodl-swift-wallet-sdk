@@ -2,11 +2,7 @@
 
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
-The three protocols gain `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`,
-`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` and
-`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` (with a completion or a publisher on
-the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`, and so do the
-draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
+The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
 `quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
 `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (again with a
 completion or a publisher on the closure and Combine protocols). Their default implementations, which
@@ -35,12 +31,12 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain eight cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain four cases, listed in the next section,
 and stop compiling until those cases are handled.
 
-## `ZcashError` gained cases — ZIP 317 fees, single-use addresses, proposals from chosen pools and the draft Quantum Safe API
+## `ZcashError` gained cases — ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have eight new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have four new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
 Public API throws two of them:
@@ -56,16 +52,8 @@ Public API throws two of them:
   payload. Tell the user to wait for earlier deposits to confirm, then try again: a paid address
   frees its place once its payment has 100 confirmations.
 
-Only `@_spi(QuantumSafe)` members throw the other six:
+Only `@_spi(QuantumSafe)` members throw the other two:
 
-- `rustProposeTransferFromPools` (`ZRUST0177`): `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
-  failed in the rust layer with an error that has no case of its own.
-- `rustProposeSendMaxFromPools` (`ZRUST0178`): `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`
-  failed in the rust layer with an error that has no case of its own.
-- `rustProposeTransparentTransfer` (`ZRUST0179`): `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
-  failed in the rust layer with an error that has no case of its own.
-- `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`): either `fromShieldedPools` proposal was given an
-  empty set of pools. It throws before the wallet is read.
 - `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` throws it when
   the wallet cannot read the account's Quantum Safe conditions, for example for an account it does
   not know.
@@ -79,8 +67,7 @@ Only `@_spi(QuantumSafe)` members throw the other six:
   account's movable funds. `quantumSafeAvailability(accountUUID:)` throws neither case: it reports
   `.notSupported`.
 
-The payloads of `rustZip317Fee`, `rustProposeTransferFromPools`, `rustProposeSendMaxFromPools` and
-`rustProposeTransparentTransfer` describe the failure and never contain a key or a seed.
+The payload of `rustZip317Fee` describes the failure and never contains a key or a seed.
 Cases the rust layer reports itself keep their own codes: an insufficient balance is still
 `rustProposalInsufficientFunds`, and a wallet still catching up is still `rustProposalScanRequired`.
 
@@ -93,12 +80,6 @@ case .rustGetSingleUseTransparentAddressGapLimitReached:
     break
 case .rustQuantumSafeConditions:
     // The wallet could not be read for this account: report it.
-    break
-case .synchronizerNoShieldedPoolSelected:
-    // The caller chose no pool: ask the user to choose at least one.
-    break
-case .rustProposeTransferFromPools, .rustProposeSendMaxFromPools, .rustProposeTransparentTransfer:
-    // The proposal could not be built: say so, and offer another attempt.
     break
 case .quantumSafeNotSupported:
     // Quantum Safe is not available in this SDK yet: keep the feature hidden.
@@ -222,11 +203,9 @@ a version 7 transaction, and an amount below the smallest a post-quantum output 
 with kind `.invalidAmount`.
 
 `proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant still throw
-`ZcashError.rustProposalUnsupportedAddress` for such an address before NU8, as before, and so does
-`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`. Once NU8 is active they
-propose a version 7 transaction, and a balance below the smallest a post-quantum output may carry
-fails with kind `.invalidAmount` in `ZcashError.rustProposeSendMaxTransfer` (or
-`ZcashError.rustProposeSendMaxFromPools`).
+`ZcashError.rustProposalUnsupportedAddress` for such an address before NU8, as before. Once NU8 is
+active they propose a version 7 transaction, and a balance below the smallest a post-quantum output
+may carry fails with kind `.invalidAmount` in `ZcashError.rustProposeSendMaxTransfer`.
 
 Before:
 
@@ -263,11 +242,8 @@ do {
 ```
 
 `proposeTransfer(accountUUID:recipient:amount:memo:sizeBound:)` (`ZcashError.rustProposeTransfer`),
-`proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
-(`ZcashError.rustProposeTransferFromPools`),
-`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
-(`ZcashError.rustProposeTransparentTransfer`), and `proposefulfillingPaymentURI(_:accountUUID:)`
-and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
+`proposefulfillingPaymentURI(_:accountUUID:)` and
+`proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
 (`ZcashError.rustProposeTransferFromURI`) change the same way.
 
 ## From NU8, no transaction moves value into the Sapling pool

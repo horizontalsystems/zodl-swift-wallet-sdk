@@ -27,30 +27,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
-- Proposals from chosen pools (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
-  `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`:
-  - `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`) names a shielded pool to spend from.
-  - `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` proposes as
-    `proposeTransfer(accountUUID:recipient:amount:memo:)` does, spending notes only from the chosen
-    pools and never transparent funds.
-  - `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` proposes as
-    `proposeSendMax(accountUUID:recipient:memo:mode:)` does, spending every spendable note of the
-    chosen pools and none of the others.
-  - `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` proposes a transfer that spends
-    only the account's transparent funds: any non-coinbase output of any of its transparent
-    receivers, never shielded notes. Change is shielded. Privacy: the transaction publishes the
-    transparent inputs it spends, and spending the outputs of more than one of the account's
-    transparent receivers links those receivers to each other on-chain; tell the user before they
-    confirm. There is no send-max over transparent funds.
-
-  A payment the chosen funds cannot cover throws `rustProposalInsufficientFunds` (`ZRUST0154`), even
-  when the account's other funds could cover it. An empty pool set throws the new
-  `ZcashError.synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) before the wallet is read. Failures
-  without their own case surface as the new `ZcashError.rustProposeTransferFromPools` (`ZRUST0177`),
-  `rustProposeSendMaxFromPools` (`ZRUST0178`) and `rustProposeTransparentTransfer` (`ZRUST0179`),
-  each carrying a `RedactedRustError`. A conformer that does not implement these members inherits
-  defaults that throw instead of proposing.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
   `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address, the post-quantum
@@ -180,21 +156,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is proposed as a version 7 transaction once NU8 is active, where it was refused. Before NU8 a
   payment of more than zero zatoshis to it is refused as one to an address with no receiver the
   wallet can pay: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
-  variant throw `ZcashError.rustProposeTransfer`,
-  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
-  `ZcashError.rustProposeTransferFromPools`,
-  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
-  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  variant throw `ZcashError.rustProposeTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and its `sizeBound:` variant throw `ZcashError.rustProposeTransferFromURI`, each with
   `RedactedRustError.kind` `.noSupportedReceivers`. `proposeTransfer` and
   `proposefulfillingPaymentURI` reported `.noteSelectionFailed`, so a `catch` that matched it for
   such an address must match `.noSupportedReceivers` instead.
-  `proposeSendMax(accountUUID:recipient:memo:mode:)`, its `sizeBound:` variant and
-  `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` throw
+  `proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant throw
   `ZcashError.rustProposalUnsupportedAddress` before NU8, as before; that case carries no kind.
   Once NU8 is active, an amount below the smallest a post-quantum output may carry fails with
   kind `.invalidAmount`, in the same cases as above and in `ZcashError.rustProposeSendMaxTransfer`
-  or `ZcashError.rustProposeSendMaxFromPools` for a send-max. Creating a PCZT (Keystone, Ledger)
+  for a send-max. Creating a PCZT (Keystone, Ledger)
   for such a payment still fails with `ZcashError.rustCreatePCZTFromProposal`, now with a redacted
   message; that case carries the message only, not a kind.
 - `Synchronizer.proveMigrationTransactions(accountUUID:_:maxProofs:)` no longer throws
@@ -331,11 +302,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transparent-only, as a P2PKH address does. A payment of zero zatoshis to it is refused before any
   note is selected, with kind `.invalidPaymentRequest` where it failed with kind
   `.noteSelectionFailed`: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
-  variant throw `ZcashError.rustProposeTransfer`,
-  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
-  `ZcashError.rustProposeTransferFromPools`,
-  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
-  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  variant throw `ZcashError.rustProposeTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
   `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these methods
   fails with kind `.noSupportedReceivers` before NU8, where it failed with kind
@@ -382,10 +349,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applies there. An app that labels any of these heights as NU7 must name the height, or the network
   upgrade, instead.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
-  `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
-  `rustProposeTransparentTransfer` (`ZRUST0179`), `rustGetSingleUseTransparentAddressGapLimitReached`
-  (`ZRUST0180`), `rustQuantumSafeConditions` (`ZRUST0181`), `synchronizerNoShieldedPoolSelected`
-  (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
+  `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`), `rustQuantumSafeConditions`
+  (`ZRUST0181`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
   stops compiling until they are handled. See `MIGRATING.md`.
 - `getSingleUseTransparentAddress(accountUUID:)` throws the new
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) when the account has
