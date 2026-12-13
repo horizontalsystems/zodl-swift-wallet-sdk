@@ -72,7 +72,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     wallet reports them. They are read from the wallet, and availability can stay `.notSupported` while they
     all hold, because it also needs librustzcash to build the move. It throws for an account the wallet does not know
     and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
-    conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+    conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`). `QuantumSafeConditions` has a public
+    initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
   - `quantumSafeAddress(accountUUID:)` returns the account's most recently issued post-quantum address,
     and issues the first when none is issued yet. It needs `provisionQuantumSafeReceivers(accountUUID:seed:)`
     to have stored the account's post-quantum receivers first. It, `proposeQuantumSafeMove(accountUUID:sources:)`

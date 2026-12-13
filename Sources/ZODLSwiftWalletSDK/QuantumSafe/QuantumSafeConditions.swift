@@ -14,6 +14,14 @@ public struct QuantumSafeConditions: Equatable, Sendable {
     /// The network is not mainnet.
     public let isNetworkSupported: Bool
 
+    /// Creates conditions from their three values, for tests and app-side simulators. The SDK's own values
+    /// come from the wallet through `quantumSafeConditions(accountUUID:)`.
+    public init(isSeedAccount: Bool, isUpgradeActive: Bool, isNetworkSupported: Bool) {
+        self.isSeedAccount = isSeedAccount
+        self.isUpgradeActive = isUpgradeActive
+        self.isNetworkSupported = isNetworkSupported
+    }
+
     /// Whether all three conditions hold.
     public var allHold: Bool {
         isSeedAccount && isUpgradeActive && isNetworkSupported
