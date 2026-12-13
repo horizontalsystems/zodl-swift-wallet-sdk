@@ -1268,13 +1268,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs two
   new schema upgrades the first time.
 - A PCZT that decodes but fails validation (for example, two transparent inputs spending one outpoint)
-  makes `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
+  is refused when it is read. `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
   `zcashlc_extract_and_store_from_pczt`, `zcashlc_pczt_txid`,
-  `zcashlc_migration_keystone_build_sign_batch_qr_parts`,
-  `zcashlc_migration_keystone_apply_batch_signatures` and `zcashlc_ledger_sign_session_new` fail
-  with an error message that says the PCZT is invalid, and `zcashlc_pczt_requires_sapling_proofs`
-  returns `false`, as before. `zcashlc_ledger_sign_session_new` reported "the PCZT could not be
-  parsed" for it.
+  `zcashlc_migration_keystone_build_sign_batch_qr_parts` and
+  `zcashlc_migration_keystone_apply_batch_signatures` fail with an error message that says the PCZT
+  is invalid, the message they give for bytes they cannot read, and
+  `zcashlc_pczt_requires_sapling_proofs` returns `false`, as it does for such bytes.
+  `zcashlc_ledger_sign_session_new` fails with kind `InvalidInput` and the message "the PCZT is
+  invalid"; bytes that do not decode as a PCZT still fail it with "the PCZT could not be parsed".
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
   3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
   it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold

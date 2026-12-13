@@ -254,9 +254,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The wallet database gains two schema upgrades, which run the first time a wallet database is opened
   with this version; an existing wallet needs no action.
 - A PCZT that decodes but fails validation, for example one whose two transparent inputs spend the
-  same outpoint, is refused with an error that says the PCZT is invalid, instead of failing later
-  or being taken for another kind of bad input. This includes starting a Ledger signing session,
-  which failed with "the PCZT could not be parsed".
+  same outpoint, is refused as soon as it is read, with an error that says the PCZT is invalid,
+  instead of failing later or being taken for another kind of bad input. The PCZT methods throw the
+  error they already threw for a PCZT they cannot read. Starting a Ledger signing session on such a
+  PCZT fails with a Ledger error of kind `invalidInput` and the message "the PCZT is invalid"; bytes
+  that are not a PCZT still fail it with "the PCZT could not be parsed".
 - A Ledger signing session whose PCZT fails validation while the session plans, shapes or applies
   it now fails with a Ledger error of kind `invalidInput` and the message "the PCZT is invalid",
   where it failed as `transactionNotSignable` or `malformedReply`. Handle it as bad input from the

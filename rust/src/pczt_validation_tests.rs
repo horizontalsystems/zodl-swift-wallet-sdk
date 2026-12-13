@@ -245,14 +245,14 @@ fn applying_keystone_signatures_to_an_invalid_pczt_fails_cleanly() {
     assert_says_the_pczt_is_invalid(&last_error());
 }
 
-#[test]
-fn starting_a_ledger_session_on_an_invalid_pczt_fails_cleanly() {
+/// Starts a Ledger signing session on `pczt` and returns the kind and the lowercased reason of the
+/// Ledger error it fails with.
+fn ledger_session_refusal(pczt: &[u8]) -> (u32, String) {
     let (_dir, path, account) =
         crate::test_support::temp_wallet_db_with_account(NETWORK_ID_TESTNET);
     let account = uuid::Uuid::parse_str(&account)
         .expect("a uuid")
         .into_bytes();
-    let bytes = pczt_with_a_repeated_outpoint();
     // A `GET_FIRMWARE_VERSION` reply from a current device: payload, then status word 0x9000.
     let firmware_reply = [0x38, 0x30, 3, 9, 3, 2, 3, 22, 0x90, 0x00];
     let identity = c"tpk0-0664357ce23cfc75503e4b9f963dd88756bb0708657298d038a90fa757f01c5d";
@@ -264,8 +264,8 @@ fn starting_a_ledger_session_on_an_invalid_pczt_fails_cleanly() {
             path.len(),
             NETWORK_ID_TESTNET,
             account.as_ptr(),
-            bytes.as_ptr(),
-            bytes.len(),
+            pczt.as_ptr(),
+            pczt.len(),
             identity.as_ptr(),
             0,
             firmware_reply.as_ptr(),
@@ -276,9 +276,29 @@ fn starting_a_ledger_session_on_an_invalid_pczt_fails_cleanly() {
 
     let error = crate::ledger::zcashlc_ledger_take_last_error();
     assert!(!error.is_null(), "the failure must be reported");
+    let kind = unsafe { (*error).kind };
     let reason = unsafe { CStr::from_ptr((*error).reason) }
         .to_string_lossy()
         .to_lowercase();
     unsafe { crate::ledger::zcashlc_ledger_free_error(error) };
+    (kind, reason)
+}
+
+/// The reason is a constant: the crate's rendering of the validation error is not used.
+#[test]
+fn starting_a_ledger_session_on_an_invalid_pczt_fails_cleanly() {
+    let (kind, reason) = ledger_session_refusal(&pczt_with_a_repeated_outpoint());
+
+    assert_eq!(kind, crate::ledger::LedgerErrorKind::InvalidInput as u32);
     assert_says_the_pczt_is_invalid(&reason);
+    assert_eq!(reason, "the pczt is invalid");
+}
+
+/// Bytes that do not decode as a PCZT at all are not called invalid: the PCZT could not be parsed.
+#[test]
+fn starting_a_ledger_session_on_bytes_that_are_not_a_pczt_fails_as_unparsed() {
+    let (kind, reason) = ledger_session_refusal(b"not a pczt");
+
+    assert_eq!(kind, crate::ledger::LedgerErrorKind::InvalidInput as u32);
+    assert_eq!(reason, "the pczt could not be parsed");
 }
