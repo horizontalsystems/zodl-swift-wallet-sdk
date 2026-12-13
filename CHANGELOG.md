@@ -220,6 +220,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same outpoint, is refused with an error that says the PCZT is invalid, instead of failing later
   or being taken for another kind of bad input. This includes starting a Ledger signing session,
   which failed with "the PCZT could not be parsed".
+- A Ledger signing session whose PCZT fails validation while the session plans, shapes or applies
+  it now fails with a Ledger error of kind `invalidInput` and the message "the PCZT is invalid",
+  where it failed as `transactionNotSignable` or `malformedReply`. Handle it as bad input from the
+  caller, not as a device or app problem.
 - Fees follow the ZIP 2009 fee reduction. A transaction proposed for a block at or above mainnet
   height 3,590,000 (testnet 4,465,026) pays 1,000 zatoshis per logical action and at least 2,000,
   where it paid 5,000 and at least 10,000; below that height nothing changes. From that height

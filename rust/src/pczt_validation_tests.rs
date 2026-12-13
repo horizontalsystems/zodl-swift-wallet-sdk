@@ -98,6 +98,15 @@ fn pczt_with_a_repeated_outpoint() -> Vec<u8> {
     bytes
 }
 
+/// The [`ValidationError`] `Pczt::parse` gives for [`pczt_with_a_repeated_outpoint`], for tests
+/// elsewhere that need a real one.
+pub(crate) fn a_validation_error() -> ValidationError {
+    match Pczt::parse(&pczt_with_a_repeated_outpoint()) {
+        Err(pczt::ParseError::InvalidPczt(error)) => error,
+        other => panic!("the fixture must be refused as an invalid PCZT, got {other:?}"),
+    }
+}
+
 /// The FFI's last-error message, lowercased, for the call that has just failed.
 fn last_error() -> String {
     let length = zcashlc_last_error_length();

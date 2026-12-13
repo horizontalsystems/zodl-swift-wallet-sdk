@@ -43,14 +43,16 @@ use ffi_helpers::panic::catch_panic;
 use pczt::{Pczt, roles::updater::Updater};
 use pczt_ledger::{
     apdu::{Deadline, StatusWord},
+    apply::ApplyError,
     framing::{self, BleFrameSize, Deframer, FramingError},
     limits::{DeviceCaps, LimitViolation},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
+    plan::PlanError,
     session::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
         Stage,
     },
-    shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, TRANSPARENT_INTERNAL_SCOPE},
+    shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, ShapeError, TRANSPARENT_INTERNAL_SCOPE},
     viewing::{AccountViewingKeys, TransparentAccountKey},
 };
 use tracing::debug;
@@ -219,11 +221,27 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
+/// The message for a PCZT that librustzcash's validation refuses.
+const INVALID_PCZT: &str = "the PCZT is invalid";
+
 /// Classifies a signing-session failure. `is_restartable` is the session's own verdict.
 fn session_error(e: &SessionError, is_restartable: bool) -> LedgerError {
     use LedgerErrorKind::*;
     let error = match e {
         SessionError::Parse(_) => LedgerError::invalid_input("the PCZT could not be parsed"),
+        // The PCZT itself is what librustzcash refuses, so no other verdict applies. The crate's
+        // rendering is not used: the PCZT's contents are not for an error message.
+        SessionError::Validation(violations)
+            if violations
+                .iter()
+                .any(|v| matches!(v, LedgerViolation::Plan(PlanError::InvalidPczt(_)))) =>
+        {
+            LedgerError::invalid_input(INVALID_PCZT)
+        }
+        SessionError::Shape(ShapeError::InvalidPczt(_))
+        | SessionError::Apply(ApplyError::InvalidPczt(_)) => {
+            LedgerError::invalid_input(INVALID_PCZT)
+        }
         SessionError::Validation(violations) => {
             let too_old = violations.iter().any(|v| {
                 matches!(

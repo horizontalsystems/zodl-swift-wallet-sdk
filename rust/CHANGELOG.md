@@ -27,6 +27,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
   first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
   current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+- The `FfiLedgerError` of a Ledger signing session (`zcashlc_ledger_take_last_error`) has kind
+  `InvalidInput` and the message "the PCZT is invalid" when the PCZT fails validation while the
+  session plans, shapes or applies it. It had kind `TransactionNotSignable` or `MalformedReply`.
 
 ### Added
 
