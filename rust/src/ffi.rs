@@ -142,10 +142,11 @@ pub struct QuantumSafeConditions {
 
 impl From<crate::quantum_safe::QuantumSafeConditions> for QuantumSafeConditions {
     fn from(conditions: crate::quantum_safe::QuantumSafeConditions) -> Self {
+        use crate::quantum_safe::{AccountOrigin, NetworkSupport, UpgradeStatus};
         QuantumSafeConditions {
-            is_seed_account: conditions.is_seed_account,
-            is_upgrade_active: conditions.is_upgrade_active,
-            is_network_supported: conditions.is_network_supported,
+            is_seed_account: conditions.account_origin() == AccountOrigin::Seed,
+            is_upgrade_active: conditions.upgrade() == UpgradeStatus::Active,
+            is_network_supported: conditions.network() == NetworkSupport::Supported,
         }
     }
 }

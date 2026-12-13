@@ -6,23 +6,95 @@
 //! and the network parameters; it neither derives the account's post-quantum address nor builds
 //! the move.
 
+use std::fmt;
+
 use zcash_client_backend::data_api::{Account, AccountSource, WalletRead};
 use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
 
 #[cfg(test)]
 mod tests;
 
+/// Where an account's keys come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AccountOrigin {
+    /// Derived from the wallet's seed.
+    Seed,
+    /// Imported from a viewing key: a Ledger, Keystone or view-only account.
+    Imported,
+}
+
+/// Whether NU8 is active at the block after the wallet's chain tip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpgradeStatus {
+    /// NU8 is active at the next block.
+    Active,
+    /// NU8 is not active at the next block, or the wallet has not scanned and so has no chain tip.
+    NotActive,
+}
+
+/// Whether Move to Quantum Safe may run on the wallet's network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetworkSupport {
+    /// Testnet or a regtest network.
+    Supported,
+    /// Mainnet, where the move is not offered.
+    Mainnet,
+}
+
 /// The three conditions for Move to Quantum Safe to be available for an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct QuantumSafeConditions {
-    /// The account is derived from the wallet's seed, not imported from a viewing key.
-    pub is_seed_account: bool,
-    /// NU8 is active at the next block, the one after the wallet's chain tip. A wallet that has
-    /// not scanned has no chain tip, so it is not active.
-    pub is_upgrade_active: bool,
-    /// The network is not mainnet.
-    pub is_network_supported: bool,
+    account_origin: AccountOrigin,
+    upgrade: UpgradeStatus,
+    network: NetworkSupport,
 }
+
+impl QuantumSafeConditions {
+    /// Whether the account is derived from the wallet's seed or imported from a viewing key.
+    pub(crate) fn account_origin(&self) -> AccountOrigin {
+        self.account_origin
+    }
+
+    /// Whether NU8 is active at the next block, the one after the wallet's chain tip.
+    pub(crate) fn upgrade(&self) -> UpgradeStatus {
+        self.upgrade
+    }
+
+    /// Whether the move may run on the wallet's network.
+    pub(crate) fn network(&self) -> NetworkSupport {
+        self.network
+    }
+}
+
+/// Why [`quantum_safe_conditions`] could not compute the conditions.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum QuantumSafeConditionsError<DbE> {
+    /// Reading the account from the wallet failed.
+    AccountRead(DbE),
+    /// The wallet has no such account.
+    UnknownAccount,
+    /// Reading the wallet's chain height failed.
+    ChainHeightRead(DbE),
+}
+
+impl<DbE: fmt::Display> fmt::Display for QuantumSafeConditionsError<DbE> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            QuantumSafeConditionsError::AccountRead(e) => {
+                write!(f, "Error while fetching the account: {e}")
+            }
+            QuantumSafeConditionsError::UnknownAccount => {
+                write!(f, "The wallet has no such account.")
+            }
+            QuantumSafeConditionsError::ChainHeightRead(e) => {
+                write!(f, "Error while fetching chain height: {e}")
+            }
+        }
+    }
+}
+
+impl<DbE: fmt::Debug + fmt::Display> std::error::Error for QuantumSafeConditionsError<DbE> {}
 
 /// Computes the [`QuantumSafeConditions`] of `account`, judging NU8 at the chain tip plus one, as
 /// the pool migration's gate does.
@@ -32,30 +104,37 @@ pub(crate) fn quantum_safe_conditions<DbT, P>(
     db: &DbT,
     params: &P,
     account: DbT::AccountId,
-) -> anyhow::Result<QuantumSafeConditions>
+) -> Result<QuantumSafeConditions, QuantumSafeConditionsError<DbT::Error>>
 where
     DbT: WalletRead,
-    DbT::Error: std::fmt::Display,
     P: Parameters,
 {
     let account = db
         .get_account(account)
-        .map_err(|e| anyhow::anyhow!("Error while fetching the account: {}", e))?
-        .ok_or_else(|| anyhow::anyhow!("The wallet has no such account."))?;
-    let is_seed_account = matches!(account.source(), AccountSource::Derived { .. });
+        .map_err(QuantumSafeConditionsError::AccountRead)?
+        .ok_or(QuantumSafeConditionsError::UnknownAccount)?;
+    let account_origin = match account.source() {
+        AccountSource::Derived { .. } => AccountOrigin::Seed,
+        AccountSource::Imported { .. } => AccountOrigin::Imported,
+    };
 
     let next_height = db
         .chain_height()
-        .map_err(|e| anyhow::anyhow!("Error while fetching chain height: {}", e))?
+        .map_err(QuantumSafeConditionsError::ChainHeightRead)?
         .map(|tip| tip + 1);
-    let is_upgrade_active = match (next_height, params.activation_height(NetworkUpgrade::Nu8)) {
-        (Some(next), Some(activation)) => next >= activation,
-        _ => false,
+    let upgrade = match (next_height, params.activation_height(NetworkUpgrade::Nu8)) {
+        (Some(next), Some(activation)) if next >= activation => UpgradeStatus::Active,
+        _ => UpgradeStatus::NotActive,
+    };
+
+    let network = match params.network_type() {
+        NetworkType::Main => NetworkSupport::Mainnet,
+        NetworkType::Test | NetworkType::Regtest => NetworkSupport::Supported,
     };
 
     Ok(QuantumSafeConditions {
-        is_seed_account,
-        is_upgrade_active,
-        is_network_supported: params.network_type() != NetworkType::Main,
+        account_origin,
+        upgrade,
+        network,
     })
 }

@@ -43,7 +43,6 @@ use zcash_client_backend::{
         TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
-        error::{Error as WalletError, PcztError},
         scanning::ScanPriority,
         wallet::{
             self, SignerView, SpendingKeys, create_pczt_from_proposal,
@@ -64,7 +63,7 @@ use zcash_client_backend::{
     },
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
-    wallet::{Exposure, GapMetadata, NoteId, OvkPolicy, WalletTransparentOutput},
+    wallet::{Exposure, NoteId, OvkPolicy, WalletTransparentOutput},
     zip321::TransactionRequest,
 };
 use zcash_client_sqlite::{
@@ -133,6 +132,7 @@ mod ohttp_relay_sources;
 mod ohttp_state_files;
 mod ohttp_weights_v2;
 mod payment_uri;
+mod pczt_errors;
 #[cfg(test)]
 mod pczt_pq_tests;
 mod pczt_txid;
@@ -1357,7 +1357,8 @@ pub unsafe extern "C" fn zcashlc_get_single_use_taddr(
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
         let (addr, gap_position, gap_limit) =
-            single_use_address::reserve_single_use_address(&mut db_data, account_uuid)?;
+            single_use_address::reserve_single_use_address(&mut db_data, account_uuid)
+                .map_err(single_use_address::SingleUseAddressError::into_ffi_error)?;
         Ok(ffi::SingleUseTaddr::from_rust(
             &network,
             &addr,
@@ -3815,25 +3816,6 @@ where
     )
 }
 
-/// The failure `zcashlc_create_pczt_from_proposal` reports for `e`, which
-/// `create_pczt_from_proposal` returned.
-///
-/// Only the refusal of a payment to a post-quantum receiver is classified, since a wallet can act
-/// on it (pay without a PCZT, or not at all). Every other failure keeps its message.
-fn pczt_creation_error<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
-    e: &WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,
-) -> anyhow::Error
-where
-    WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>: std::fmt::Display,
-{
-    // UPSTREAM(lrz): PCZT support for post-quantum receivers
-    if matches!(e, WalletError::Pczt(PcztError::PqReceiverNotSupported)) {
-        debug!("create_pczt_from_proposal failed: {e}");
-        return anyhow::Error::from(ClassifiedError::classify("create_pczt_from_proposal", e));
-    }
-    anyhow!("Error creating PCZT from single-step proposal: {}", e)
-}
-
 /// Creates a transaction from the given proposal.
 ///
 /// Returns the row index of the newly-created transaction in the `transactions` table
@@ -4102,7 +4084,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
-            .map_err(|e| pczt_creation_error(&e))?;
+            .map_err(|e| pczt_errors::pczt_creation_error(e).into_ffi_error())?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {
                 anyhow!("Failed to serialize PCZT: {:?}", e)
@@ -4185,7 +4167,7 @@ pub unsafe extern "C" fn zcashlc_pczt_requires_sapling_proofs(
         let pczt_bytes = unsafe { slice::from_raw_parts(pczt_ptr, pczt_len) };
         let pczt = Pczt::parse(pczt_bytes).map_err(|e| anyhow!("Invalid PCZT: {:?}", e))?;
 
-        let prover = Prover::new(pczt).map_err(|e| anyhow!("the PCZT is invalid: {e:?}"))?;
+        let prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         Ok(prover.requires_sapling_proofs())
     });
@@ -4253,7 +4235,7 @@ pub unsafe extern "C" fn zcashlc_add_proofs_to_pczt(
         let pczt_branch_id = BranchId::try_from(*pczt.global().consensus_branch_id())
             .map_err(|_| anyhow!("PCZT has an invalid consensus branch id"))?;
 
-        let mut prover = Prover::new(pczt).map_err(|e| anyhow!("the PCZT is invalid: {e:?}"))?;
+        let mut prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         // Orchard and Ironwood share the Orchard-family proving system. The circuit
         // governing each pool under this PCZT's consensus branch selects the proving

@@ -54,13 +54,26 @@ fn reserving_past_the_gap_limit_is_classified() {
         }
     };
     assert!(!reserved.is_empty());
-    let classified = error
+    assert!(matches!(error, SingleUseAddressError::GapLimitReached));
+
+    let crossing = error.into_ffi_error();
+    let classified = crossing
         .downcast_ref::<ClassifiedError>()
         .expect("the failure is classified");
     assert_eq!(classified.kind(), ErrorKind::GapLimitReached);
-    let rendered = format!("{error}");
+    let rendered = format!("{crossing}");
     assert!(
         reserved.iter().all(|a| !rendered.contains(a.as_str())),
         "the message names an address"
+    );
+}
+
+#[test]
+fn any_other_failure_crosses_the_ffi_unclassified_with_its_message() {
+    let crossing = SingleUseAddressError::NoAddressReserved.into_ffi_error();
+    assert!(crossing.downcast_ref::<ClassifiedError>().is_none());
+    assert_eq!(
+        crossing.to_string(),
+        "Unable to reserve a new one-time-use address"
     );
 }

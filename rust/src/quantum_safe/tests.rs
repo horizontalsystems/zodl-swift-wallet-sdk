@@ -6,7 +6,7 @@
 //! at chosen heights around the wallet's chain tip for the upgrade rule.
 
 use zcash_client_backend::data_api::{
-    Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite as _,
+    AccountBirthday, AccountPurpose, WalletWrite as _,
     testing::{TestBuilder, TestState},
 };
 use zcash_client_sqlite::{
@@ -69,7 +69,7 @@ fn a_seed_derived_account_is_a_seed_account() {
     let st = scanned_wallet();
     let conditions =
         quantum_safe_conditions(st.wallet(), &nu8_network(), seed_account(&st)).unwrap();
-    assert!(conditions.is_seed_account);
+    assert_eq!(conditions.account_origin(), AccountOrigin::Seed);
 }
 
 #[test]
@@ -91,11 +91,12 @@ fn an_imported_account_is_not_a_seed_account() {
 
     let conditions = quantum_safe_conditions(st.wallet(), &nu8_network(), imported.id()).unwrap();
 
-    assert!(!conditions.is_seed_account);
-    assert!(
+    assert_eq!(conditions.account_origin(), AccountOrigin::Imported);
+    assert_eq!(
         quantum_safe_conditions(st.wallet(), &nu8_network(), seed_account(&st))
             .unwrap()
-            .is_seed_account,
+            .account_origin(),
+        AccountOrigin::Seed,
         "the seed account of the same wallet still is one"
     );
 }
@@ -105,7 +106,7 @@ fn the_upgrade_is_active_on_a_network_that_has_activated_it_after_a_scanned_bloc
     let st = scanned_wallet();
     let conditions =
         quantum_safe_conditions(st.wallet(), &nu8_network(), seed_account(&st)).unwrap();
-    assert!(conditions.is_upgrade_active);
+    assert_eq!(conditions.upgrade(), UpgradeStatus::Active);
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn the_upgrade_is_not_active_on_a_network_without_it() {
     let conditions =
         quantum_safe_conditions(st.wallet(), &network_with_nu8_at(None), seed_account(&st))
             .unwrap();
-    assert!(!conditions.is_upgrade_active);
+    assert_eq!(conditions.upgrade(), UpgradeStatus::NotActive);
 }
 
 #[test]
@@ -123,7 +124,7 @@ fn the_upgrade_is_not_active_on_a_wallet_that_has_not_scanned() {
     assert_eq!(st.wallet().chain_height().unwrap(), None);
     let conditions =
         quantum_safe_conditions(st.wallet(), &nu8_network(), seed_account(&st)).unwrap();
-    assert!(!conditions.is_upgrade_active);
+    assert_eq!(conditions.upgrade(), UpgradeStatus::NotActive);
 }
 
 #[test]
@@ -137,12 +138,21 @@ fn the_upgrade_is_judged_at_the_block_after_the_chain_tip() {
             seed_account(&st),
         )
         .unwrap()
-        .is_upgrade_active
+        .upgrade()
     };
-    assert!(judged(next), "activating at the next block is active");
-    assert!(judged(next - 1), "activating at the tip is active");
-    assert!(
-        !judged(next + 1),
+    assert_eq!(
+        judged(next),
+        UpgradeStatus::Active,
+        "activating at the next block is active"
+    );
+    assert_eq!(
+        judged(next - 1),
+        UpgradeStatus::Active,
+        "activating at the tip is active"
+    );
+    assert_eq!(
+        judged(next + 1),
+        UpgradeStatus::NotActive,
         "activating one block after the next is not"
     );
 }
@@ -152,22 +162,24 @@ fn mainnet_is_not_a_supported_network() {
     let st = scanned_wallet();
     let conditions =
         quantum_safe_conditions(st.wallet(), &Network::MainNetwork, seed_account(&st)).unwrap();
-    assert!(!conditions.is_network_supported);
+    assert_eq!(conditions.network(), NetworkSupport::Mainnet);
 }
 
 #[test]
 fn testnet_and_regtest_are_supported_networks() {
     let st = scanned_wallet();
     let account = seed_account(&st);
-    assert!(
+    assert_eq!(
         quantum_safe_conditions(st.wallet(), &Network::TestNetwork, account)
             .unwrap()
-            .is_network_supported
+            .network(),
+        NetworkSupport::Supported
     );
-    assert!(
+    assert_eq!(
         quantum_safe_conditions(st.wallet(), &nu8_network(), account)
             .unwrap()
-            .is_network_supported,
+            .network(),
+        NetworkSupport::Supported,
         "a local network is a regtest network"
     );
 }
@@ -176,7 +188,10 @@ fn testnet_and_regtest_are_supported_networks() {
 fn an_unknown_account_is_an_error() {
     let st = scanned_wallet();
     let unknown = AccountUuid::from_uuid(uuid::Uuid::from_bytes([9; 16]));
-    assert!(quantum_safe_conditions(st.wallet(), &nu8_network(), unknown).is_err());
+    assert!(matches!(
+        quantum_safe_conditions(st.wallet(), &nu8_network(), unknown),
+        Err(QuantumSafeConditionsError::UnknownAccount)
+    ));
 }
 
 /// The conditions of `account_uuid` in the testnet wallet database at `db_path`, read through

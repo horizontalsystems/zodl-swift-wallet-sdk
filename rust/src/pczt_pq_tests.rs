@@ -132,11 +132,16 @@ fn a_pczt_for_a_post_quantum_payment_is_refused_as_no_supported_receiver() {
     )
     .expect_err("a PCZT cannot carry a post-quantum output");
 
-    let mapped = crate::pczt_creation_error(&refusal);
+    let mapped = crate::pczt_errors::pczt_creation_error(refusal);
+    assert!(matches!(
+        mapped,
+        crate::pczt_errors::PcztCreationError::PqReceiverNotSupported(_)
+    ));
 
-    let classified = mapped
+    let crossing = mapped.into_ffi_error();
+    let classified = crossing
         .downcast_ref::<ClassifiedError>()
         .expect("the refusal is classified");
     assert_eq!(classified.kind(), ErrorKind::NoSupportedReceivers);
-    assert!(!mapped.to_string().contains(&encoded.encode()));
+    assert!(!crossing.to_string().contains(&encoded.encode()));
 }
