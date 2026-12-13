@@ -28,6 +28,33 @@ extension SDKSynchronizer {
         /// Protocol identifier, see consensus/upgrades.cpp. Informational; normalize with
         /// `ConsensusBranchID.fromString(_:)` before comparing values across servers.
         public let consensusBranchID: String
+        /// Name of the next pending network upgrade, empty if none is scheduled. Untrusted.
+        public let upgradeName: String
+        /// Height of the next pending network upgrade, zero if none is scheduled. Untrusted and
+        /// unclamped: a caller acting on it must bound it itself.
+        public let upgradeHeight: UInt64
+
+        public init(
+            endpoint: LightWalletEndpoint,
+            responseTime: TimeInterval,
+            blockHeight: BlockHeight,
+            estimatedHeight: BlockHeight,
+            chainName: String,
+            saplingActivationHeight: BlockHeight,
+            consensusBranchID: String,
+            upgradeName: String = "",
+            upgradeHeight: UInt64 = 0
+        ) {
+            self.endpoint = endpoint
+            self.responseTime = responseTime
+            self.blockHeight = blockHeight
+            self.estimatedHeight = estimatedHeight
+            self.chainName = chainName
+            self.saplingActivationHeight = saplingActivationHeight
+            self.consensusBranchID = consensusBranchID
+            self.upgradeName = upgradeName
+            self.upgradeHeight = upgradeHeight
+        }
     }
 
     /// Consensus branch the local rules expect at `height`, for comparing against
@@ -106,7 +133,9 @@ extension SDKSynchronizer {
             estimatedHeight: BlockHeight(clamping: info.estimatedHeight),
             chainName: info.chainName,
             saplingActivationHeight: BlockHeight(clamping: info.saplingActivationHeight),
-            consensusBranchID: info.consensusBranchID
+            consensusBranchID: info.consensusBranchID,
+            upgradeName: info.upgradeName,
+            upgradeHeight: info.upgradeHeight
         )
     }
 }

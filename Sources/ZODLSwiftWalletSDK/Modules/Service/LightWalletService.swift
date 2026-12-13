@@ -127,6 +127,12 @@ protocol LightWalletdInfo {
 
     /// example: "/MagicBean:4.1.1/"
     var zcashdSubversion: String { get }
+
+    /// name of next pending network upgrade, empty if none scheduled
+    var upgradeName: String { get }
+
+    /// height of next pending upgrade, zero if none is scheduled
+    var upgradeHeight: UInt64 { get }
 }
 
 protocol LightWalletServiceResponse {

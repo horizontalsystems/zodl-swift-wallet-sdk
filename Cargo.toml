@@ -1,6 +1,6 @@
 [package]
 name = "libzcashlc"
-version = "8.2.0"
+version = "8.2.0-hs.2"
 authors = [
   "Jack Grigg <thestr4d@gmail.com>",
   "Lukas Korba <lukas@zodl.com>",
@@ -42,7 +42,7 @@ zcash_client_sqlite = { version = "0.23", features = ["orchard", "transparent-in
 zcash_note_encryption = "0.5.1"
 zcash_primitives = "0.31"
 zcash_proofs = "0.31"
-zcash_protocol = { version = "0.11", features = ["local-consensus"] }
+zcash_protocol = { version = "0.11", features = ["local-consensus", "hs-runtime-nu8"] }
 zcash_pool_migration = { version = "0.2", features = ["wallet"] }
 zcash_script = "0.6"
 zip32 = "0.3"
@@ -257,21 +257,28 @@ strip = false
 # Arti that zodl-slipstream 0.7.0 uses. Arti 0.43's guard sampler returns no guards while the Tor
 # consensus omits its bandwidth-weights line, so Tor never builds a circuit. Every librustzcash
 # crate in the graph is pinned to the same revision, because they depend on each other by path.
-# Remove these pins once a librustzcash release ships Arti 0.44 or later.
-equihash = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-pczt = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_client_sqlite = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
-zip321 = { git = "https://github.com/zcash/librustzcash", rev = "9a3ffd33a8cd05be03d3fddceeeb571cb3208b61" }
+# Keep the HS revision for runtime NU8 support.
+equihash = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+f4jumble = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+pczt = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_address = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_client_backend = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_client_sqlite = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_encoding = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_keys = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_pool_migration = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_primitives = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_proofs = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_protocol = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zcash_transparent = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+zip321 = { git = "https://github.com/horizontalsystems/librustzcash", rev = "b10866db33fe2e71687205cf0e4f38dbc99bdf55" }
+
+# NU8 compatibility on the 0.25 backend line:
+# slipstream leaves an unreadable (v7) transaction un-enhanced; the voting and Ledger crates
+# handle the new `Nu8` enum members.
+zodl-slipstream = { git = "https://github.com/horizontalsystems/slipstream", rev = "a2b12a072e3309e5281fa0ba7128c8d11ce68563" }
+zcash_voting = { git = "https://github.com/horizontalsystems/zcash_voting", rev = "ebc2b5e724e71ab8b27f686b75a3c167a2a08271" }
+pczt_ledger = { git = "https://github.com/horizontalsystems/pczt-ledger", rev = "07748919636acad2951603ecadaadd6e7d3e2212" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

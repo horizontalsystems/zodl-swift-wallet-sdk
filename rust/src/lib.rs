@@ -84,7 +84,7 @@ use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::{
     ShieldedPool,
     consensus::{
-        BlockHeight, BranchId, Network,
+        self, BlockHeight, BranchId, Network,
         Network::{MainNetwork, TestNetwork},
         NetworkType, NetworkUpgrade, Parameters,
     },
@@ -3180,6 +3180,63 @@ pub extern "C" fn zcashlc_branch_id_for_height(height: i32, network_id: u32) -> 
         Ok(branch_id as i32)
     });
     unwrap_exc_or(res, -1)
+}
+
+/// The standard network an `network_id` names for the HS NU8 bridge; `None` for regtest/unknown.
+fn nu8_bridge_network(network_id: u32) -> Option<NetworkType> {
+    match network_id {
+        NETWORK_ID_MAINNET => Some(NetworkType::Main),
+        NETWORK_ID_TESTNET => Some(NetworkType::Test),
+        _ => None,
+    }
+}
+
+/// HS NU8 bridge: sets the NU8 activation height of Mainnet (1) or Testnet (0) for the whole
+/// process, until cleared or the process exits. Every later `zcashlc_*` call on that network —
+/// branch selection, transaction building, the slipstream engine — uses it in place of the
+/// compiled-in height.
+///
+/// Returns `false`, leaving the height unchanged, for a regtest or unknown `network_id`, a height
+/// that does not fit a block height (`<= 0` or above `u32::MAX`), or one at or below NU7's.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_set_nu8_activation_height(network_id: u32, height: i64) -> bool {
+    let Some(network) = nu8_bridge_network(network_id) else {
+        return false;
+    };
+    let Some(height) = u32::try_from(height).ok().filter(|h| *h > 0) else {
+        return false;
+    };
+    consensus::set_nu8_activation_height_override(network, Some(BlockHeight::from_u32(height)))
+        .is_ok()
+}
+
+/// HS NU8 bridge: drops the height set with [`zcashlc_set_nu8_activation_height`], so the
+/// compiled-in height applies again. `false` for a regtest or unknown `network_id`.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_clear_nu8_activation_height(network_id: u32) -> bool {
+    nu8_bridge_network(network_id)
+        .is_some_and(|network| consensus::set_nu8_activation_height_override(network, None).is_ok())
+}
+
+/// HS NU8 bridge: the NU8 activation height in effect (the runtime one, else the compiled-in
+/// one), or `-1` when NU8 has none on that network or `network_id` is regtest/unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_nu8_activation_height(network_id: u32) -> i64 {
+    nu8_bridge_network(network_id)
+        .and_then(|network| match network {
+            NetworkType::Main => MainNetwork.activation_height(NetworkUpgrade::Nu8),
+            _ => TestNetwork.activation_height(NetworkUpgrade::Nu8),
+        })
+        .map_or(-1, |height| i64::from(u32::from(height)))
+}
+
+/// HS NU8 bridge: the compiled-in NU8 activation height, ignoring any runtime one; `-1` when the
+/// build has none for that network or `network_id` is regtest/unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_nu8_activation_height_default(network_id: u32) -> i64 {
+    nu8_bridge_network(network_id)
+        .and_then(consensus::nu8_activation_height_default)
+        .map_or(-1, |height| i64::from(u32::from(height)))
 }
 
 /// Reports the proof-of-work target spacing era containing `height` on the network `network_id`
@@ -7005,6 +7062,38 @@ pub(crate) fn lock_custom_network() -> CustomNetworkGuard {
     }
 }
 
+/// Serializes the tests that write the process-global HS NU8 activation height, and the tests that
+/// assert NU8 heights of the standard networks, which a concurrent write would move.
+#[cfg(test)]
+static NU8_OVERRIDE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Exclusive use of the NU8 override for one test; clears it when the test ends.
+#[cfg(test)]
+pub(crate) struct Nu8OverrideGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for Nu8OverrideGuard {
+    fn drop(&mut self) {
+        for network in [NetworkType::Main, NetworkType::Test] {
+            let _ = consensus::set_nu8_activation_height_override(network, None);
+        }
+    }
+}
+
+/// Take the NU8 override for the duration of the calling test, starting from no override.
+#[cfg(test)]
+pub(crate) fn lock_nu8_override() -> Nu8OverrideGuard {
+    let lock = NU8_OVERRIDE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for network in [NetworkType::Main, NetworkType::Test] {
+        let _ = consensus::set_nu8_activation_height_override(network, None);
+    }
+    Nu8OverrideGuard { _lock: lock }
+}
+
 /// Maps an FFI `network_id` to its [`NetworkType`], used to select the base identity of a custom network.
 fn network_type_for_id(network_id: u32) -> Option<NetworkType> {
     match network_id {
@@ -7063,6 +7152,7 @@ pub extern "C" fn zcashlc_set_custom_network(
         nu6_2: height(nu6_2),
         nu6_3: height(nu6_3),
         nu7: height(nu7),
+        nu8: None,
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7257,6 +7347,7 @@ mod tests {
                 nu6_2: height,
                 nu6_3: height,
                 nu7: height,
+                nu8: None,
             },
         };
         assert_eq!(
@@ -8567,6 +8658,92 @@ mod tests {
         ffi_helpers::error_handling::take_last_error()
             .expect("a failed check records a last error")
             .to_string()
+    }
+
+    /// HS NU8 bridge: the runtime NU8 height moves branch selection, can be cleared back to the
+    /// compiled-in height, and refuses values that are not a height after NU7. Mainnet is written
+    /// at a height no other test reaches, and Testnet is only probed with refused values.
+    #[test]
+    fn nu8_runtime_activation_height() {
+        let _nu8 = crate::lock_nu8_override();
+        const NU7_BRANCH: i32 = 0x7719_0AD9;
+        const NU8_BRANCH: i32 = 0x42E1_3092;
+        const FAR: i64 = 2_000_000_000;
+
+        assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_MAINNET), -1);
+        assert_eq!(zcashlc_nu8_activation_height_default(NETWORK_ID_MAINNET), -1);
+        assert_eq!(zcashlc_nu8_activation_height_default(NETWORK_ID_TESTNET), 4_726_000);
+        assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_TESTNET), 4_726_000);
+
+        assert!(zcashlc_set_nu8_activation_height(NETWORK_ID_MAINNET, FAR));
+        assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_MAINNET), FAR);
+        assert_eq!(zcashlc_nu8_activation_height_default(NETWORK_ID_MAINNET), -1);
+        assert_eq!(
+            zcashlc_branch_id_for_height((FAR - 1) as i32, NETWORK_ID_MAINNET),
+            NU7_BRANCH
+        );
+        assert_eq!(
+            zcashlc_branch_id_for_height(FAR as i32, NETWORK_ID_MAINNET),
+            NU8_BRANCH
+        );
+        assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_TESTNET), 4_726_000);
+
+        assert!(zcashlc_clear_nu8_activation_height(NETWORK_ID_MAINNET));
+        assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_MAINNET), -1);
+
+        // Refused values leave the height unchanged.
+        let testnet_nu7 = 4_465_026;
+        for refused in [-1, 0, testnet_nu7, i64::from(u32::MAX) + 1, i64::MAX] {
+            assert!(
+                !zcashlc_set_nu8_activation_height(NETWORK_ID_TESTNET, refused),
+                "{refused} must be refused"
+            );
+            assert_eq!(zcashlc_nu8_activation_height(NETWORK_ID_TESTNET), 4_726_000);
+        }
+        for network_id in [NETWORK_ID_REGTEST, 99] {
+            assert!(!zcashlc_set_nu8_activation_height(network_id, FAR));
+            assert!(!zcashlc_clear_nu8_activation_height(network_id));
+            assert_eq!(zcashlc_nu8_activation_height(network_id), -1);
+            assert_eq!(zcashlc_nu8_activation_height_default(network_id), -1);
+        }
+    }
+
+    /// NU8: Testnet moves to branch `0x42E13092` at height 4,726,000 and Mainnet has no NU8
+    /// height yet. A v6 transaction built for NU8 is read back, and passes the submission check
+    /// only once the next block is under NU8.
+    #[test]
+    fn nu8_branch_selection_and_v6_transactions() {
+        let _nu8 = crate::lock_nu8_override();
+        const NU7_BRANCH: i32 = 0x7719_0AD9;
+        const NU8_BRANCH: i32 = 0x42E1_3092;
+        const TESTNET_NU8: i32 = 4_726_000;
+
+        assert_eq!(
+            zcashlc_branch_id_for_height(TESTNET_NU8 - 1, NETWORK_ID_TESTNET),
+            NU7_BRANCH
+        );
+        assert_eq!(
+            zcashlc_branch_id_for_height(TESTNET_NU8, NETWORK_ID_TESTNET),
+            NU8_BRANCH
+        );
+        assert_eq!(
+            zcashlc_branch_id_for_height(9_000_000, NETWORK_ID_MAINNET),
+            NU7_BRANCH
+        );
+
+        let raw = empty_v6_transaction(BranchId::Nu8, 0);
+        let parsed = zcash_primitives::transaction::Transaction::read(&raw[..], BranchId::Sapling)
+            .expect("a v6 transaction built for NU8 parses");
+        assert_eq!(parsed.consensus_branch_id(), BranchId::Nu8);
+
+        let fixture = SubmissionFixture::new(NETWORK_ID_TESTNET, Some(TESTNET_NU8 as u32 - 100));
+        // The next block is the last one under NU7: an NU8 transaction is for another branch.
+        assert_eq!(fixture.check(&raw, i64::from(TESTNET_NU8) - 2), 1);
+        // The next block is the activation block.
+        assert_eq!(fixture.check(&raw, i64::from(TESTNET_NU8) - 1), 0);
+        // An NU7 transaction no longer fits from there on.
+        let nu7 = empty_v6_transaction(BranchId::Nu7, 0);
+        assert_eq!(fixture.check(&nu7, i64::from(TESTNET_NU8) - 1), 1);
     }
 
     /// The check answers 0 for a transaction that can be valid in the next block, 1 for one built
@@ -11313,6 +11490,7 @@ mod slipstream_anchor_retention_tests {
             nu6_2: None,
             nu6_3: None,
             nu7: None,
+            nu8: None,
         };
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }
