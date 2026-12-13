@@ -50,8 +50,23 @@ where
                 } => Err(anyhow!(
                     "A fresh reservation reported a one-time-use address beyond the gap"
                 )),
-                _ => Err(anyhow!(
-                    "Exposure metadata invalid for a newly generated address."
+                Exposure::Exposed {
+                    gap_metadata: GapMetadata::GapRecoverable { .. },
+                    ..
+                } => Err(anyhow!(
+                    "A fresh reservation reported a one-time-use address that is already recoverable"
+                )),
+                Exposure::Exposed {
+                    gap_metadata: GapMetadata::DerivationUnknown,
+                    ..
+                } => Err(anyhow!(
+                    "A fresh reservation reported a one-time-use address with unknown derivation"
+                )),
+                Exposure::Unknown => Err(anyhow!(
+                    "A fresh reservation reported a one-time-use address as not exposed"
+                )),
+                Exposure::CannotKnow => Err(anyhow!(
+                    "A fresh reservation reported that exposure of a one-time-use address cannot be known"
                 )),
             }
         }
