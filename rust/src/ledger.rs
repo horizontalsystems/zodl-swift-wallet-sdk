@@ -231,15 +231,14 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
-/// Whether a violation goes away on a newer app: the PCZT instructions, the Ironwood pool, or an
-/// app that hashes memos (before v3.9.4).
+/// Whether a violation goes away on a newer app: the PCZT instructions or the Ironwood pool. A
+/// memo the app would have to hash is not one: every app from the v3.12.0 floor reviews a hashed
+/// memo, so that refusal cannot be cleared by an update and is reported as not signable.
 fn is_app_age(violation: &LedgerViolation) -> bool {
     matches!(
         violation,
         LedgerViolation::Limit(
-            LimitViolation::PcztUnsupported { .. }
-                | LimitViolation::IronwoodUnsupported { .. }
-                | LimitViolation::HashedMemoUnsupported { .. }
+            LimitViolation::PcztUnsupported { .. } | LimitViolation::IronwoodUnsupported { .. }
         )
     )
 }
@@ -500,6 +499,13 @@ pub extern "C" fn zcashlc_ledger_default_timeout_ms() -> u32 {
 /// the first that accepts the NU8 consensus branch id (`0x42E13092`). Once NU8 activates every
 /// transaction carries that branch id, and an older app refuses it.
 pub(crate) const MIN_LEDGER_APP_VERSION: (u8, u8, u8) = MIN_VERSION_NU8;
+
+/// The limits an app newer than the engine's firmware pin is held to. Apps newer than the pinned
+/// firmware are held to the pinned version's limits, v3.12.0's, rather than to the strictest set
+/// every known app honours: that set hashes no memo, so it would refuse a memo with a line break or
+/// a non-ASCII character that every app from the [`MIN_LEDGER_APP_VERSION`] floor reviews. The
+/// consensus branches the app accepts are still decided from its version.
+pub(crate) const UNKNOWN_VERSION_BOUNDS: DeviceBounds = DeviceBounds::V3_12_0;
 
 /// Whether an app with `caps` meets [`MIN_LEDGER_APP_VERSION`]. The one version gate: pairing reads
 /// it through [`FfiLedgerAppVersion::supports_pczt`], and a signing session through
@@ -1547,10 +1553,10 @@ pub(crate) fn build_session(
         zcash_client_backend::data_api::wallet::redact_pczt_for_signer(&pczt, SignerView::Full);
     let change = transparent_change(&pczt, &inputs, lookup)?;
 
-    // An app newer than the engine's firmware pin is held to the strictest bounds every known app
-    // honours, so it is never sent more than any known app accepts.
+    // Apps newer than the pinned firmware are held to the pinned version's limits: the newest set
+    // the engine has been checked against, and the one every app from the v3.12.0 floor honours.
     let params = SessionParams::new(inputs.network, inputs.device, inputs.zip32_account)
-        .with_unknown_version_bounds(Some(DeviceBounds::MOST_RESTRICTIVE))
+        .with_unknown_version_bounds(Some(UNKNOWN_VERSION_BOUNDS))
         .with_seed_fingerprint(inputs.seed_fingerprint)
         .with_change(change)
         .with_viewing_keys(Some(

@@ -849,6 +849,15 @@ fn orchard_spend_pczt(wallet: &Wallet) -> Pczt {
 /// V5, a real Orchard spend paying one Orchard output to `recipient`, recoverable by the account's
 /// external outgoing viewing key, and transparent change to the account's internal address.
 fn orchard_spend_pczt_to(wallet: &Wallet, recipient: orchard::Address) -> Pczt {
+    orchard_spend_pczt_with_memo(wallet, recipient, MemoBytes::empty())
+}
+
+/// [`orchard_spend_pczt_to`], with `memo` on the Orchard output.
+fn orchard_spend_pczt_with_memo(
+    wallet: &Wallet,
+    recipient: orchard::Address,
+    memo: MemoBytes,
+) -> Pczt {
     let fvk = wallet.ufvk.orchard().expect("orchard").clone();
     let (internal, _) = wallet.internal();
     let (note, merkle_path, anchor) = synthetic_note(&fvk, 1_000_000);
@@ -872,7 +881,7 @@ fn orchard_spend_pczt_to(wallet: &Wallet, recipient: orchard::Address) -> Pczt {
             Some(fvk.to_ovk(Scope::External)),
             recipient,
             Zatoshis::const_from_u64(100_000),
-            MemoBytes::empty(),
+            memo,
         )
         .expect("orchard output");
     builder
@@ -1061,8 +1070,8 @@ fn a_session_is_refused_for_an_app_below_3_12_0() {
 }
 
 /// v3.12.0, the engine's firmware pin, gets a session under its own bounds, and an app newer than
-/// the pin still gets one: it is held to the strictest bounds every known app honours instead of
-/// being refused as an unknown version.
+/// the pin still gets one: it is held to the pinned version's limits instead of being refused as an
+/// unknown version.
 #[test]
 fn a_session_is_built_for_3_12_0_and_for_apps_newer_than_the_engines_firmware_pin() {
     let wallet = Wallet::new();
@@ -1238,11 +1247,11 @@ fn a_3_12_0_app_signs_an_nu8_transaction_that_combines_and_extracts() {
     );
 }
 
-/// An app newer than the engine's firmware pin is held to `DeviceBounds::MOST_RESTRICTIVE`, but
-/// whether it accepts the NU8 branch id is decided from its version: from v3.12.0 it does, so a
-/// newer app signs an NU8 transaction too.
+/// An app newer than the engine's firmware pin is held to v3.12.0's limits, and whether it accepts
+/// the NU8 branch id is decided from its version: from v3.12.0 it does, so a newer app signs an NU8
+/// transaction too.
 #[test]
-fn an_app_newer_than_3_12_0_signs_an_nu8_transaction_under_the_strictest_bounds() {
+fn an_app_newer_than_3_12_0_signs_an_nu8_transaction_under_the_3_12_0_limits() {
     let wallet = Wallet::new();
     for version in [(3, 12, 1), (3, 13, 0)] {
         let original = transparent_only_pczt_on(&wallet, nu8_network(), 998_000);
@@ -1270,6 +1279,32 @@ fn an_app_newer_than_3_12_0_signs_an_nu8_transaction_under_the_strictest_bounds(
             tx.consensus_branch_id(),
             zcash_protocol::consensus::BranchId::Nu8
         );
+    }
+}
+
+/// An app newer than the engine's firmware pin reviews a memo it has to hash, as v3.12.0 does: a
+/// memo with a line break, an accented letter and an emoji is signed, not refused as if the app
+/// were too old.
+#[test]
+fn an_app_newer_than_3_12_0_signs_a_transfer_whose_memo_has_non_ascii_text() {
+    let wallet = Wallet::new();
+    let recipient = wallet
+        .ufvk
+        .orchard()
+        .expect("orchard")
+        .address_at(0u32, Scope::External);
+    let memo = MemoBytes::from_bytes("Café ☕\nthanks for lunch".as_bytes()).expect("memo fits");
+    for version in [(3, 12, 0), (3, 12, 1), (3, 13, 0)] {
+        let state = build_session(
+            orchard_spend_pczt_with_memo(&wallet, recipient, memo.clone()),
+            wallet.inputs(DeviceCaps::from_version(version.0, version.1, version.2)),
+            &|address| wallet.lookup(address),
+        )
+        .map_err(|e| e.to_string())
+        .unwrap_or_else(|e| panic!("app {version:?} is refused a non-ASCII memo: {e}"));
+
+        let (_, received) = run_ceremony(state, &wallet);
+        assert!(received.contains(&0x57), "app {version:?}: the Orchard spend was signed");
     }
 }
 
@@ -1609,11 +1644,10 @@ fn an_output_to_a_sibling_is_declared_to_an_app_that_reads_the_extension() {
     let undeclared = session(DeviceCaps::from_version(3, 12, 0), Vec::new());
     assert!(declared_accounts(&undeclared).is_empty());
 
-    // An app newer than the engine's firmware pin is held to the strictest bounds, which declare
-    // no account: it is sent the plain record, and the spending account's outgoing viewing key
-    // still lets it review the output.
+    // An app newer than the engine's firmware pin is held to v3.12.0's limits, which declare the
+    // sibling as v3.12.0 does.
     let newer = session(DeviceCaps::from_version(3, 12, 1), siblings);
-    assert!(declared_accounts(&newer).is_empty());
+    assert_eq!(declared_accounts(&newer), vec![SIBLING_INDEX]);
 }
 
 #[test]
@@ -1703,7 +1737,8 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
         LedgerErrorKind::AppTooOld
     );
 
-    // An app that hashes memos is too old as well.
+    // A memo the app would have to hash is not an app-age problem: every app from the v3.12.0
+    // floor reviews one, so an update cannot clear it, and the transaction is not signable.
     assert_eq!(
         kind(vec![LedgerViolation::Limit(
             LimitViolation::HashedMemoUnsupported {
@@ -1711,7 +1746,7 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
                 index: 0,
             }
         )]),
-        LedgerErrorKind::AppTooOld
+        LedgerErrorKind::TransactionNotSignable
     );
 
     // A refused user address is not hidden behind an update: a newer app refuses it too.

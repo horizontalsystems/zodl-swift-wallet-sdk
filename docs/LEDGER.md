@@ -7,7 +7,8 @@ full viewing key, builds transactions as PCZTs, and has the device sign them.
 Supported devices are the Bluetooth models (Nano X, Stax, Flex and Nano Gen5) running Zcash app
 3.12.0 or newer, the first that accepts a transaction built after NU8. Pairing and signing refuse an
 older app with `ZcashError.ledgerAppTooOld` before anything is exported or sent. An app newer than
-3.12.0 is held to the strictest limits every known app honours.
+3.12.0 is held to the limits of 3.12.0, the version the engine is pinned to: apps newer than the
+pinned firmware are held to the pinned version's limits.
 
 The engine behind this is `pczt_ledger` (zodl-inc/pczt-ledger). It performs no I/O: the SDK moves the
 bytes, and every protocol rule, pre-flight check and parser lives in the engine.

@@ -199,8 +199,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user to update the Zcash app on their Ledger in Ledger Live. `LedgerAppVersion.supportsPczt` is
   `false` below 3.12.0. Accounts paired with an older app stay paired and sign once the app is
   updated.
-- A Zcash app newer than 3.12.0 is not refused: it is held to the strictest limits every known app
-  honours, and signs a transaction built after NU8.
+- A Zcash app newer than 3.12.0 is not refused: it is held to the limits of 3.12.0, and signs a
+  transaction built after NU8. A memo with a line break or a non-ASCII character, such as an accented
+  letter or an emoji, signs on it as on 3.12.0.
+- `Synchronizer.signPCZTWithLedger` reports a memo the connected app cannot review as
+  `ZcashError.ledgerTransactionNotSignable`, not as `ZcashError.ledgerAppTooOld`: no app from 3.12.0
+  refuses one, so updating the app cannot help.
 - From NU6.3, `Synchronizer.signPCZTWithLedger` refuses a transaction that would move value into the
   Orchard pool with `ZcashError.ledgerTransactionNotSignable` before anything is sent: the device
   would refuse it and the network would not mine it.

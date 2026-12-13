@@ -12,8 +12,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app 3.12.0, the oldest app this library pairs and signs with (the first that accepts the NU8
   consensus branch id). `zcashlc_ledger_sign_session_new` refuses an older app with
   `LedgerErrorKind` `3` (`AppTooOld`) before anything is sent. An app newer than 3.12.0 gets a
-  session under the strictest limits every known app honours, and signs a transaction with the NU8
-  branch id.
+  session under 3.12.0's limits (`DeviceBounds::V3_12_0`), and signs a transaction with the NU8
+  branch id and a memo the app has to hash.
+- `zcashlc_ledger_sign_session_new` reports `LimitViolation::HashedMemoUnsupported` as
+  `LedgerErrorKind` `8` (`TransactionNotSignable`), no longer as `3` (`AppTooOld`): every app from
+  the 3.12.0 floor reviews such a memo.
 - `zcashlc_ledger_sign_session_new` refuses, as `TransactionNotSignable`, a transaction whose Orchard
   outputs exceed its Orchard spends under NU6.3 or later.
 - The `pczt_ledger` engine is pinned to `74bed96`, which knows Zcash app 3.12.0.
