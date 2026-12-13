@@ -8,6 +8,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `WalletSeed` is a wallet seed held in memory the SDK wipes when it is released, and redacted in
+  `description`, `debugDescription`, `dump` and reflection. Build it with `WalletSeed(bytes:)`, which
+  copies the bytes, so drop or wipe your own array afterwards.
 - `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) is the error of reading the Quantum Safe conditions
   from the wallet. `quantumSafeMovableFunds(accountUUID:)` and `quantumSafeConditions(accountUUID:)`
   throw it for an account the wallet does not know, or when the wallet cannot be read. `quantumSafeAvailability(accountUUID:)` never throws it: in
