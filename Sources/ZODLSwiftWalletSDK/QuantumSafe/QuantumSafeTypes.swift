@@ -6,8 +6,10 @@ import Foundation
 
 /// Whether an account can hold funds under the post-quantum protections.
 ///
-/// Today every account reports `.notSupported`: the librustzcash revision this SDK builds against
-/// does not ship the post-quantum wallet layer yet.
+/// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is active
+/// at the block after the chain tip, and the network is not mainnet. Today every account reports
+/// `.notSupported` even then: the librustzcash revision this SDK builds against cannot give the account's
+/// post-quantum address or build the move yet.
 @_spi(QuantumSafe)
 public enum QuantumSafeAvailability: Equatable, Sendable {
     case available
@@ -78,15 +80,42 @@ public struct QuantumSafeMoveProposal: Equatable, Sendable {
 /// The funds a Quantum Safe move can take, by source.
 @_spi(QuantumSafe)
 public struct QuantumSafeMovableFunds: Equatable, Sendable {
-    /// The spendable value of each shielded pool whose funds can be moved. A pool is absent when it
-    /// holds nothing that can be moved.
+    /// The spendable value of each shielded pool whose funds can be moved. A pool is absent when its
+    /// spendable value is zero.
     public let shieldedPools: [ShieldedPool: Zatoshi]
-    /// The transparent value a move takes in full, or `nil` when the transparent funds are too small
-    /// to move.
+    /// The spendable value of the account's transparent funds (never its post-quantum transparent funds):
+    /// the outputs that shielding could spend now, under the confirmations `proposeShielding` requires.
+    /// `nil` when that value is zero. How much of it a move takes is decided by librustzcash's coin
+    /// selection when the move is proposed, and `QuantumSafeMoveProposal.amountsBySource` reports it.
     public let transparent: Zatoshi?
 
     public init(shieldedPools: [ShieldedPool: Zatoshi], transparent: Zatoshi?) {
         self.shieldedPools = shieldedPools
         self.transparent = transparent
+    }
+}
+
+extension QuantumSafeMovableFunds {
+    /// The funds a move can take: each shielded pool's spendable value in `balance`, and `transparent`,
+    /// each only when it is not zero. Shielded value that is pending, change awaiting confirmation or
+    /// locked is not spendable and so is not movable. A missing balance holds no funds.
+    ///
+    /// `transparent` is the account's spendable transparent value, as `getVerifiedTransparentBalance`
+    /// reads it under the shielding confirmations policy. It is not taken from `balance`, because
+    /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth, but it never
+    /// exceeds `balance.unshielded`. Until the wallet has refreshed its chain tip, the balances report
+    /// every spendable value as zero, transparent included, and the direct read is not held back that
+    /// way; the cap keeps the transparent value as current as the balances, so nothing is listed then.
+    static func spendable(in balance: AccountBalance?, transparent: Zatoshi) -> QuantumSafeMovableFunds {
+        let pools: [ShieldedPool: Zatoshi] = [
+            .sapling: balance?.saplingBalance.spendableValue ?? .zero,
+            .orchard: balance?.orchardBalance.spendableValue ?? .zero,
+            .ironwood: balance?.ironwoodBalance.spendableValue ?? .zero
+        ]
+        let movableTransparent = min(transparent, balance?.unshielded ?? .zero)
+        return QuantumSafeMovableFunds(
+            shieldedPools: pools.filter { $0.value > .zero },
+            transparent: movableTransparent > .zero ? movableTransparent : nil
+        )
     }
 }

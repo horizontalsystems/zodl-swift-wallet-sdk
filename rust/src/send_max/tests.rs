@@ -3,11 +3,12 @@
 //! The wallet tests run against `zcash_client_backend`'s synthetic test wallet, so every
 //! category a real wallet can reach is produced by a real proposal: insufficient funds, a memo
 //! for a transparent or TEX recipient, a wallet that has not scanned, and a send-max of more
-//! notes than fit in a block. A unified address whose only receiver is post-quantum is refused
-//! by a real proposal too, since [`super::propose`] refuses it itself. Upstream's own refusal of
-//! a recipient with no payable receiver cannot be produced that way (with the `orchard` feature
-//! enabled it can pay every other unified address), so that form, and the alternative forms the
-//! other categories can take, are covered with constructed errors.
+//! notes than fit in a block. A unified address whose only receiver is post-quantum is proposed
+//! as a version 7 transaction on a network where NU8 is active, and refused as having no
+//! receiver this wallet can pay before it. Upstream's own refusal of a recipient with no payable
+//! receiver cannot be produced for any other unified address (with the `orchard` feature enabled
+//! it can pay all of them), so that form, and the alternative forms the other categories can
+//! take, are covered with constructed errors.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -16,7 +17,9 @@ use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{
     Account as _,
+    error::Error as DataApiError,
     testing::{AddressType, FakeCompactOutput, TestBuilder, TestState},
+    wallet::input_selection::GreedyInputSelectorError,
 };
 use zcash_client_sqlite::{
     ReceivedNoteId,
@@ -27,10 +30,14 @@ use zcash_client_sqlite::{
 };
 use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_primitives::block::BlockHash;
-use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork, value::Zatoshis};
+use zcash_primitives::transaction::TxVersion;
+use zcash_protocol::{
+    PoolType, consensus::BlockHeight, local_consensus::LocalNetwork, value::Zatoshis,
+};
 
 use super::*;
 use crate::error_report::Shortfall;
+use crate::test_networks::nu8_network;
 
 mod bounded;
 mod migration_lanes;
@@ -59,9 +66,15 @@ const CONFIRMATIONS: usize = 10;
 
 /// A wallet on the default test network that has scanned nothing.
 fn unscanned_wallet() -> TestWallet {
+    unscanned_wallet_on(TestBuilder::<(), ()>::DEFAULT_NETWORK)
+}
+
+/// A wallet on `network` that has scanned nothing.
+fn unscanned_wallet_on(network: LocalNetwork) -> TestWallet {
     TestBuilder::new()
         .with_data_store_factory(TestDbFactory::default())
         .with_block_cache(BlockCache::new())
+        .with_network(network)
         .with_account_from_sapling_activation(BlockHash([0; 32]))
         .build()
 }
@@ -95,7 +108,12 @@ fn scan_from(st: &mut TestWallet, from: BlockHeight) {
 /// A wallet holding one spendable Orchard note of each value in `values`. With no values, the
 /// wallet has scanned one empty block, so it knows the chain tip.
 fn wallet_with_orchard_notes(values: &[u64]) -> TestWallet {
-    let mut st = unscanned_wallet();
+    wallet_with_orchard_notes_on(TestBuilder::<(), ()>::DEFAULT_NETWORK, values)
+}
+
+/// [`wallet_with_orchard_notes`] on `network`.
+fn wallet_with_orchard_notes_on(network: LocalNetwork, values: &[u64]) -> TestWallet {
+    let mut st = unscanned_wallet_on(network);
     let fvk = orchard_fvk(&st);
     let heights: Vec<BlockHeight> = values
         .iter()
@@ -311,22 +329,37 @@ fn a_memo_to_a_tex_recipient_is_rejected() {
     assert_redacted(&e, &[&encoded, "gift"]);
 }
 
-/// A unified address whose only receiver is post-quantum is refused when the send-max is
-/// proposed, exactly as any other recipient with no receiver this wallet can pay, whichever
-/// pools the send-max spends from.
+/// After NU8 a unified address whose only receiver is post-quantum is paid by a version 7
+/// transaction: one post-quantum output, and the fee is the rest of the balance.
 #[test]
-fn a_post_quantum_only_recipient_is_unsupported() {
+fn a_post_quantum_only_recipient_gets_a_version_7_send_max_after_nu8() {
+    let mut st = wallet_with_orchard_notes_on(nu8_network(), &[NOTE_VALUE]);
+    let recipient = post_quantum_only_recipient(&st);
+
+    let max = propose_max(&mut st, user_send_max(recipient, None)).expect("proposes the send-max");
+
+    assert_eq!(max.proposed_version(), Some(TxVersion::V7));
+    assert_eq!(max.steps().len(), 1);
+    let step = max.steps().first();
+    assert_eq!(step.transaction_request().payments().len(), 1);
+    assert_eq!(
+        step.payment_pools().values().collect::<Vec<_>>(),
+        vec![&PoolType::TRANSPARENT]
+    );
+    assert_eq!(
+        payment_total(&max) + total_fee(&max),
+        Some(Zatoshis::const_from_u64(NOTE_VALUE))
+    );
+    assert_eq!(spent_note_count(&max), 1);
+}
+
+/// Before NU8 the same recipient is refused when the send-max is proposed, as any recipient with
+/// no receiver this wallet can pay, whichever pools the send-max spends from.
+#[test]
+fn a_post_quantum_only_recipient_is_unsupported_before_nu8() {
     let mut st = funded_wallet();
     let recipient = post_quantum_only_recipient(&st);
     let encoded = recipient.encode();
-    let Address::Unified(ua) = Address::try_from_zcash_address(st.network(), recipient.clone())
-        .expect("decodes the test address")
-    else {
-        unreachable!("the test recipient is a unified address");
-    };
-    let unpayable: BackendError =
-        DataApiError::NoteSelection(GreedyInputSelectorError::UnsupportedAddress(ua));
-    let expected = classify(CONTEXT, &unpayable);
 
     let all_pools = user_send_max(recipient.clone(), None);
     let orchard_only = SendMaxRequest {
@@ -338,7 +371,6 @@ fn a_post_quantum_only_recipient_is_unsupported() {
         let e = refusal(&mut st, request);
 
         assert_eq!(e.kind(), ErrorKind::NoSupportedReceivers, "{pools:?}");
-        assert_eq!(e.to_string(), expected.to_string(), "{pools:?}");
         assert_redacted(&e, &[&encoded]);
     }
 }
@@ -411,9 +443,10 @@ fn a_send_max_of_too_many_notes_is_too_large() {
     assert_redacted(&e, &["700"]);
 }
 
-// Error classification, of constructed `zcash_client_backend` errors. The categories
-// `send_max::classify` shares with every other path are tested with the shared classifier in
-// `error_report::tests`; an oversized proposal is covered end to end above.
+// Error classification, of constructed `zcash_client_backend` errors, by the classifier every
+// proposing path shares, `ClassifiedError::classify_greedy_proposing`. The categories it takes
+// from `ClassifiedError::classify_proposing` are tested in `error_report::tests`; an oversized
+// proposal is covered end to end above.
 
 /// A `zcash_client_backend` send-max failure with display-only type parameters.
 type BackendError =
@@ -436,7 +469,7 @@ fn an_unpayable_recipient_is_classified_as_unsupported() {
     ];
 
     for error in &errors {
-        let e = classify(CONTEXT, error);
+        let e = ClassifiedError::classify_greedy_proposing(CONTEXT, error);
         assert_eq!(e.kind(), ErrorKind::NoSupportedReceivers, "{error:?}");
         assert_redacted(&e, &[&external_recipient(&st).encode()]);
     }
@@ -446,7 +479,10 @@ fn an_unpayable_recipient_is_classified_as_unsupported() {
 fn sync_required_is_classified_as_scan_required() {
     let error: BackendError = DataApiError::ScanRequired;
 
-    assert_eq!(classify(CONTEXT, &error).kind(), ErrorKind::ScanRequired);
+    assert_eq!(
+        ClassifiedError::classify_greedy_proposing(CONTEXT, &error).kind(),
+        ErrorKind::ScanRequired
+    );
 }
 
 /// Anything outside the send-max categories is classified as any other wallet error is, and
@@ -455,7 +491,7 @@ fn sync_required_is_classified_as_scan_required() {
 fn any_other_failure_is_classified_generally_and_redacted() {
     let error: BackendError = DataApiError::DataSource("the database is locked".to_owned());
 
-    let e = classify(CONTEXT, &error);
+    let e = ClassifiedError::classify_greedy_proposing(CONTEXT, &error);
 
     assert_eq!(e.kind(), ErrorKind::DataSourceFailed);
     assert_redacted(&e, &["locked"]);

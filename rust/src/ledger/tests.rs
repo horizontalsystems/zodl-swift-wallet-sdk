@@ -1120,6 +1120,7 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt_and_extracts() {
     // post-NU6.2 circuit; the extractor builds the matching verifying key from the bundle itself.
     let proving_key = ProvingKey::build(OrchardCircuitVersion::FixedPostNu6_2);
     let proven = Prover::new(original)
+        .expect("the unredacted PCZT is valid")
         .create_orchard_proof(crate::system_rng(), &proving_key)
         .expect("the unredacted PCZT proves")
         .finish();
@@ -1173,4 +1174,63 @@ fn a_ledger_signed_orchard_pczt_combines_with_the_proving_pczt() {
             .spend_auth_sig(),
         &Some(signature)
     );
+}
+
+#[test]
+fn an_invalid_pczt_in_planning_is_invalid_input() {
+    let error = session_error(
+        &SessionError::Validation(vec![LedgerViolation::Plan(PlanError::InvalidPczt(
+            crate::pczt_validation_tests::a_validation_error(),
+        ))]),
+        false,
+    );
+    assert_eq!(error.kind, LedgerErrorKind::InvalidInput);
+}
+
+#[test]
+fn an_invalid_pczt_outranks_the_other_violations_in_planning() {
+    let error = session_error(
+        &SessionError::Validation(vec![
+            LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+                version: (1, 0, 0),
+                required: (2, 0, 0),
+            }),
+            LedgerViolation::Plan(PlanError::InvalidPczt(
+                crate::pczt_validation_tests::a_validation_error(),
+            )),
+        ]),
+        false,
+    );
+    assert_eq!(error.kind, LedgerErrorKind::InvalidInput);
+}
+
+#[test]
+fn an_invalid_pczt_in_shaping_is_invalid_input() {
+    let error = session_error(
+        &SessionError::Shape(ShapeError::InvalidPczt(
+            crate::pczt_validation_tests::a_validation_error(),
+        )),
+        false,
+    );
+    assert_eq!(error.kind, LedgerErrorKind::InvalidInput);
+}
+
+#[test]
+fn an_invalid_pczt_in_applying_is_invalid_input() {
+    let error = session_error(
+        &SessionError::Apply(ApplyError::InvalidPczt(
+            crate::pczt_validation_tests::a_validation_error(),
+        )),
+        false,
+    );
+    assert_eq!(error.kind, LedgerErrorKind::InvalidInput);
+}
+
+#[test]
+fn an_apply_error_that_is_not_an_invalid_pczt_stays_a_malformed_reply() {
+    let error = session_error(
+        &SessionError::Apply(ApplyError::DerTooShort { got: 1 }),
+        false,
+    );
+    assert_eq!(error.kind, LedgerErrorKind::MalformedReply);
 }

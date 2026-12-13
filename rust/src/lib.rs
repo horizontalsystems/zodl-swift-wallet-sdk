@@ -39,7 +39,7 @@ use zcash_client_backend::{
     address::Address,
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
-        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionStatus,
+        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
         TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
@@ -63,7 +63,7 @@ use zcash_client_backend::{
     },
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
-    wallet::{Exposure, GapMetadata, NoteId, OvkPolicy, WalletTransparentOutput},
+    wallet::{Exposure, NoteId, OvkPolicy, WalletTransparentOutput},
     zip321::TransactionRequest,
 };
 use zcash_client_sqlite::{
@@ -132,14 +132,23 @@ mod ohttp_relay_sources;
 mod ohttp_state_files;
 mod ohttp_weights_v2;
 mod payment_uri;
+mod pczt_errors;
+#[cfg(test)]
+mod pczt_pq_tests;
 mod pczt_txid;
+#[cfg(test)]
+mod pczt_validation_tests;
 mod pool_selection;
+mod quantum_safe;
 mod retained_marks;
 mod sapling_prover;
 mod send_max;
+mod single_use_address;
 mod size_bound;
 mod tor;
 use tor::startup::*;
+#[cfg(test)]
+mod test_networks;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -687,6 +696,47 @@ pub unsafe extern "C" fn zcashlc_get_account(
                     ffi::Account::from_account(&account, &network)
                 })?,
         )))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Returns the conditions for Move to Quantum Safe to be available for the account: whether it is
+/// derived from the wallet's seed, whether NU8 is active at the block after the wallet's chain tip
+/// (never, for a wallet that has not scanned), and whether the network is not mainnet.
+///
+/// Returns null on error, including an `account_uuid_bytes` that is not an account of the wallet;
+/// the error is available through `zcashlc_last_error_message`.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`ffi::zcashlc_free_quantum_safe_conditions`] to free the memory associated with the
+///   returned pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut ffi::QuantumSafeConditions {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+
+        let conditions = quantum_safe::quantum_safe_conditions(&db_data, &network, account_uuid)?;
+        Ok(Box::into_raw(Box::new(ffi::QuantumSafeConditions::from(
+            conditions,
+        ))))
     });
     unwrap_exc_or_null(res)
 }
@@ -1275,6 +1325,11 @@ pub unsafe extern "C" fn zcashlc_get_current_address(
 /// Generates and returns an ephemeral address for one-time use, such as when receiving a swap from
 /// a decentralized exchange.
 ///
+/// A reservation never expires: an unpaid single-use address keeps counting toward the gap
+/// limit, and a paid one frees the window only after its payment has 100 confirmations. When the
+/// account has reached the gap limit, the call returns null and the error report carries
+/// [`ErrorKind::GapLimitReached`].
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -1301,36 +1356,15 @@ pub unsafe extern "C" fn zcashlc_get_single_use_taddr(
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        match db_data.reserve_next_n_ephemeral_addresses(account_uuid, 1) {
-            Ok(addrs) => {
-                if let Some((addr, meta)) = addrs.first() {
-                    match meta.exposure() {
-                        Exposure::Exposed {
-                            gap_metadata:
-                                GapMetadata::InGap {
-                                    gap_position,
-                                    gap_limit,
-                                },
-                            ..
-                        } => Ok(ffi::SingleUseTaddr::from_rust(
-                            &network,
-                            addr,
-                            gap_position,
-                            gap_limit,
-                        )),
-                        _ => Err(anyhow!(
-                            "Exposure metadata invalid for a newly generated address."
-                        )),
-                    }
-                } else {
-                    Err(anyhow!("Unable to reserve a new one-time-use address"))
-                }
-            }
-            Err(e) => Err(anyhow!(
-                "Error while generating one-time-use address: {}",
-                e
-            )),
-        }
+        let (addr, gap_position, gap_limit) =
+            single_use_address::reserve_single_use_address(&mut db_data, account_uuid)
+                .map_err(single_use_address::SingleUseAddressError::into_ffi_error)?;
+        Ok(ffi::SingleUseTaddr::from_rust(
+            &network,
+            &addr,
+            gap_position,
+            gap_limit,
+        ))
     });
     unwrap_exc_or_null(res)
 }
@@ -2828,6 +2862,9 @@ fn zip317_helper<DbT>(
             StandardFeeRule::Zip317,
             change_memo,
             ShieldedPool::Orchard,
+            // Rejecting dust is also what makes upstream refuse a post-quantum payment below the
+            // post-quantum dust threshold instead of proposing it (pinned in `pool_selection`'s
+            // tests).
             DustOutputPolicy::default(),
             split_policy,
         ),
@@ -4047,7 +4084,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
-            .map_err(|e| anyhow!("Error creating PCZT from single-step proposal: {}", e))?;
+            .map_err(|e| pczt_errors::pczt_creation_error(e).into_ffi_error())?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {
                 anyhow!("Failed to serialize PCZT: {:?}", e)
@@ -4130,7 +4167,7 @@ pub unsafe extern "C" fn zcashlc_pczt_requires_sapling_proofs(
         let pczt_bytes = unsafe { slice::from_raw_parts(pczt_ptr, pczt_len) };
         let pczt = Pczt::parse(pczt_bytes).map_err(|e| anyhow!("Invalid PCZT: {:?}", e))?;
 
-        let prover = Prover::new(pczt);
+        let prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         Ok(prover.requires_sapling_proofs())
     });
@@ -4198,7 +4235,7 @@ pub unsafe extern "C" fn zcashlc_add_proofs_to_pczt(
         let pczt_branch_id = BranchId::try_from(*pczt.global().consensus_branch_id())
             .map_err(|_| anyhow!("PCZT has an invalid consensus branch id"))?;
 
-        let mut prover = Prover::new(pczt);
+        let mut prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         // Orchard and Ironwood share the Orchard-family proving system. The circuit
         // governing each pool under this PCZT's consensus branch selects the proving
@@ -12637,8 +12674,10 @@ mod ohttp_single_use_taddr_timing_tests {
             db.update_chain_tip(BlockHeight::from_u32(exposed_at))
                 .unwrap();
             let account_id = account_uuid_from_bytes(account.as_ptr()).unwrap();
+            // The deposit comes from outside the wallet, so no expiry is known and the
+            // reservation is never released.
             let address = db
-                .reserve_next_n_ephemeral_addresses(account_id, 1)
+                .reserve_next_n_ephemeral_addresses(account_id, 1, TransactionExpiry::NEVER)
                 .unwrap()[0]
                 .0;
             db.schedule_next_check(&address, 0).unwrap();

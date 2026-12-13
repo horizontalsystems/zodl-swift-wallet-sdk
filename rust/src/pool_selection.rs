@@ -219,8 +219,8 @@ pub(crate) struct TransferRequest {
 /// is built to be signed and broadcast, not held open for a later commitment.
 ///
 /// `context` names the FFI entry point, as [`ClassifiedError::new`] describes. A failure is
-/// returned classified by [`ClassifiedError::classify_proposing`], and its unredacted
-/// description is logged at `debug!`, where it stays on the device.
+/// returned classified by [`ClassifiedError::classify_greedy_proposing`], as a send-max failure
+/// is, and its unredacted description is logged at `debug!`, where it stays on the device.
 pub(crate) fn propose_transfer<DbT, P>(
     db: &mut DbT,
     params: &P,
@@ -258,7 +258,7 @@ where
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
-        ClassifiedError::classify_proposing(context, &e)
+        ClassifiedError::classify_greedy_proposing(context, &e)
     })?;
     size_bound::enforce(&proposal, params, &request.size_bound, context)?;
 

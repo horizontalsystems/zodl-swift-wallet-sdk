@@ -3,6 +3,9 @@
 use super::*;
 use std::convert::Infallible;
 
+use zcash_client_backend::data_api::error::PcztError;
+use zcash_primitives::transaction::TxVersion;
+
 type TestError = WalletError<Infallible, Infallible, Infallible, Infallible, Infallible, u32>;
 
 #[test]
@@ -182,6 +185,48 @@ fn any_other_proposal_error_is_still_an_invalid_proposal() {
     );
 
     assert_eq!(e.kind(), ErrorKind::ProposalInvalid);
+}
+
+/// The three refusals `zcash_client_backend` raises for a post-quantum receiver are each their
+/// own kind, with a constant message that carries neither the amount nor the version.
+///
+/// `PqReceiverRequiresV7` is not reached from any SDK path today: upstream raises it only once
+/// NU8 is active and a proposal is pinned to a version other than 7, and the SDK never pins one.
+/// Before NU8 the input selector refuses the address instead, which proposing classifies as
+/// `NoSupportedReceivers` too (see `pool_selection::tests` and `send_max::tests`).
+#[test]
+fn a_post_quantum_refusal_is_classified_and_redacted() {
+    let dust = ProposalError::PqPaymentBelowDustThreshold {
+        payment_index: 3,
+        value: Zatoshis::const_from_u64(1_234),
+    };
+    let cases: [(TestError, ErrorKind); 3] = [
+        (
+            TestError::Proposal(ProposalError::PqReceiverRequiresV7(TxVersion::V6)),
+            ErrorKind::NoSupportedReceivers,
+        ),
+        (TestError::Proposal(dust.clone()), ErrorKind::InvalidAmount),
+        (
+            TestError::Pczt(PcztError::PqReceiverNotSupported),
+            ErrorKind::NoSupportedReceivers,
+        ),
+    ];
+
+    for (error, kind) in &cases {
+        // Proposing classifies a proposal failure; building a proposal's transactions
+        // classifies it as it always has, so only proposing is asserted here.
+        let e = ClassifiedError::classify_proposing("ctx", error);
+        assert_eq!(e.kind(), *kind, "{error:?}");
+        assert_eq!(e.amounts(), None, "{error:?}");
+        let rendered = e.to_string();
+        assert_eq!(rendered, format!("ctx: {}", e.message()));
+        for leaked in ["1234", "V6", "3"] {
+            assert!(!rendered.contains(leaked), "{rendered} contains {leaked}");
+        }
+    }
+    let direct = ClassifiedError::classify_proposal("ctx", &dust);
+    assert_eq!(direct.kind(), ErrorKind::InvalidAmount);
+    assert!(direct.message().contains("post-quantum"));
 }
 
 /// The last error set on this thread, as `zcashlc_take_last_error_report` reports it: the kind,

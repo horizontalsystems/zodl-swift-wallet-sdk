@@ -128,6 +128,43 @@ pub unsafe extern "C" fn zcashlc_free_account(ptr: *mut Account) {
     }
 }
 
+/// The conditions for Move to Quantum Safe to be available for an account: all three must hold.
+#[repr(C)]
+pub struct QuantumSafeConditions {
+    /// The account is derived from the wallet's seed, not imported from a viewing key.
+    pub(crate) is_seed_account: bool,
+    /// NU8 is active at the block after the wallet's chain tip. False for a wallet that has not
+    /// scanned.
+    pub(crate) is_upgrade_active: bool,
+    /// The network is not mainnet.
+    pub(crate) is_network_supported: bool,
+}
+
+impl From<crate::quantum_safe::QuantumSafeConditions> for QuantumSafeConditions {
+    fn from(conditions: crate::quantum_safe::QuantumSafeConditions) -> Self {
+        use crate::quantum_safe::{AccountOrigin, NetworkSupport, UpgradeStatus};
+        QuantumSafeConditions {
+            is_seed_account: conditions.account_origin() == AccountOrigin::Seed,
+            is_upgrade_active: conditions.upgrade() == UpgradeStatus::Active,
+            is_network_supported: conditions.network() == NetworkSupport::Supported,
+        }
+    }
+}
+
+/// Frees a [`QuantumSafeConditions`] value
+///
+/// # Safety
+///
+/// - `ptr` must be null or must point to a struct having the layout of [`QuantumSafeConditions`]
+///   that [`zcashlc_quantum_safe_conditions`](crate::zcashlc_quantum_safe_conditions) returned,
+///   and it must not be used after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_free_quantum_safe_conditions(ptr: *mut QuantumSafeConditions) {
+    if !ptr.is_null() {
+        drop(unsafe { Box::from_raw(ptr) });
+    }
+}
+
 /// What importing a unified full viewing key would do, given the account in the wallet that
 /// shares an incoming viewing key component (Orchard, Sapling or transparent P2PKH) with it. The
 /// values are part of the C contract.
