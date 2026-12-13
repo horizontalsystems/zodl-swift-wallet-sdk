@@ -30,11 +30,7 @@ final class WalletSeedTests: XCTestCase {
         // `dump` tags a class instance with its object identifier, which carries no seed data.
         XCTAssertEqual(stream, "- --redacted-- #0\n")
 
-        let marker = bytes.map(String.init).joined(separator: ", ")
-        for child in Mirror(reflecting: seed).children {
-            XCTAssertFalse(String(describing: child.value).contains(marker))
-            XCTAssertFalse(String(describing: child.value).contains("63"))
-        }
+        XCTAssertTrue(Mirror(reflecting: seed).children.isEmpty)
     }
 
     func testAnEmptySeedIsAcceptedAndLendsNothing() {

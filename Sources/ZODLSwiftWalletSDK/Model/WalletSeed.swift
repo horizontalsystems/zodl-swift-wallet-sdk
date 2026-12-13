@@ -9,16 +9,17 @@ import Foundation
 /// redacted in every textual representation.
 ///
 /// The bytes live in memory this object owns, never in a Swift array that could be copied and left
-/// behind. ``withBytes(_:)`` and ``withBytesAsync(_:)`` lend them out as a temporary array, wiped as
-/// soon as the call returns, for the SDK calls that take `[UInt8]`.
+/// behind. The SDK hands them to librustzcash only for the length of a call, as a temporary copy it
+/// wipes afterwards, and nothing public reads them back.
 ///
-/// ``init(bytes:)`` copies the bytes, so the caller drops or wipes its own array. The type takes no
-/// part in equality.
+/// ``init(bytes:)`` copies the bytes and does not wipe them, so the caller's array stays in memory
+/// until the caller overwrites it. The type takes no part in equality.
 public final class WalletSeed: Undescribable, @unchecked Sendable {
     // Safe to share across threads: `storage` is written only in `init` and `deinit`.
     private let storage: UnsafeMutableRawBufferPointer
 
-    /// Copies `bytes` into wipeable storage. The caller drops or wipes its own array.
+    /// Copies `bytes` into wipeable storage. It does not wipe `bytes`: the caller's array stays in
+    /// memory until the caller overwrites it.
     public init(bytes: [UInt8]) {
         storage = bytes.withUnsafeBytes { buffer in
             let copy = UnsafeMutableRawBufferPointer.allocate(byteCount: buffer.count, alignment: 1)
@@ -39,6 +40,8 @@ public final class WalletSeed: Undescribable, @unchecked Sendable {
     }
 
     var count: Int { storage.count }
+
+    // The two `withBytes` methods below are how the SDK lends the seed to calls that take `[UInt8]`.
 
     /// Calls `body` with a temporary copy of the seed, which is wiped when `body` returns.
     ///
