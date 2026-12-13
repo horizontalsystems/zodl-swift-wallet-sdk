@@ -2191,7 +2191,8 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         }
         let balances = try await getAccountsBalances()
         // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
-        // only those the shielding confirmations policy allows.
+        // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
+        // the balance, which the stale-tip mask zeroes, because this read is not masked.
         let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
         // UPSTREAM(lrz): the fee of a move for a selection, without a proposal (COR-3362 item 4)
         // Nothing is left out here: a source whose move would deliver no more than the smallest output

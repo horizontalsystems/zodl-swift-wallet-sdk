@@ -98,20 +98,24 @@ public struct QuantumSafeMovableFunds: Equatable, Sendable {
 extension QuantumSafeMovableFunds {
     /// The funds a move can take: each shielded pool's spendable value in `balance`, and `transparent`,
     /// each only when it is not zero. Shielded value that is pending, change awaiting confirmation or
-    /// locked is not spendable and so is not movable. A missing balance holds no shielded funds.
+    /// locked is not spendable and so is not movable. A missing balance holds no funds.
     ///
     /// `transparent` is the account's spendable transparent value, as `getVerifiedTransparentBalance`
     /// reads it under the shielding confirmations policy. It is not taken from `balance`, because
-    /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth.
+    /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth, but it never
+    /// exceeds `balance.unshielded`. Until the wallet has refreshed its chain tip, the balances report
+    /// every spendable value as zero, transparent included, and the direct read is not held back that
+    /// way; the cap keeps the transparent value as current as the balances, so nothing is listed then.
     static func spendable(in balance: AccountBalance?, transparent: Zatoshi) -> QuantumSafeMovableFunds {
         let pools: [ShieldedPool: Zatoshi] = [
             .sapling: balance?.saplingBalance.spendableValue ?? .zero,
             .orchard: balance?.orchardBalance.spendableValue ?? .zero,
             .ironwood: balance?.ironwoodBalance.spendableValue ?? .zero
         ]
+        let movableTransparent = min(transparent, balance?.unshielded ?? .zero)
         return QuantumSafeMovableFunds(
             shieldedPools: pools.filter { $0.value > .zero },
-            transparent: transparent > .zero ? transparent : nil
+            transparent: movableTransparent > .zero ? movableTransparent : nil
         )
     }
 }

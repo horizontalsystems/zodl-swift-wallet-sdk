@@ -69,12 +69,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
     `transparent == nil`. The transparent value is what shielding could spend now, under the
     confirmations `proposeShielding` requires, so it can be below `AccountBalance.unshielded`, which
-    counts outputs at any confirmation depth. It throws the new `ZcashError.quantumSafeNotSupported`
-    (`ZQSAFE0001`) where no move can happen: an account not derived from the wallet's seed (Ledger,
-    Keystone, view-only) and mainnet, which do not change, and before NU8, which passes; until the
-    wallet knows the chain tip, for example before its first sync, every account counts as before NU8.
-    A failure to read the wallet is thrown as it is. Once librustzcash can price a move, a source too
-    small to deliver anything after the network fee will be left out.
+    counts outputs at any confirmation depth, and is never above it. Until the wallet has refreshed its
+    chain tip after launch, the balances report nothing as spendable and this call lists nothing. It
+    throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: an
+    account not derived from the wallet's seed (Ledger, Keystone, view-only) and mainnet, which do not
+    change, and before NU8, which passes; until the wallet knows the chain tip, for example before its
+    first sync, every account counts as before NU8. A failure to read the wallet is thrown as it is.
+    Once librustzcash can price a move, a source too small to deliver anything after the network fee
+    will be left out.
   - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
     `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
     (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as

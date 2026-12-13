@@ -104,14 +104,33 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         XCTAssertNil(QuantumSafeMovableFunds.spendable(in: balance, transparent: .zero).transparent)
     }
 
-    func testNoBalanceHasNoShieldedFundsToMove() {
+    /// Without a balance the wallet cannot vouch for any funds, so the transparent value is not listed either.
+    func testNoBalanceHasNoFundsToMove() {
         XCTAssertEqual(
             QuantumSafeMovableFunds.spendable(in: nil, transparent: .zero),
             QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
         )
         XCTAssertEqual(
             QuantumSafeMovableFunds.spendable(in: nil, transparent: Zatoshi(5)),
-            QuantumSafeMovableFunds(shieldedPools: [:], transparent: Zatoshi(5))
+            QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
+        )
+    }
+
+    /// Until the wallet has refreshed its chain tip, the balances hide every spendable value, transparent
+    /// included, so the transparent value is not listed either, however much the wallet could spend.
+    func testNothingIsListedWhileTheBalancesAreMasked() {
+        let masked = walletSummary([accountUUID: balance]).withSpendableMasked().accountBalances[accountUUID]
+        XCTAssertEqual(
+            QuantumSafeMovableFunds.spendable(in: masked, transparent: Zatoshi(verifiedTransparent)),
+            QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
+        )
+    }
+
+    func testTheTransparentValueNeverExceedsTheBalancesTransparentTotal() {
+        let small = AccountBalance(saplingBalance: .zero, orchardBalance: .zero, unshielded: Zatoshi(40))
+        XCTAssertEqual(
+            QuantumSafeMovableFunds.spendable(in: small, transparent: Zatoshi(50)).transparent,
+            Zatoshi(40)
         )
     }
 
@@ -156,6 +175,18 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([:])
         backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = 0
+        let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
+
+        let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+
+        XCTAssertEqual(funds, QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil))
+    }
+
+    func testSDKSynchronizerListsNothingWhileTheBalancesAreMasked() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance]).withSpendableMasked()
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
@@ -220,6 +251,17 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
     }
 
+    func testSlipstreamSynchronizerListsNothingWhileTheTipIsStale() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        let synchronizer = try await makeSlipstreamSynchronizer(backend: backend, tipFresh: 0)
+
+        let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+
+        XCTAssertEqual(funds, QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil))
+    }
+
     func testSlipstreamSynchronizerPropagatesATransparentBalanceReadFailure() async throws {
         let backend = ZcashRustBackendWeldingMock()
         let failure = ZcashError.rustGetVerifiedTransparentBalance(accountUUID, "database failure")
@@ -263,11 +305,15 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         }
     }
 
-    private func makeSlipstreamSynchronizer(backend: ZcashRustBackendWeldingMock) async throws -> SlipstreamSynchronizer {
+    /// A fresh tip (`tipFresh == 1`) keeps the engine's summary unmasked, so the spendable values arrive as
+    /// they are; a stale one (`0`) masks them.
+    private func makeSlipstreamSynchronizer(
+        backend: ZcashRustBackendWeldingMock,
+        tipFresh: UInt8 = 1
+    ) async throws -> SlipstreamSynchronizer {
         let engine = GatedFakeSlipstreamEngine()
         await engine.setNextWalletSummary(walletSummary([accountUUID: balance]))
-        // A fresh tip keeps the engine's summary unmasked, so the spendable values arrive as they are.
-        await engine.setNextSnapshot(SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: 1))
+        await engine.setNextSnapshot(SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: tipFresh))
         return try makeSlipstreamSynchronizer(engine: engine, welding: backend)
     }
 
