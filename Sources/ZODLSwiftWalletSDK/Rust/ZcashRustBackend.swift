@@ -3359,6 +3359,9 @@ nonisolated func proposalError(
     case .transactionTooLarge:
         return .rustProposalTransactionTooLarge
 
+    case .transparentMemo:
+        return .rustProposalTransparentMemo
+
     default:
         return wrap(report)
     }
@@ -3430,8 +3433,8 @@ nonisolated func pcztProposalError(for report: RedactedRustError) -> ZcashError 
 
 /// Maps a failed send-max proposal to the `ZcashError` the wallet should act on.
 ///
-/// On top of `proposalError(for:wrap:)`, a send-max reports a memo its recipient cannot receive
-/// and a recipient with no payable receiver as their own cases; anything else is the per-call-site
+/// On top of `proposalError(for:wrap:)`, a send-max reports a recipient with no payable receiver as
+/// its own case; anything else is the per-call-site
 /// case supplied by `wrap`, `rustProposeSendMaxTransfer` unless the call site names another.
 nonisolated func sendMaxProposalError(
     fallback: String,
@@ -3448,9 +3451,6 @@ nonisolated func sendMaxProposalError(
 ) -> ZcashError {
     proposalError(for: report) { report in
         switch report.kind {
-        case .transparentMemo:
-            return .rustProposalTransparentMemo
-
         case .noSupportedReceivers:
             return .rustProposalUnsupportedAddress
 

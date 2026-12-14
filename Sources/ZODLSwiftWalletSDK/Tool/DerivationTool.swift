@@ -180,6 +180,37 @@ extension DerivationTool: KeyValidation {
         backend.isValidUnifiedIncomingViewingKey(uivk)
     }
 
+    // UPSTREAM(lrz): PCZT support for post-quantum receivers, so that a Keystone or Ledger account can pay one
+    // UPSTREAM(lrz): wallet support to see and spend post-quantum transparent funds (COR-3360, COR-3361, zcash/librustzcash#3540)
+    /// Tells whether paying `recipient` goes to a post-quantum transparent output.
+    ///
+    /// This is a pure check: it reads no wallet and does not say whether NU8 is active. It is `true` only for a
+    /// unified recipient of this tool's network that has a post-quantum P2SH receiver and no Orchard or Sapling one.
+    /// It is `false` for transparent, Sapling and TEX recipients and for a recipient of another network. Such an
+    /// address still validates as unified in `isValidUnifiedAddress(_:)`. `Recipient(_:network:)` builds `.unified` for it.
+    ///
+    /// Paying such an address works as follows:
+    /// - After NU8 the payment is a version 7 transaction with one post-quantum output. Before NU8 a payment of more
+    ///   than zero zatoshis without a memo throws `ZcashError.rustProposeTransfer` with kind `.noSupportedReceivers`,
+    ///   whatever the amount.
+    /// - It cannot carry a memo: a proposal with one throws `ZcashError.rustProposalTransparentMemo`, before or after
+    ///   NU8.
+    /// - It cannot be zero: a payment of zero zatoshis fails with kind `.invalidAmount`, before or after NU8. From
+    ///   NU8 an amount of 1 to 56 zatoshis fails with kind `.invalidAmount` too, so the smallest payment is 57
+    ///   zatoshis.
+    /// - A Keystone or Ledger account cannot pay it yet: `createPCZTFromProposal` throws
+    ///   `ZcashError.rustCreatePCZTFromProposal`.
+    /// - The recipient's wallet cannot see or spend the funds until upstream post-quantum wallet support lands.
+    @_spi(QuantumSafe)
+    public func isPostQuantumTransparentAddress(_ recipient: Recipient) -> Bool {
+        switch recipient {
+        case .unified(let address):
+            return backend.isPostQuantumTransparentAddress(address)
+        case .transparent, .sapling, .tex:
+            return false
+        }
+    }
+
     public func isValidUnifiedAddress(_ unifiedAddress: String) -> Bool {
         DerivationTool.getAddressMetadata(unifiedAddress).map {
             $0.networkType == backend.networkType && $0.addressType == AddressType.unified

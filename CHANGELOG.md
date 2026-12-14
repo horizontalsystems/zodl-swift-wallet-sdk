@@ -8,6 +8,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`
+  the app pays and tells whether paying it goes to a post-quantum transparent output: a unified recipient
+  of the tool's network with a post-quantum P2SH receiver and no Orchard or Sapling one. A transparent,
+  Sapling or TEX recipient is never post-quantum. It reads no wallet and does not say whether
+  NU8 is active. Such a payment needs NU8 and cannot carry a memo, and its amount must be at least 57
+  zatoshis. A Keystone or Ledger account cannot pay it yet, and the recipient's wallet cannot see or
+  spend the funds until upstream post-quantum wallet support lands.
 - `ZcashError.customNetworkActivationOrder` (`ZINIT0007`) is the error of a custom network whose
   activation heights go backwards, an upgrade's height below an earlier upgrade's. The Rust core
   refuses such a network. `SDKSynchronizer.prepare` and `SlipstreamSynchronizer.prepare` throw it,
@@ -211,6 +218,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- A memo to a recipient that is paid only through a transparent output fails with
+  `ZcashError.rustProposalTransparentMemo` where it failed with the call's own error case. For a
+  payment URI it applies to a transparent, TEX or post-quantum-only unified address:
+  `proposefulfillingPaymentURI(_:accountUUID:)` and its `sizeBound:` variant threw
+  `ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest` for a transparent or
+  TEX address. For a transfer to a unified address whose only receiver is post-quantum,
+  `proposeTransfer(accountUUID:recipient:amount:memo:)`,
+  `proposeSendMax(accountUUID:recipient:memo:mode:)` and their `sizeBound:` variants, on
+  `SDKSynchronizer` and on `SlipstreamSynchronizer`, throw it where they threw
+  `ZcashError.rustProposeTransfer` or `ZcashError.rustProposeSendMaxTransfer`. A memo to a
+  transparent or TEX address through those methods still throws
+  `ZcashError.synchronizerSendMemoToTransparentAddress`, as before: the Swift check runs first.
+  A payment of zero zatoshis to a recipient that is paid only through a transparent output
+  (transparent, TEX or post-quantum-only unified address) reports `RustErrorKind.invalidAmount` in
+  the redacted report of the call's own error case. It reported `.invalidPaymentRequest` for a
+  transparent or TEX address, and `.noteSelectionFailed` for a post-quantum-only address in the last
+  release. No call-site change is needed unless you match those cases for these failures: handle
+  `rustProposalTransparentMemo` and `.invalidAmount` too.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused. Before NU8 a
   payment of more than zero zatoshis to it is refused as one to an address with no receiver the
@@ -381,12 +406,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   imported with a UFVK that holds a `0x04` item.
 - A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
   transparent-only, as a P2PKH address does. A payment of zero zatoshis to it is refused before any
-  note is selected, with kind `.invalidPaymentRequest` where it failed with kind
+  note is selected, with kind `.invalidAmount`, where it used to fail with kind
   `.noteSelectionFailed`: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
   variant throw `ZcashError.rustProposeTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
-  `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these methods
-  fails with kind `.noSupportedReceivers` before NU8, where it failed with kind
+  `ZcashError.rustProposeTransferFromURI`. A payment of any other amount, with no memo, through
+  these methods fails with kind `.noSupportedReceivers` before NU8, where it used to fail with kind
   `.noteSelectionFailed`, and is proposed as a version 7 transaction once NU8 is active.
 - From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
   one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw

@@ -8,6 +8,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A memo to a recipient that is paid only through a transparent output fails with kind
+  `TransparentMemo` in `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri`. For a
+  unified address whose only receiver is post-quantum, both functions failed with another kind
+  before. For a P2PKH, P2SH or TEX address, `zcashlc_propose_transfer_from_uri` failed with kind
+  `InvalidPaymentRequest`; `zcashlc_propose_transfer` still receives no such memo from Swift, which
+  refuses it first. A zero amount to such a recipient, or a payment URI that pays one, fails with
+  kind `InvalidAmount`, where a P2PKH, P2SH or TEX address failed with kind `InvalidPaymentRequest`
+  and a post-quantum-only address used to fail with kind `NoteSelectionFailed`. The messages name
+  no address, amount or payment index.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and
@@ -36,6 +45,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
+  unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
+  recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is
+  ignored, as when a payment is proposed. It returns false for any other
+  text, for an address of another network, and on any failure.
 - `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
   conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
   (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
@@ -1359,10 +1373,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that holds a `0x04` item.
 - `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
   zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
-  `0x04`) as a zero-valued transparent output, with kind `InvalidPaymentRequest`, where they failed
-  with kind `NoteSelectionFailed`. A payment of any other amount through these functions fails
-  with kind `NoSupportedReceivers` before NU8, where it failed with kind `NoteSelectionFailed`, and
-  is proposed as a version 7 transaction once NU8 is active.
+  `0x04`) as a zero-valued transparent output, with kind `InvalidAmount`, where they used to fail
+  with kind `NoteSelectionFailed`. A payment of any other amount, with no memo, through these
+  functions fails with kind `NoSupportedReceivers` before NU8, where it used to fail with kind
+  `NoteSelectionFailed`, and is proposed as a version 7 transaction once NU8 is active.
 - From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
   `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
   than its Sapling spends (ZIP 219). Mainnet activates NU8 at height 3,685,000 and testnet at
