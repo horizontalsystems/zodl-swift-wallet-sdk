@@ -61,9 +61,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
   for the network. When the wallet has issued none for the account, the call issues one from the receivers
-  `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address: the
-  call never issues a second one. It needs no seed. Free the result with `zcashlc_string_free`. It returns null
-  with the last error set on failure, and then issues nothing. It never creates a wallet database. Its
+  `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address, whether
+  or not it has been paid: the call never issues a second one. It needs no seed. The wallet does not yet detect
+  payments to this address: they do not appear in balances or history and cannot be spent until a later SDK
+  version. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
+  and then issues nothing. It never creates a wallet database. Its
   error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
   no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the
   wallet has no stored receiver of the account left to issue, as before `zcashlc_provision_pq_receivers`
@@ -1285,7 +1287,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `libzcashlc` builds against librustzcash `main` at `d067be10` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
   `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
-  0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
+  0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
   Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
   schema upgrades the first time.
 - Mainnet activates NU8 at height 3,685,000. Every call that judges a height on mainnet follows it:

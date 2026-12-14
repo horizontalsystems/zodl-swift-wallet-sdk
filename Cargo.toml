@@ -313,12 +313,12 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "d067be10aa63848
 
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above; the crates.io releases
-# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The Slipstream revision is the head of
-# slipstream-internal's branch that moves it to librustzcash d067be10; the Ledger revision is the
-# head of pczt-ledger's branch that moves it to the same revision. Both are built against what
-# d067be10 adds: the ZIP 333 post-quantum receiver storage and post-quantum-only addresses, mainnet
-# NU8, ZIP 317 Revision 3 and the ordered `LocalNetwork` constructor. Remove these with the
-# librustzcash pins, once releases of both build against a librustzcash release.
+# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The Slipstream and Ledger revisions are
+# the merged `feature/nu8` commits of slipstream-internal and pczt-ledger, which move both to
+# librustzcash d067be10. Both are built against what d067be10 adds: the ZIP 333 post-quantum
+# receiver storage and post-quantum-only addresses, mainnet NU8, ZIP 317 Revision 3 and the ordered
+# `LocalNetwork` constructor. Remove these with the librustzcash pins, once releases of both build
+# against a librustzcash release.
 zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "9a8bb6d01a42b90f696cea27e17722e70145ea9f" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "cdf53436841d2a316fe53f2b70e82644f15092ec" }
 

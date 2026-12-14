@@ -824,8 +824,9 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 /// post-quantum P2SH receiver, encoded for the network. When the wallet has issued none for the
 /// account, it issues one now, from the receivers `zcashlc_provision_pq_receivers` stored, and
 /// records it as issued at the wallet's chain tip. Once one is issued, every call returns that same
-/// address: this call never issues a second one. No seed is needed: the receivers are read from the
-/// wallet.
+/// address, whether or not it has been paid: this call never issues a second one. No seed is needed:
+/// the receivers are read from the wallet. The wallet does not yet detect payments to this address:
+/// they do not appear in balances or history and cannot be spent until a later SDK version.
 ///
 /// On mainnet `zcashlc_provision_pq_receivers` refuses the derivation while ZIP 333's constants are
 /// provisional, so no receiver is stored and this call fails with

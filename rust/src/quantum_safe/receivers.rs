@@ -11,6 +11,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use secrecy::{ExposeSecret, SecretVec};
+use tracing::debug;
 use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
 use zcash_client_backend::data_api::{Account, AccountSource, WalletRead, WalletWrite};
 use zcash_keys::keys::transparent::pq::{
@@ -94,11 +95,16 @@ where
                 ErrorKind::QuantumSafeSeedMismatch,
                 "the seed is not the one the account was derived from",
             ),
-            ProvisionReceiversError::Derivation(_) => ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::QuantumSafeDerivationRefused,
-                "post-quantum key derivation is refused for this account on this network",
-            ),
+            ProvisionReceiversError::Derivation(e) => {
+                // The classified message drops which refusal it was, so the refusal is logged on the
+                // device, as unclassified errors are. It names the refusal only, never the seed.
+                debug!("{CONTEXT}: post-quantum key derivation refused: {e}");
+                ClassifiedError::new(
+                    CONTEXT,
+                    ErrorKind::QuantumSafeDerivationRefused,
+                    "post-quantum key derivation is refused for this account on this network",
+                )
+            }
             other => return anyhow::Error::from(other),
         };
         anyhow::Error::from(classified)

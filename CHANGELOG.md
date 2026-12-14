@@ -82,20 +82,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
   - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum transparent address, a unified
     address whose only receiver is post-quantum transparent. When the wallet has issued none for the account,
-    the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is
-    issued, every call returns that same address, also after it has received payments: the call never issues a
-    second one. It needs no seed. Like any transparent address, its balance and the payments to it are public on
-    the blockchain. It throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the
-    account's post-quantum receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`,
-    then try again; `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain
-    tip yet, as before its first sync: sync, then try again; `rustQuantumSafeAddressWindowFull` (`ZRUST0190`)
-    when every post-quantum receiver of the account's issue window is already used, so the wallet has none left
-    to issue, which can happen only before the account's address is issued; `rustQuantumSafeAddressAccountNotFound`
-    (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`), with a
-    redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It has Closure
-    and Combine variants. The feature is not usable on mainnet: there `provisionQuantumSafeReceivers` throws
-    `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) while ZIP 333's constants are provisional,
-    so this call throws `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the wallet has synced.
+    the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one
+    is issued, every call returns that same address, whether or not it has been paid: the call never issues a
+    second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
+    on the blockchain. The wallet does not yet detect payments to this address: they do not appear in balances
+    or history and cannot be spent until a later SDK version. It throws
+    `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
+    receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`, then try again;
+    `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as
+    before its first sync: sync, then try again; `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) when every
+    post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue,
+    which can happen only before the account's address is issued; `rustQuantumSafeAddressAccountNotFound`
+    (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`),
+    with a redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It
+    has Closure and Combine variants. The feature is not usable on mainnet: there
+    `provisionQuantumSafeReceivers` throws `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`)
+    while ZIP 333's constants are provisional, so this call throws
+    `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the wallet has synced.
   - `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (returning the
     same `AsyncThrowingStream` of `TransactionSubmitResult` as `createProposedTransactions`) throw
     `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
@@ -427,9 +430,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MigrationAvailability.activationHeight` is the upcoming gated upgrade's height, otherwise the
   last one's (from NU8 on, NU8's). With the internal upgrade-gate bypass it is NU7's height. An app
   that labels any of these heights as NU7 must name the height, or the network upgrade, instead.
-- `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
-  `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`), `rustQuantumSafeConditions`
-  (`ZRUST0181`), `quantumSafeNotSupported` (`ZQSAFE0001`), and the errors of
+- `ZcashError` and `ZcashErrorCode` have new cases `customNetworkActivationOrder` (`ZINIT0007`),
+  `rustZip317Fee` (`ZRUST0164`), `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`),
+  `rustQuantumSafeConditions` (`ZRUST0181`), `quantumSafeNotSupported` (`ZQSAFE0001`), and the errors of
   `provisionQuantumSafeReceivers(accountUUID:seed:)` (SPI group `QuantumSafe`):
   `rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`),
   `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`),
