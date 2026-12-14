@@ -167,3 +167,5 @@ fn the_ffi_answers_as_the_route() {
         NETWORK_ID_MAINNET
     ));
 }
+
+mod payments;
