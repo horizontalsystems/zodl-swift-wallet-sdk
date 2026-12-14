@@ -30,9 +30,9 @@ public struct QuantumSafeConditions: Equatable, Sendable {
 
 /// The one switch between the conditions and the availability the synchronizers report.
 enum QuantumSafeGate {
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357) and the move (COR-3362)
-    /// Whether librustzcash can give the account's post-quantum address and build the move. Until it can,
-    /// availability stays `.notSupported` however the conditions stand.
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
+    /// Whether librustzcash can build the move. Until it can, availability stays `.notSupported` however the
+    /// conditions stand.
     static let isMoveBuildable = false
 
     /// `.available` only when the move is buildable and every condition holds. A missing answer, such as an

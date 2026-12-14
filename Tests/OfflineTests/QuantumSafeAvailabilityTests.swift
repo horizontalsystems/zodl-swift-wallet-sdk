@@ -10,8 +10,8 @@ import XCTest
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 /// Quantum Safe availability is `.available` only when the move is buildable and the three conditions hold.
-/// While librustzcash cannot give the post-quantum address and build the move, the switch is off and the
-/// answer is `.notSupported` whatever the wallet reports.
+/// While librustzcash cannot build the move, the switch is off and the answer is `.notSupported` whatever the
+/// wallet reports.
 final class QuantumSafeAvailabilityTests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
 

@@ -8,8 +8,7 @@ import Foundation
 ///
 /// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is active
 /// at the block after the chain tip, and the network is not mainnet. Today every account reports
-/// `.notSupported` even then: the librustzcash revision this SDK builds against cannot give the account's
-/// post-quantum address or build the move yet.
+/// `.notSupported` even then: the librustzcash revision this SDK builds against cannot build the move yet.
 @_spi(QuantumSafe)
 public enum QuantumSafeAvailability: Equatable, Sendable {
     case available

@@ -3,6 +3,10 @@
 //! They hold only wallet state, so tests outside voting use them too; the
 //! voting fixtures build on them.
 
+use prost::Message as _;
+use zcash_client_backend::data_api::{
+    Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
+};
 use zcash_client_sqlite::WalletDb;
 use zcash_client_sqlite::util::SystemClock;
 use zcash_client_sqlite::wallet::init::WalletMigrator;
@@ -43,8 +47,6 @@ pub(crate) const SYNTHETIC_SNAPSHOT_HEIGHT: u64 = 4_200_000;
 /// empty commitment trees rather than failing, so this is a usable anchor and
 /// a usable account birthday without carrying real frontier bytes.
 pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
-    use prost::Message as _;
-
     zcash_client_backend::proto::service::TreeState {
         network: "test".to_string(),
         height,
@@ -55,6 +57,27 @@ pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
         ironwood_tree: String::new(),
     }
     .encode_to_vec()
+}
+
+/// [`temp_wallet_db`] plus one account derived from `seed`, whose birthday is
+/// [`SYNTHETIC_SNAPSHOT_HEIGHT`], returning the directory guard, the database path and the account.
+pub(crate) fn temp_wallet_db_with_seed_account(
+    network_id: u32,
+    seed: &secrecy::SecretVec<u8>,
+) -> (tempfile::TempDir, String, zcash_client_sqlite::AccountUuid) {
+    let (dir, path) = temp_wallet_db(network_id);
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db =
+        WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
+    let treestate = zcash_client_backend::proto::service::TreeState::decode(
+        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
+    )
+    .expect("tree state");
+    let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
+    let (account, _) = db
+        .create_account("seed", seed, &birthday, None)
+        .expect("create account");
+    (dir, path, account)
 }
 
 /// [`temp_wallet_db`] plus one UFVK-only account, returning its UUID.
@@ -78,11 +101,6 @@ pub(crate) fn temp_wallet_db_with_account_scanned_to(
     network_id: u32,
     snapshot_height: u64,
 ) -> (tempfile::TempDir, String, String) {
-    use prost::Message as _;
-    use zcash_client_backend::data_api::{
-        Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
-    };
-
     let (dir, path) = temp_wallet_db(network_id);
     let network = crate::parse_network(network_id).expect("network");
     let mut db =

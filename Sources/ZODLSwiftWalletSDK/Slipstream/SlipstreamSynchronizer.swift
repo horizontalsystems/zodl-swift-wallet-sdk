@@ -2104,10 +2104,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
-        throw ZcashError.quantumSafeNotSupported
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
     }
 
     @_spi(QuantumSafe)
@@ -2141,7 +2140,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
@@ -2150,7 +2149,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,

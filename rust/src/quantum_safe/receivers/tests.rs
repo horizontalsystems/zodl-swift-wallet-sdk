@@ -35,10 +35,8 @@ use zcash_protocol::{
 
 use super::*;
 use crate::{
-    NETWORK_ID_MAINNET, NETWORK_ID_TESTNET,
-    error_report::tests::take_report,
-    test_networks::nu8_network,
-    test_support::{SYNTHETIC_SNAPSHOT_HEIGHT, synthetic_tree_state, temp_wallet_db},
+    NETWORK_ID_MAINNET, NETWORK_ID_TESTNET, error_report::tests::take_report,
+    test_networks::nu8_network, test_support::temp_wallet_db_with_seed_account,
 };
 
 type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
@@ -268,36 +266,13 @@ fn provisioning_an_unknown_account_is_refused() {
     );
 }
 
-/// A file-backed wallet database on the network `network_id` with one account derived from
-/// `seed`, returning the directory guard, the database path and the account.
-fn temp_wallet_with_seed_account(
-    network_id: u32,
-    seed: &SecretVec<u8>,
-) -> (tempfile::TempDir, String, AccountUuid) {
-    use prost::Message as _;
-
-    let (dir, path) = temp_wallet_db(network_id);
-    let network = crate::parse_network(network_id).expect("network");
-    let mut db =
-        WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
-    let treestate = zcash_client_backend::proto::service::TreeState::decode(
-        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
-    )
-    .expect("tree state");
-    let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
-    let (account, _) = db
-        .create_account("seed", seed, &birthday, None)
-        .expect("create account");
-    (dir, path, account)
-}
-
 /// ZIP 333 derives no mainnet key while its constants are provisional, so on mainnet, for an
 /// account derived under mainnet parameters from the seed given, setup is refused by derivation
 /// and stores nothing.
 #[test]
 fn provisioning_on_mainnet_is_refused_by_derivation() {
     let seed = SecretVec::new(vec![0xA5; 32]);
-    let (_dir, path, account) = temp_wallet_with_seed_account(NETWORK_ID_MAINNET, &seed);
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_MAINNET, &seed);
     let network = crate::parse_network(NETWORK_ID_MAINNET).unwrap();
     assert_eq!(network.network_type(), NetworkType::Main);
     let mut db =
@@ -384,7 +359,7 @@ fn testnet_requested(db_path: &str, account: AccountUuid) -> Option<RangeInclusi
 #[test]
 fn the_ffi_stores_the_receivers_with_the_accounts_seed() {
     let seed = SecretVec::new(vec![0xA5; 32]);
-    let (_dir, path, account) = temp_wallet_with_seed_account(NETWORK_ID_TESTNET, &seed);
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
     assert!(testnet_requested(&path, account).is_some());
 
     assert!(provision_through_ffi(&path, account, seed.expose_secret()));
@@ -395,7 +370,7 @@ fn the_ffi_stores_the_receivers_with_the_accounts_seed() {
 #[test]
 fn the_ffi_refuses_another_seed_with_its_kind_and_no_seed_in_the_message() {
     let seed = SecretVec::new(vec![0xA5; 32]);
-    let (_dir, path, account) = temp_wallet_with_seed_account(NETWORK_ID_TESTNET, &seed);
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
     let before = testnet_requested(&path, account);
     let wrong: Vec<u8> = (0u8..32).map(|i| i.wrapping_mul(37) ^ 0x5C).collect();
     crate::zcashlc_clear_last_error();

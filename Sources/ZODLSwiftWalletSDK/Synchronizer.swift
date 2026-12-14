@@ -339,7 +339,7 @@ public protocol Synchronizer: AnyObject {
     /// `.notSupported`.
     ///
     /// Currently always `.notSupported` even when all three hold: the librustzcash revision this SDK builds
-    /// against cannot give the account's post-quantum address or build the move yet.
+    /// against cannot build the move yet.
     ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)
@@ -350,9 +350,8 @@ public protocol Synchronizer: AnyObject {
     /// the network is not mainnet.
     ///
     /// The conditions are real and do not depend on librustzcash being able to build the move.
-    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to give
-    /// the account's post-quantum address and build the move, so it can stay `.notSupported` while every
-    /// condition here holds.
+    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to build
+    /// the move, so it can stay `.notSupported` while every condition here holds.
     ///
     /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
     /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.
@@ -361,14 +360,35 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
 
-    /// Returns the account's most recently issued post-quantum transparent address, where a Quantum Safe
-    /// move delivers its funds, and issues the first one when none is issued yet.
+    /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
     ///
-    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` must have stored the account's post-quantum
-    /// receivers first: this call reads them from the wallet and cannot derive them.
+    /// The address is a unified address whose only receiver is post-quantum transparent. When the wallet has issued
+    /// none for the account, this call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)`
+    /// stored and records it as issued. Once one is issued, every call returns that same address, also after it has
+    /// received payments: this call never issues a second one. It needs no seed, because it reads the receivers from the
+    /// wallet and cannot derive them. Like any transparent address, its balance and the payments to it are public on
+    /// the blockchain.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet give the account's post-quantum address from the wallet.
+    /// The feature is not usable on mainnet: while ZIP 333's constants are provisional,
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` throws
+    /// `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) there, so the receivers are never
+    /// set up and this call throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the
+    /// wallet has synced.
+    ///
+    /// Throws:
+    /// - `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
+    ///   receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)` with the account's seed,
+    ///   then call this again, except on mainnet, where that call is refused;
+    /// - `ZcashError.rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip
+    ///   yet, as before its first sync: sync, then call this again;
+    /// - `ZcashError.rustQuantumSafeAddressWindowFull` (`ZRUST0190`) when every post-quantum receiver of the account's
+    ///   issue window is already used, so the wallet has none left to issue. This can happen only before the account's
+    ///   address is issued;
+    /// - `ZcashError.rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know;
+    /// - `ZcashError.rustQuantumSafeAddress` (`ZRUST0191`), with a redacted message, when the wallet cannot be read
+    ///   or written.
+    ///
+    /// Nothing is issued when it throws.
     ///
     /// - Parameter accountUUID: the account whose address to return.
     @_spi(QuantumSafe)
@@ -431,9 +451,11 @@ public protocol Synchronizer: AnyObject {
     ///
     /// Only the holder of the seed can derive these receivers: none can be derived from public data, so the wallet cannot
     /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. Call this before the first
-    /// `quantumSafeAddress(accountUUID:)`, and again whenever that call reports that the account's receivers are not set up,
-    /// as it can once the account's post-quantum addresses have been paid. Calling it again is harmless: it stores only the
-    /// receivers the wallet does not have yet, and nothing when it has them all.
+    /// `quantumSafeAddress(accountUUID:)`, and again whenever that call throws
+    /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Calling it again is harmless: it stores
+    /// only the receivers the wallet does not have yet, and nothing when it has them all. On mainnet it throws
+    /// `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) while ZIP 333's constants are
+    /// provisional, so the receivers cannot be set up and the feature is not usable there.
     ///
     /// The seed must be the one the account was derived from: it is checked against the account before anything is derived,
     /// and nothing is stored when it does not match. It is used for the derivation only, and it is never logged or put in
@@ -470,7 +492,7 @@ public protocol Synchronizer: AnyObject {
     /// public on the blockchain.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet give the account's post-quantum address or build the move.
+    /// librustzcash cannot yet build the move.
     ///
     /// - Parameter accountUUID: the account whose funds to move.
     /// - Parameter sources: where to take funds from, and how much of each.
@@ -487,7 +509,7 @@ public protocol Synchronizer: AnyObject {
     /// stored in the wallet before this returns, and iterating the stream submits it to the network.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, because
-    /// librustzcash cannot yet give the account's post-quantum address or build the move.
+    /// librustzcash cannot yet build the move.
     ///
     /// - Parameter proposal: the proposal the user confirmed.
     /// - Parameter spendingKey: the spending key of the account the proposal moves funds of.

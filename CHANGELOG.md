@@ -40,10 +40,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch ID of NU8.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address and the move currently
-  report not supported, as does the move fee, because librustzcash cannot yet give an account's post-quantum
-  address, or price or build the move. Movable funds, the conditions and the provisioning of post-quantum
-  receivers work now:
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability and the move currently report not
+  supported, as does the move fee, because librustzcash cannot yet price or build the move. Movable funds, the
+  conditions, the provisioning of post-quantum receivers and the account's post-quantum address work now:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`),
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
@@ -52,7 +51,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `quantumSafeAvailability(accountUUID:)` returns `.available` only when the account is derived from the
     wallet's seed, NU8 is active at the block after the chain tip, and the network is not mainnet, and
     the SDK can build the move. It currently returns `.notSupported` even when the three conditions hold,
-    because librustzcash cannot give the account's post-quantum address or build the move yet. For an
+    because librustzcash cannot build the move yet. For an
     account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
   - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
@@ -81,12 +80,25 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
     conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`). `QuantumSafeConditions` has a public
     initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
-  - `quantumSafeAddress(accountUUID:)` returns the account's most recently issued post-quantum address,
-    and issues the first when none is issued yet. It needs `provisionQuantumSafeReceivers(accountUUID:seed:)`
-    to have stored the account's post-quantum receivers first. It, `proposeQuantumSafeMove(accountUUID:sources:)`
-    and `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of
-    `TransactionSubmitResult` as `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported`
-    (`ZQSAFE0001`).
+  - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum transparent address, a unified
+    address whose only receiver is post-quantum transparent. When the wallet has issued none for the account,
+    the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is
+    issued, every call returns that same address, also after it has received payments: the call never issues a
+    second one. It needs no seed. Like any transparent address, its balance and the payments to it are public on
+    the blockchain. It throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the
+    account's post-quantum receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`,
+    then try again; `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain
+    tip yet, as before its first sync: sync, then try again; `rustQuantumSafeAddressWindowFull` (`ZRUST0190`)
+    when every post-quantum receiver of the account's issue window is already used, so the wallet has none left
+    to issue, which can happen only before the account's address is issued; `rustQuantumSafeAddressAccountNotFound`
+    (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`), with a
+    redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It has Closure
+    and Combine variants. The feature is not usable on mainnet: there `provisionQuantumSafeReceivers` throws
+    `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) while ZIP 333's constants are provisional,
+    so this call throws `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the wallet has synced.
+  - `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (returning the
+    same `AsyncThrowingStream` of `TransactionSubmitResult` as `createProposedTransactions`) throw
+    `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
   - `quantumSafeMoveFee(accountUUID:sources:)` returns the fee `proposeQuantumSafeMove(accountUUID:sources:)`
     would charge for the same sources and amounts, as its coin selection would choose them, including
     amounts below that fee; the fee can differ between amounts from the same source.
@@ -423,8 +435,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`),
   `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`),
   `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) and
-  `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`). An exhaustive `switch` over either type
-  stops compiling until they are handled. See `MIGRATING.md`.
+  `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), and the errors of `quantumSafeAddress(accountUUID:)`
+  (SPI group `QuantumSafe`): `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`),
+  `rustQuantumSafeAddressScanRequired` (`ZRUST0188`), `rustQuantumSafeAddressReceiversNotProvisioned`
+  (`ZRUST0189`), `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) and `rustQuantumSafeAddress(_:)`
+  (`ZRUST0191`). An exhaustive `switch` over either type stops compiling until they are handled. See
+  `MIGRATING.md`.
 - `getSingleUseTransparentAddress(accountUUID:)` throws the new
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) when the account has
   reached its gap limit of single-use (swap) addresses, where it threw
@@ -434,8 +450,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deposits to confirm, then try again. Every other failure still throws
   `rustGetSingleUseTransparentAddress(_:)`, whose payload is now the redacted message of the failure.
 - `RustErrorKind` gains `.gapLimitReached` (24), `.quantumSafeAccountNotSeedDerived` (25),
-  `.quantumSafeSeedMismatch` (26) and `.quantumSafeDerivationRefused` (27). An exhaustive `switch` over it
-  stops compiling until the new cases are handled; see `MIGRATING.md`.
+  `.quantumSafeSeedMismatch` (26), `.quantumSafeDerivationRefused` (27), `.quantumSafeReceiversNotProvisioned`
+  (28) and `.quantumSafeAddressWindowFull` (29). An exhaustive `switch` over it stops compiling until the new
+  cases are handled; see `MIGRATING.md`.
 
 ## Fixed
 

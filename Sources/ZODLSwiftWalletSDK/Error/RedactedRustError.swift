@@ -48,6 +48,12 @@ public enum RustErrorKind: UInt32, Equatable {
     case quantumSafeSeedMismatch = 26
     /// ZIP 333 refuses to derive the account's post-quantum keys on this network, as on mainnet.
     case quantumSafeDerivationRefused = 27
+    /// The wallet has no post-quantum receiver of the account left to issue an address from: the account's
+    /// post-quantum receivers must be set up from its seed first.
+    case quantumSafeReceiversNotProvisioned = 28
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue
+    /// as the account's post-quantum address.
+    case quantumSafeAddressWindowFull = 29
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

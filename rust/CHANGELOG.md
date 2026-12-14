@@ -58,6 +58,21 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   length, and `27` (`QuantumSafeDerivationRefused`) when ZIP 333 refuses the derivation, as on mainnet
   while its constants are provisional. Any other failure, such as a wallet that cannot be read or
   receivers that cannot be stored, is `Unclassified` with a redacted message.
+- `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
+  account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
+  for the network. When the wallet has issued none for the account, the call issues one from the receivers
+  `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address: the
+  call never issues a second one. It needs no seed. Free the result with `zcashlc_string_free`. It returns null
+  with the last error set on failure, and then issues nothing. It never creates a wallet database. Its
+  error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
+  no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the
+  wallet has no stored receiver of the account left to issue, as before `zcashlc_provision_pq_receivers`
+  has run, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
+  already used, so the wallet has none left to issue, which can happen only before the account's address is
+  issued. Any other failure, such as a wallet that cannot be read or written, is `Unclassified` with a
+  redacted message. On mainnet `zcashlc_provision_pq_receivers` refuses the derivation while ZIP 333's
+  constants are provisional, so no receiver is stored and this call fails with kind `28` once the wallet
+  knows a chain tip.
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
   `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
   minimum fee in zatoshis for a network and a target height, from librustzcash's

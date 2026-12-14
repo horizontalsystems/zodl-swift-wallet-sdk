@@ -1852,6 +1852,30 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        let addressCStr = zcashlc_get_quantum_safe_address(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id
+        )
+
+        guard let addressCStr else {
+            throw quantumSafeAddressError(
+                for: lastErrorReport(fallback: "`quantumSafeAddress` failed with unknown error")
+            )
+        }
+
+        defer { zcashlc_string_free(addressCStr) }
+
+        guard let address = String(validatingUTF8: addressCStr) else {
+            throw ZcashError.rustQuantumSafeAddress("`quantumSafeAddress` returned an address that is not valid UTF-8")
+        }
+
+        return QuantumSafeAddress(encoding: address)
+    }
+
+    @DBActor
     func deleteAccount(_ accountUUID: AccountUUID) async throws {
         let success = zcashlc_delete_account(
             dbData.0,
@@ -3372,6 +3396,28 @@ nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> Zca
 
     default:
         return ZcashError.rustProvisionQuantumSafeReceivers(report.message)
+    }
+}
+
+/// Maps a failed `quantumSafeAddress` to the `ZcashError` the wallet should act on: an unknown account, a wallet that must
+/// sync first, receivers that are not set up and an issue window with every receiver already used are each their own case, and
+/// anything else is `rustQuantumSafeAddress` with the redacted message.
+nonisolated func quantumSafeAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustQuantumSafeAddressAccountNotFound
+
+    case .scanRequired:
+        return ZcashError.rustQuantumSafeAddressScanRequired
+
+    case .quantumSafeReceiversNotProvisioned:
+        return ZcashError.rustQuantumSafeAddressReceiversNotProvisioned
+
+    case .quantumSafeAddressWindowFull:
+        return ZcashError.rustQuantumSafeAddressWindowFull
+
+    default:
+        return ZcashError.rustQuantumSafeAddress(report.message)
     }
 }
 

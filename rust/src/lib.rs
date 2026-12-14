@@ -820,6 +820,70 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
     unwrap_exc_or(res, false)
 }
 
+/// Returns the account's post-quantum P2SH address: a Unified Address whose only receiver is a
+/// post-quantum P2SH receiver, encoded for the network. When the wallet has issued none for the
+/// account, it issues one now, from the receivers `zcashlc_provision_pq_receivers` stored, and
+/// records it as issued at the wallet's chain tip. Once one is issued, every call returns that same
+/// address: this call never issues a second one. No seed is needed: the receivers are read from the
+/// wallet.
+///
+/// On mainnet `zcashlc_provision_pq_receivers` refuses the derivation while ZIP 333's constants are
+/// provisional, so no receiver is stored and this call fails with
+/// [`ErrorKind::QuantumSafeReceiversNotProvisioned`] once the wallet knows a chain tip.
+///
+/// Returns null on failure, with the error report's kind set to:
+/// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
+/// - [`ErrorKind::ScanRequired`] when the wallet knows no chain tip yet, as before its first scan;
+/// - [`ErrorKind::QuantumSafeReceiversNotProvisioned`] when the wallet has no stored receiver of the
+///   account left to issue, as before `zcashlc_provision_pq_receivers` has run: set them up, then
+///   call again (except on mainnet, see above);
+/// - [`ErrorKind::QuantumSafeAddressWindowFull`] when every receiver of the account's issue window
+///   is already used, so the wallet has none left to issue. This can happen only before the
+///   account's address is issued;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or written.
+///
+/// Nothing is written when the call fails. The wallet database is never created by this call: a
+/// missing one is refused.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`zcashlc_string_free`] to free the memory associated with the returned pointer when done
+///   using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_get_quantum_safe_address(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut c_char {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        // `wallet_db` opens read-write, which creates a missing database file. A call still waiting
+        // for the database when a wipe deleted it must not leave an empty one behind.
+        let db_path = Path::new(OsStr::from_bytes(unsafe {
+            slice::from_raw_parts(db_data, db_data_len)
+        }));
+        require_wallet_db(db_path, "issuing a post-quantum address")?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        let address = quantum_safe::quantum_safe_address(&mut db_data, account_uuid)
+            .map_err(quantum_safe::QuantumSafeAddressError::into_ffi_error)?;
+        Ok(CString::new(address.encode(&network))?.into_raw())
+    });
+    unwrap_exc_or_null(res)
+}
+
 /// Adds the next available account-level spend authority, given the current set of [ZIP 316]
 /// account identifiers known, to the wallet database.
 ///

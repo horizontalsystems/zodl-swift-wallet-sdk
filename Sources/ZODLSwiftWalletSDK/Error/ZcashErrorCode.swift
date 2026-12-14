@@ -241,6 +241,16 @@ public enum ZcashErrorCode: String {
     case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
     case rustProvisionQuantumSafeReceivers = "ZRUST0186"
+    /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.
+    case rustQuantumSafeAddressAccountNotFound = "ZRUST0187"
+    /// The wallet knows no chain tip yet, as before its first sync, so it cannot issue the account's post-quantum address.
+    case rustQuantumSafeAddressScanRequired = "ZRUST0188"
+    /// The account's post-quantum receivers are not set up, so the wallet has none to issue an address from.
+    case rustQuantumSafeAddressReceiversNotProvisioned = "ZRUST0189"
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue.
+    case rustQuantumSafeAddressWindowFull = "ZRUST0190"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeAddress
+    case rustQuantumSafeAddress = "ZRUST0191"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get
