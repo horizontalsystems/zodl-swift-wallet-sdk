@@ -22,16 +22,23 @@ use crate::migration_turnstile::propose_orchard_to_ironwood;
 /// receive, so the notes are ordinary pre-NU6.3 Orchard notes and the chain tip is past it.
 const NU6_3_HEIGHT: u32 = 100_030;
 
-/// The test harness's default network, with NU6 through NU6.3 active.
+/// The test harness's default network, with NU6 through NU6.2 active from NU5 and NU6.3 from
+/// [`NU6_3_HEIGHT`].
 fn ironwood_network() -> LocalNetwork {
     let base = TestBuilder::<(), ()>::DEFAULT_NETWORK;
-    LocalNetwork {
-        nu6: base.nu5,
-        nu6_1: base.nu5,
-        nu6_2: base.nu5,
-        nu6_3: Some(BlockHeight::from_u32(NU6_3_HEIGHT)),
-        ..base
-    }
+    let activation = |upgrade| {
+        base.activation_height(upgrade)
+            .expect("the test harness's default network activates every upgrade through NU5")
+    };
+    LocalNetwork::new(&[
+        (
+            NetworkUpgrade::Overwinter,
+            activation(NetworkUpgrade::Overwinter),
+        ),
+        (NetworkUpgrade::Nu6_2, activation(NetworkUpgrade::Nu5)),
+        (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(NU6_3_HEIGHT)),
+    ])
+    .expect("the heights do not go backwards")
 }
 
 /// An unscanned wallet on [`ironwood_network`].
@@ -152,7 +159,7 @@ fn the_immediate_lane_is_not_size_gated_but_send_max_is() {
 
     assert_eq!(spent_note_count(&sweep), TOO_MANY_NOTES);
     assert!(
-        sweep.check_transaction_size().is_err(),
+        sweep.check_transaction_size(st.network()).is_err(),
         "the sweep is oversized"
     );
 
@@ -170,7 +177,7 @@ fn the_turnstile_is_not_size_gated() {
 
     assert_eq!(spent_note_count(&sweep), TOO_MANY_NOTES);
     assert!(
-        sweep.check_transaction_size().is_err(),
+        sweep.check_transaction_size(st.network()).is_err(),
         "the sweep is oversized"
     );
 }
@@ -199,7 +206,7 @@ fn neither_lane_is_size_bounded_but_send_max_is() {
     let sweep = propose_immediate(&mut st).expect("the immediate lane proposes the sweep");
     assert_eq!(spent_note_count(&sweep), OVER_PHONE_BOUND);
     assert!(
-        sweep.check_transaction_size().is_ok(),
+        sweep.check_transaction_size(st.network()).is_ok(),
         "the sweep fits a block"
     );
     assert!(

@@ -165,12 +165,15 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// Rust core: its `base` identity (address encoding / `chainName`) plus its per-NU activation
     /// heights, so subsequent FFI calls made with that network id resolve to it instead of failing.
     /// Process-global and idempotent; call once before using a custom network (see `MIGRATING.md`).
-    /// A `nil` height means "not activated on this network".
+    /// A `nil` height means the upgrade has no height of its own: it activates together with the next
+    /// upgrade that has one, and not at all when no later upgrade has one.
     ///
     /// Returns `true` on a fresh registration or an identical re-registration. Returns `false` when
     /// the call replaced a **different** existing configuration (the replacement is still applied,
     /// last writer wins) — a host configuration bug, since the parameters are process-global and two
-    /// live instances with different custom networks cannot both be honored.
+    /// live instances with different custom networks cannot both be honored. Also returns `false`
+    /// when the heights go backwards, an upgrade's height below the height of an earlier upgrade; it
+    /// then registers nothing, and an earlier registration stays in effect.
     @discardableResult
     static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> Bool {
         func height(_ value: BlockHeight?) -> Int64 {

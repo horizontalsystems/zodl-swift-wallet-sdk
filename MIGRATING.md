@@ -253,10 +253,10 @@ do {
 
 From NU8 activation (ZIP 219), creating a transaction whose Sapling outputs are worth more than its
 Sapling spends fails, although the proposal for it succeeds: for example, a payment to a Sapling
-address funded from Orchard or transparent funds. Testnet activates NU8 at height 4,726,000, so a
-transaction built there for a block at or above that height is affected. Mainnet has no NU8
-activation height in this release. A network from `ZcashNetworkBuilder.regtest(activationHeights:)`
-or `ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
+address funded from Orchard or transparent funds. Mainnet activates NU8 at height 3,685,000 and
+testnet at 4,726,000, so a transaction built there for a block at or above that height is affected.
+A network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+`ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
 `NetworkActivationHeights.nu8` is set.
 
 Before:
@@ -292,8 +292,8 @@ do {
 
 The migration pauses new scheduled work before NU7 and judges a run that an upgrade stranded. It now
 does the same at NU8, and at any later upgrade that librustzcash gives an activation height. On
-testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. Mainnet has no NU8 height in this release,
-so its answers do not change.
+testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. On mainnet, NU7 activates at 3,543,405
+and NU8 at 3,685,000.
 
 `migrationAvailability()` on testnet, by the wallet's next block:
 
@@ -303,24 +303,67 @@ so its answers do not change.
 | 4,465,026 to 4,725,999 | `.available`, `activationHeight` 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,726,000 |
 | 4,726,000 and above | `.available`, `activationHeight` 4,465,026 | `.available`, `activationHeight` 4,726,000 |
 
+`migrationAvailability()` on mainnet, by the wallet's next block:
+
+| Next block | Before | Now |
+|---|---|---|
+| Below 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,543,405 | the same |
+| 3,543,405 to 3,684,999 | `.available`, `activationHeight` 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,685,000 |
+| 3,685,000 and above | `.available`, `activationHeight` 3,543,405 | `.available`, `activationHeight` 3,685,000 |
+
 The calls that plan, build, sign, store or rebuild a scheduled run throw
-`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window. The immediate lane
-is never paused.
+`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window on testnet, and
+`ZcashError.migrationPausedUntilNetworkUpgrade(3_685_000)` on mainnet. The immediate lane is never
+paused, and proving and broadcasting a run already signed go on.
 
 A run already in flight is paused in the same window. A rebuild or a re-plan gets
-`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight: 4_726_000)`, which past NU7
-used to be open. `restartCurrentMigrationStep` answers
-`.cancelledUntilNetworkUpgrade(activationHeight: 4_726_000)`.
+`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight:)` with NU8's height, which past
+NU7 used to be open. `restartCurrentMigrationStep` answers
+`.cancelledUntilNetworkUpgrade(activationHeight:)` with NU8's height.
 
 A run with a transaction still unmined when NU8 activates is stranded by NU8:
 
-- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight: 4_465_026)`
-  at once, NU7's height.
-- Now: it answers `.interruptedByNetworkUpgrade(activationHeight: 4_726_000)`. When the transaction
-  may already have been sent, it answers `.reevaluate` until the wallet has scanned block 4,725,999.
+- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight:)` at once,
+  with NU7's height.
+- Now: it answers `.interruptedByNetworkUpgrade(activationHeight:)` with NU8's height. When the
+  transaction may already have been sent, it answers `.reevaluate` until the wallet has scanned the
+  block before NU8 (4,725,999 on testnet, 3,684,999 on mainnet).
 
 No code edit is needed. An app that shows these heights must show the returned height, or say "the
 network upgrade", and not name NU7.
+
+## Custom network heights activate in order
+
+Network upgrades activate in order on a network from `ZcashNetworkBuilder.regtest(activationHeights:)`
+or `ZcashNetworkBuilder.custom(base:activationHeights:)`. A `nil` height in
+`NetworkActivationHeights` meant that the upgrade never activates. Now it means the upgrade has no
+height of its own: it activates together with the next upgrade that has a height, and never when no
+later upgrade has one. Heights that go backwards, an upgrade's height below an earlier upgrade's,
+are not registered: the SDK's calls on that network fail, or keep using a network registered
+earlier in the process.
+
+Before:
+
+```swift
+// NU7 never activated, while NU8 activated at 1,000.
+let heights = NetworkActivationHeights(
+    overwinter: 1, sapling: 1, blossom: 1, heartwood: 1, canopy: 1,
+    nu5: 1, nu6: 1, nu6_1: 1, nu6_2: 1, nu6_3: 1, nu8: 1_000
+)
+```
+
+After:
+
+```swift
+// NU7 activates with NU8 at 1,000. Give NU7 a height to activate it earlier: no network activates
+// NU8 without NU7.
+let heights = NetworkActivationHeights(
+    overwinter: 1, sapling: 1, blossom: 1, heartwood: 1, canopy: 1,
+    nu5: 1, nu6: 1, nu6_1: 1, nu6_2: 1, nu6_3: 1, nu7: 1_000, nu8: 1_000
+)
+```
+
+Mirror the `nuparams` of the node you connect to, which activates its upgrades in the same order.
 
 ## ARM64-only platform support
 
@@ -1613,10 +1656,12 @@ same height.
 Voting accepts Ironwood notes at NU6.3, NU7 and NU8 snapshots. Testnet activates NU8 at height
 4,726,000 and the voting schedule agrees, so a testnet round whose snapshot is at or above it opens.
 A custom or regtest network is refused at a snapshot where its consensus branch differs from the
-one its base network's voting schedule selects. The mainnet and regtest schedules have no NU8
-height, so a network based on either that sets `NetworkActivationHeights.nu8` is refused at a
-snapshot at or above that height. A testnet-based network with NU8 at 4,726,000 agrees and is
-accepted. The TX1 PCZT signing profile remains V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
+one its base network's voting schedule selects. Mainnet activates NU8 at 3,685,000 and its voting
+schedule agrees, so a mainnet round whose snapshot is at or above it opens. The regtest schedule
+has no NU8 height, so a regtest-based network that sets `NetworkActivationHeights.nu8` is refused at
+a snapshot at or above that height. A mainnet-based network with NU8 at 3,685,000, or a
+testnet-based one with NU8 at 4,726,000, agrees and is accepted.
+The TX1 PCZT signing profile remains V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
 custom registered schedule must select the same branch as that identity at the round's snapshot.
 Standard mainnet and testnet schedules align with their own voting identities.
 `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` compares them and refuses, naming both
@@ -2584,8 +2629,10 @@ Custom networks let the SDK talk to a custom-parameter chain (for example a modi
 Ironwood testing backend) whose network upgrades activate at arbitrary heights:
 
 - `ZcashNetworkBuilder.regtest(activationHeights:)` builds a regtest-identity network with the given
-  `NetworkActivationHeights` (a `nil` height means "not activated"; the heights are not validated —
-  mirror the `nuparams` of the node/`lightwalletd` you connect to).
+  `NetworkActivationHeights`. Network upgrades activate in order: a `nil` height means the upgrade
+  has no height of its own and activates together with the next upgrade that has one, or not at all
+  when no later upgrade has one. Heights that go backwards, an upgrade below an earlier one, are not
+  registered. Mirror the `nuparams` of the node/`lightwalletd` you connect to.
 - `ZcashNetworkBuilder.custom(base:activationHeights:)` combines a chosen base identity (address
   encoding + expected `chainName`, e.g. `.mainnet` for a modified-mainnet backend) with custom
   heights. On-disk databases still use the `regtest`-slot name prefix, so a custom network never

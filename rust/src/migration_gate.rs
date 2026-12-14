@@ -239,12 +239,14 @@ pub(crate) fn upgrade_verdict<'a, P: Parameters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom_network::local_network_from_heights;
     use pczt::roles::creator::Creator;
     use zcash_protocol::TxId;
     use zcash_protocol::consensus::{MAIN_NETWORK, TEST_NETWORK};
     use zcash_protocol::local_consensus::LocalNetwork;
 
     const MAINNET_NU7: u32 = 3_543_405;
+    const MAINNET_NU8: u32 = 3_685_000;
     const TESTNET_NU7: u32 = 4_465_026;
     const TESTNET_NU8: u32 = 4_726_000;
 
@@ -260,21 +262,12 @@ mod tests {
 
     /// As [`custom`], with NU8 where given.
     fn custom_with(nu7: Option<u32>, nu8: Option<u32>) -> LocalNetwork {
-        let one = Some(h(1));
-        LocalNetwork {
-            overwinter: one,
-            sapling: one,
-            blossom: one,
-            heartwood: one,
-            canopy: one,
-            nu5: one,
-            nu6: one,
-            nu6_1: one,
-            nu6_2: one,
-            nu6_3: one,
-            nu7: nu7.map(h),
-            nu8: nu8.map(h),
-        }
+        local_network_from_heights(&[
+            (NetworkUpgrade::Nu6_3, Some(h(1))),
+            (NetworkUpgrade::Nu7, nu7.map(h)),
+            (NetworkUpgrade::Nu8, nu8.map(h)),
+        ])
+        .expect("NU7 and NU8 are never below the earlier upgrades here")
     }
 
     /// The branch ID as a transaction's encoding carries it.
@@ -330,9 +323,20 @@ mod tests {
         }
     }
 
+    /// Mainnet activates NU8 at 3,685,000, so from NU7 on new scheduled work stays paused until
+    /// NU8, as it is before NU7, and the gate opens only at NU8.
     #[test]
-    fn gate_phase_opens_at_activation() {
-        for next in [3_543_405, 3_600_000] {
+    fn gate_phase_pauses_mainnet_scheduled_work_from_nu7_until_nu8() {
+        for next in [MAINNET_NU7, 3_600_000, MAINNET_NU8 - 1] {
+            assert_eq!(
+                gate_phase(&MAIN_NETWORK, h(next), false),
+                GatePhase::PausedUntil {
+                    activation: h(MAINNET_NU8)
+                },
+                "next height {next}"
+            );
+        }
+        for next in [MAINNET_NU8, 3_700_000] {
             assert_eq!(
                 gate_phase(&MAIN_NETWORK, h(next), false),
                 GatePhase::Open,
@@ -446,10 +450,19 @@ mod tests {
                 "last at or below {height}"
             );
         }
-        assert_eq!(next_gated_activation(&MAIN_NETWORK, h(3_600_000)), None);
+        // Mainnet's NU8 at 3,685,000 is its next gated activation from NU7 on.
+        assert_eq!(
+            next_gated_activation(&MAIN_NETWORK, h(3_600_000)),
+            Some(h(MAINNET_NU8))
+        );
         assert_eq!(
             last_gated_activation(&MAIN_NETWORK, h(3_600_000)),
             Some(h(MAINNET_NU7))
+        );
+        assert_eq!(next_gated_activation(&MAIN_NETWORK, h(MAINNET_NU8)), None);
+        assert_eq!(
+            last_gated_activation(&MAIN_NETWORK, h(MAINNET_NU8)),
+            Some(h(MAINNET_NU8))
         );
     }
 
@@ -514,9 +527,14 @@ mod tests {
             availability_activation(&TEST_NETWORK, Some(h(4_726_000))),
             Some(h(TESTNET_NU8))
         );
+        // Between mainnet's NU7 and NU8, the upcoming gated upgrade is NU8.
         assert_eq!(
             availability_activation(&MAIN_NETWORK, Some(h(3_600_000))),
-            Some(h(MAINNET_NU7))
+            Some(h(MAINNET_NU8))
+        );
+        assert_eq!(
+            availability_activation(&MAIN_NETWORK, Some(h(MAINNET_NU8))),
+            Some(h(MAINNET_NU8))
         );
         assert_eq!(
             availability_activation(&MAIN_NETWORK, None),
@@ -676,10 +694,12 @@ mod tests {
         );
     }
 
+    /// The block at 9,000,000 is under NU8, which mainnet activates at 3,685,000, so the
+    /// transaction is built for NU8 there.
     #[test]
     fn check_submittable_treats_expiry_zero_as_none() {
         assert_eq!(
-            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu7), h(0), h(9_000_000)),
+            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu8), h(0), h(9_000_000)),
             Ok(())
         );
     }

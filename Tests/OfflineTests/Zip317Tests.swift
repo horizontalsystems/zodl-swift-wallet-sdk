@@ -29,8 +29,9 @@ final class Zip317Tests: XCTestCase {
         }
     }
 
-    /// One post-quantum coin spent in full to one transparent address costs 53 logical actions, with
-    /// no synchronizer and no post-quantum wallet layer.
+    /// Before NU8, one post-quantum coin spent in full to one transparent address costs 53 logical
+    /// actions, with no synchronizer and no post-quantum wallet layer. Both heights are below NU8 on
+    /// each network.
     func testQuantumSafeCoinSpendFeeIsFiftyThreeLogicalActions() throws {
         for (network, reduction) in reductionHeights {
             XCTAssertEqual(try Zip317.quantumSafeCoinSpendFee(networkType: network, targetHeight: reduction - 1), Zatoshi(265_000))

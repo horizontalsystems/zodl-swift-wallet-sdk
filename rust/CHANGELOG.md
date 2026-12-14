@@ -40,8 +40,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
   (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
   wallet has no such account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and
-  is never active for a wallet that has not scanned. Free the result with
-  `zcashlc_free_quantum_safe_conditions`.
+  is never active for a wallet that has not scanned. On mainnet, NU8 activates at 3,685,000, so
+  `is_upgrade_active` is true from a chain tip of 3,684,999, while `is_network_supported` stays false.
+  Free the result with `zcashlc_free_quantum_safe_conditions`.
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.
@@ -52,10 +53,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an unknown or unregistered network.
 - `zcashlc_zip317_pq_coin_spend_fee_at(network_id, target_height)` returns the ZIP 317 fee in
   zatoshis of a transaction that spends one coin of a post-quantum transparent address with a
-  single-key (Bonsai) body, in full, to one transparent address: 53 logical actions, so 265,000
-  zatoshis before the ZIP 2009 fee reduction and 53,000 from it. A shielded destination or shielded
-  change costs more. It returns `-1` with the last error set for an unknown or unregistered
-  network.
+  single-key (Bonsai) body, in full, to one transparent address. Before NU8 that is 53 logical
+  actions, so 265,000 zatoshis before the ZIP 2009 fee reduction and 53,000 from it. From NU8
+  (mainnet 3,685,000, testnet 4,726,000), ZIP 317 Revision 3 counts a post-quantum input's bytes at
+  a fifth of their size, so it is 10 logical actions, 10,000 zatoshis today. A shielded destination
+  or shielded change costs more. It returns `-1` with the last error set for an unknown or
+  unregistered network.
 - `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
   `Accept` value of a gateway (the version 2 envelope's for a network that requires it).
 - `zcashlc_ohttp_configure_envelope_v2` (`FfiOhttpEnvelopeV2Config`: `signing_pubkey_v2_ed25519`,
@@ -764,9 +767,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is known.
 - `zcashlc_propose_shielding` fails when there are funds to shield while the scan is behind the chain tip,
   and goes ahead once the scan catches up. A call with nothing to shield still returns no proposal.
-- `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. As for the other
-  heights, a negative value means "not activated on this network". Existing callers must pass `-1` to keep
-  their behavior.
+- `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. Existing callers
+  must pass `-1` to keep NU8 off.
+- `zcashlc_set_custom_network` activates network upgrades in order. A negative height meant "not
+  activated on this network"; it now means the upgrade has no height of its own, so it activates
+  together with the next upgrade that has a height, and never when no later upgrade has one. For
+  example, `nu7` `-1` with `nu8` 1,000 activates NU7 at 1,000 too. Heights that go backwards, an
+  upgrade's height below an earlier upgrade's, are refused: the call returns `false`, as it does
+  when it replaces a different registration, but registers nothing, so an earlier registration
+  stays in effect.
 - `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
   server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
   a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60
@@ -869,8 +878,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `orchard_only` is `true`. Existing callers must pass every field `-1` to keep their behavior.
 - `libzcashlc` is built for minimum iOS 16 and macOS 14 on every slice (the iOS simulator included);
   its C objects previously claimed the building Xcode SDK's version.
-- `zcashlc_set_custom_network` takes a trailing `nu7` activation height. As for the other
-  heights, a negative value means "not activated on this network".
+- `zcashlc_set_custom_network` takes an `nu7` activation height, after `nu6_3`. A negative value
+  gives NU7 no height of its own: it activates together with NU8 when `nu8` has a height, and never
+  otherwise, as the entry on activation order describes. Existing callers must pass `-1`, with `nu8`
+  also `-1`, to keep NU7 off.
 - `zcashlc_create_proposed_transactions` takes a trailing `ovk_policy: u32`: `0` encrypts the
   outputs to the sending account's outgoing viewing key, as every call did before, and `1` discards
   it, so nobody holding the account's keys can recover the recipients, amounts or memos from the
@@ -974,8 +985,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     height than the base network does. The message names both branches and the height. Note
     selection resolves its note version through the registered activation heights, but delegation
     validates the snapshot branch against the base network's schedule and refuses any other.
-    NU6.3 and NU7 snapshots are supported while TX1 retains its fixed NU6.3 signing profile.
-    A standard network is unaffected because both schedules agree. The voting crate's regtest
+    NU6.3, NU7 and NU8 snapshots are supported while TX1 retains its fixed NU6.3 signing profile.
+    A standard network is unaffected because both schedules agree, mainnet's NU8 at 3,685,000
+    included. The voting crate's regtest
     schedule activates NU6.3 at height 10 and NU7 at height 11; registered custom heights must
     select the same branch at the round's snapshot height. See `MIGRATING.md`.
   - Every voting service a session touches rides the route the session was opened on: chain and
@@ -1238,12 +1250,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `e7a3eb01` (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash `main` at `d067be10` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
   `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
   0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
-  Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs two
-  new schema upgrades the first time.
+  Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
+  schema upgrades the first time.
+- Mainnet activates NU8 at height 3,685,000. Every call that judges a height on mainnet follows it:
+  the ZIP 219 Sapling rule, the migration's network-upgrade gate and the ZIP 317 fees, each
+  described in its own entry, apply on mainnet from that height, and a transaction built for a
+  mainnet block at or above it targets the NU8 consensus branch.
+- From NU8 (mainnet 3,685,000, testnet 4,726,000), the fee of every proposal follows ZIP 317
+  Revision 3: a transparent input counts 160 bytes per logical action, where it counted 150, and a
+  post-quantum transparent input counts at a fifth of its size. A proposal with 16 or more standard
+  P2PKH inputs can need fewer logical actions, and so a lower fee, than before.
 - A PCZT that decodes but fails validation (for example, two transparent inputs spending one outpoint)
   is refused when it is read. `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
   `zcashlc_extract_and_store_from_pczt`, `zcashlc_pczt_txid`,
@@ -1311,26 +1331,27 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is proposed as a version 7 transaction once NU8 is active.
 - From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
   `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
-  than its Sapling spends (ZIP 219). Testnet activates NU8 at height 4,726,000, so this applies on
-  testnet to a transaction built for a block at or above that height. Mainnet has no NU8
-  activation height in this release; a network set with `zcashlc_set_custom_network` has one only
-  when it passes an NU8 height.
+  than its Sapling spends (ZIP 219). Mainnet activates NU8 at height 3,685,000 and testnet at
+  4,726,000, so this applies to a transaction built for a block at or above that height. A network
+  set with `zcashlc_set_custom_network` has one only when it passes an NU8 height.
 - The migration's network-upgrade gate covers NU8, and any later network upgrade that librustzcash
-  gives an activation height, as it covers NU7. On testnet (NU7 at 4,465,026, NU8 at 4,726,000),
-  while the wallet's next block is at or above NU7 and below NU8, the gated entry points refuse new
-  scheduled work with `MIGRATION_PAUSED_UNTIL_UPGRADE:4726000`, as they refuse it below NU7 with the
-  NU7 height. `zcashlc_migration_advance_step` answers
-  `ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE` with `network_upgrade_height` 4,726,000 for a
-  rebuild or a re-plan. A run with a transaction still unmined when NU8 activates is answered
-  `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE` carrying the stranding upgrade's height
-  (4,726,000), not NU7's. When that transaction may already have been sent, the step is
-  `ZCASHLC_ADVANCE_STEP_REEVALUATE` until the wallet's scan reaches the block before that upgrade
-  (4,725,999). `zcashlc_migration_restart_step` returns `replan_after_height` 4,726,000 in that
-  window. `zcashlc_migration_availability` returns `ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE` with
-  `activation_height` 4,726,000. `activation_height` is now the upcoming gated activation at the
-  wallet's next height, otherwise the last one (from NU8 on, 4,726,000); with `upgrade_gate_bypass`
-  it is the first gated activation (NU7). Mainnet's answers are unchanged until a release gives
-  mainnet an NU8 height.
+  gives an activation height, as it covers NU7. On mainnet (NU7 at 3,543,405, NU8 at 3,685,000) and
+  testnet (NU7 at 4,465,026, NU8 at 4,726,000), while the wallet's next block is at or above NU7
+  and below NU8, the gated entry points refuse new scheduled work with
+  `MIGRATION_PAUSED_UNTIL_UPGRADE:3685000` on mainnet and `MIGRATION_PAUSED_UNTIL_UPGRADE:4726000`
+  on testnet, as they refuse it below NU7 with the NU7 height. On mainnet they accepted it from
+  NU7. The immediate lane, and proving and broadcasting a run already signed, are not refused.
+  `zcashlc_migration_advance_step` answers `ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE` with
+  NU8's height as `network_upgrade_height` for a rebuild or a re-plan. A run with a transaction
+  still unmined when NU8 activates is answered `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`
+  carrying the stranding upgrade's height, NU8's, not NU7's. When that transaction may already have
+  been sent, the step is `ZCASHLC_ADVANCE_STEP_REEVALUATE` until the wallet's scan reaches the block
+  before that upgrade (3,684,999 on mainnet, 4,725,999 on testnet). `zcashlc_migration_restart_step`
+  returns NU8's height as `replan_after_height` in that window. `zcashlc_migration_availability`
+  returns `ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE` with NU8's height as `activation_height`.
+  `activation_height` is now the upcoming gated activation at the wallet's next height, otherwise
+  the last one (from NU8 on, NU8's); with `upgrade_gate_bypass` it is the first gated activation
+  (NU7).
 
 ### Removed
 

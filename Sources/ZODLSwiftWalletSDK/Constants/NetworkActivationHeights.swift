@@ -8,14 +8,17 @@
 import Foundation
 
 /// The activation heights of each Zcash network upgrade for a **custom / regtest** network, mirroring
-/// the Rust core's `LocalNetwork`. A `nil` height means "not activated on this network".
+/// the Rust core's `LocalNetwork`. Network upgrades activate in order, so a `nil` height means the
+/// upgrade has no height of its own: it activates together with the next upgrade that has a height,
+/// and does not activate on this network when no later upgrade has one.
 ///
 /// Use this with ``ZcashNetworkBuilder/regtest(activationHeights:)`` to point the SDK at a
 /// custom-parameter `lightwalletd` (for example an Ironwood testing backend) whose network upgrades
 /// activate at arbitrary heights instead of the hardcoded mainnet/testnet values. See `MIGRATING.md`.
 ///
-/// The heights are not validated by the SDK — set them to match the full node / `lightwalletd` you are
-/// connecting to (mirroring that node's `nuparams`).
+/// Set the heights to match the full node / `lightwalletd` you are connecting to (mirroring that
+/// node's `nuparams`). The Rust core does not register heights that go backwards, where an upgrade's
+/// height is below the height of an earlier upgrade.
 public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
     public var overwinter: BlockHeight?
     public var sapling: BlockHeight?

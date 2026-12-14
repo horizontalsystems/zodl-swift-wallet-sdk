@@ -95,6 +95,7 @@ use zcash_script::script;
 use zip32::fingerprint::SeedFingerprint;
 
 mod block_spacing;
+mod custom_network;
 /// cbindgen:ignore
 #[cfg(target_vendor = "apple")]
 mod darwin_qos;
@@ -7033,16 +7034,20 @@ fn network_type_for_id(network_id: u32) -> Option<NetworkType> {
 /// Registers the **custom network** resolved for `network_id` [`NETWORK_ID_REGTEST`], which every
 /// subsequent `zcashlc_*` call resolves through [`parse_network`]. `base_network_id` selects the base
 /// identity — address encoding and `chainName` — as mainnet (1), testnet (0), or regtest (2); the
-/// activation heights are custom regardless. Each height argument is a block height, or a negative value
-/// meaning "not activated on this network"; set them to mirror the `nuparams` of the node /
-/// `lightwalletd` being connected to. Idempotent; intended to be called once at init.
+/// activation heights are custom regardless. Each height argument is a block height, or a negative
+/// value for an upgrade without a height of its own; set them to mirror the `nuparams` of the node /
+/// `lightwalletd` being connected to. Network upgrades activate in order: an upgrade without a height
+/// activates together with the next upgrade that has one, and an upgrade after the last one with a
+/// height does not activate on this network. Idempotent; intended to be called once at init.
 ///
-/// Returns `true` on a fresh registration or an identical re-registration. Returns `false` on an
-/// invalid `base_network_id`, a poisoned lock, or when the call **replaced a different existing
-/// configuration** — the replacement is still applied (last writer wins, since per-instance state
-/// such as checkpoint sources follows the newest `Initializer`), but the caller should treat a
-/// conflicting re-registration as a host configuration bug: the parameters are process-global, so
-/// two live instances with different custom networks cannot both be honored.
+/// Returns `true` on a fresh registration or an identical re-registration. Returns `false`, and
+/// registers nothing, on an invalid `base_network_id` or on heights that go backwards (an upgrade's
+/// height below the height of an earlier upgrade). Returns `false` on a poisoned lock, or when the
+/// call **replaced a different existing configuration** — the replacement is still applied (last
+/// writer wins, since per-instance state such as checkpoint sources follows the newest
+/// `Initializer`), but the caller should treat a conflicting re-registration as a host configuration
+/// bug: the parameters are process-global, so two live instances with different custom networks
+/// cannot both be honored.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_set_custom_network(
     base_network_id: u32,
@@ -7067,19 +7072,21 @@ pub extern "C" fn zcashlc_set_custom_network(
         return false;
     };
 
-    let local = LocalNetwork {
-        overwinter: height(overwinter),
-        sapling: height(sapling),
-        blossom: height(blossom),
-        heartwood: height(heartwood),
-        canopy: height(canopy),
-        nu5: height(nu5),
-        nu6: height(nu6),
-        nu6_1: height(nu6_1),
-        nu6_2: height(nu6_2),
-        nu6_3: height(nu6_3),
-        nu7: height(nu7),
-        nu8: height(nu8),
+    let Ok(local) = custom_network::local_network_from_heights(&[
+        (NetworkUpgrade::Overwinter, height(overwinter)),
+        (NetworkUpgrade::Sapling, height(sapling)),
+        (NetworkUpgrade::Blossom, height(blossom)),
+        (NetworkUpgrade::Heartwood, height(heartwood)),
+        (NetworkUpgrade::Canopy, height(canopy)),
+        (NetworkUpgrade::Nu5, height(nu5)),
+        (NetworkUpgrade::Nu6, height(nu6)),
+        (NetworkUpgrade::Nu6_1, height(nu6_1)),
+        (NetworkUpgrade::Nu6_2, height(nu6_2)),
+        (NetworkUpgrade::Nu6_3, height(nu6_3)),
+        (NetworkUpgrade::Nu7, height(nu7)),
+        (NetworkUpgrade::Nu8, height(nu8)),
+    ]) else {
+        return false;
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7403,8 +7410,8 @@ mod tests {
     }
 
     /// The NU8 height a host passes to `zcashlc_set_custom_network` selects the NU8 branch from
-    /// that height, a negative height leaves NU8 not activated, testnet activates NU8 at 4,726,000
-    /// and mainnet has no NU8 height.
+    /// that height, a negative height leaves NU8 not activated, and the built-in networks keep
+    /// librustzcash's NU8 heights: 3,685,000 on mainnet and 4,726,000 on testnet.
     #[test]
     fn the_custom_network_takes_its_nu8_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
@@ -7442,9 +7449,12 @@ mod tests {
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
 
-        // The built-in networks keep their own heights, whatever a custom network was given:
-        // Mainnet has no NU8 height yet, and Testnet has the one librustzcash sets for it.
-        assert_eq!(MainNetwork.activation_height(NetworkUpgrade::Nu8), None);
+        // The built-in networks keep the heights librustzcash sets for them, whatever a custom
+        // network was given.
+        assert_eq!(
+            MainNetwork.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(3_685_000))
+        );
         assert_eq!(
             TestNetwork.activation_height(NetworkUpgrade::Nu8),
             Some(BlockHeight::from_u32(4_726_000))
@@ -7455,23 +7465,10 @@ mod tests {
     /// encoding, so it must not inherit the production grid along with that identity.
     #[test]
     fn a_mainnet_based_custom_network_is_not_the_production_network() {
-        let height = Some(BlockHeight::from_u32(1));
         let custom = NetworkParams::Custom {
             base: NetworkType::Main,
-            local: LocalNetwork {
-                overwinter: height,
-                sapling: height,
-                blossom: height,
-                heartwood: height,
-                canopy: height,
-                nu5: height,
-                nu6: height,
-                nu6_1: height,
-                nu6_2: height,
-                nu6_3: height,
-                nu7: height,
-                nu8: None,
-            },
+            local: LocalNetwork::new(&[(NetworkUpgrade::Nu7, BlockHeight::from_u32(1))])
+                .expect("one step activates every upgrade through NU7"),
         };
         assert_eq!(
             anchor_retention_interval(custom),
@@ -8880,12 +8877,13 @@ mod tests {
     }
 
     /// An expiry height of 0 is no expiry at all, and a transaction that is wrong on both counts is
-    /// reported for its branch.
+    /// reported for its branch. The block after 3,700,000 is under NU8, which mainnet activates at
+    /// 3,685,000, so the transaction that never expires is built for NU8.
     #[test]
     fn check_transaction_submittable_treats_expiry_zero_as_none_and_reports_the_branch_first() {
         let fixture = SubmissionFixture::mainnet(3_543_000);
 
-        let never_expires = empty_v6_transaction(BranchId::Nu7, 0);
+        let never_expires = empty_v6_transaction(BranchId::Nu8, 0);
         assert_eq!(fixture.check(&never_expires, 3_700_000), 0);
 
         // Wrong on both counts: built for the old branch, and expired by the next block.
@@ -11517,20 +11515,7 @@ mod slipstream_anchor_retention_tests {
     /// matching the engine's documented pre-B6 default behavior.
     #[test]
     fn floor_is_none_without_nu63() {
-        let no_nu63 = LocalNetwork {
-            overwinter: None,
-            sapling: None,
-            blossom: None,
-            heartwood: None,
-            canopy: None,
-            nu5: None,
-            nu6: None,
-            nu6_1: None,
-            nu6_2: None,
-            nu6_3: None,
-            nu7: None,
-            nu8: None,
-        };
+        let no_nu63 = LocalNetwork::new(&[]).expect("no step activates no upgrade");
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }
 }
