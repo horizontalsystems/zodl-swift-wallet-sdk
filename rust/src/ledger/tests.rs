@@ -1306,7 +1306,10 @@ fn an_app_newer_than_3_12_0_signs_a_transfer_whose_memo_has_non_ascii_text() {
         .unwrap_or_else(|e| panic!("app {version:?} is refused a non-ASCII memo: {e}"));
 
         let (_, received) = run_ceremony(state, &wallet);
-        assert!(received.contains(&0x57), "app {version:?}: the Orchard spend was signed");
+        assert!(
+            received.contains(&0x57),
+            "app {version:?}: the Orchard spend was signed"
+        );
     }
 }
 
@@ -1332,9 +1335,15 @@ fn a_zero_valued_payment_with_a_memo_is_refused_before_the_device() {
         )
         .err()
         .unwrap_or_else(|| panic!("app {version:?} is offered a zero-valued payment"));
-        assert_eq!(error.kind(), LedgerErrorKind::TransactionNotSignable, "{version:?}");
+        assert_eq!(
+            error.kind(),
+            LedgerErrorKind::TransactionNotSignable,
+            "{version:?}"
+        );
         assert!(
-            error.to_string().contains("does not show zero-valued outputs"),
+            error
+                .to_string()
+                .contains("does not show zero-valued outputs"),
             "{version:?}: {error}"
         );
     }
