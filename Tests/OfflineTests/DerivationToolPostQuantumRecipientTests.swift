@@ -17,38 +17,53 @@ final class DerivationToolPostQuantumRecipientTests: XCTestCase {
     pl2wu
     """
     private let testnetTransparent = "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd"
-    private let testnetTex = "tex1s2rt77ggv6q689lzd6c34zmc3jvgzn9skq6nzv"
+    private let testnetTex = "textest1z754rp9kk9vdewx4wm7pstvm0u2rwlgyl53e9c"
     private let testnetSapling = "ztestsapling1475xtm56czrzmleqzzlu4cxvjjfsy2p6rv78q07232cpsx5ee52k0mn5jyndq09mampkgvrxnwg"
 
     private let testnet = DerivationTool(networkType: .testnet)
     private let mainnet = DerivationTool(networkType: .mainnet)
 
-    func testPostQuantumOnlyAddressIsDetectedOnItsOwnNetworkOnly() {
-        XCTAssertTrue(testnet.isPostQuantumTransparentAddress(testnetPostQuantumOnly))
-        XCTAssertFalse(mainnet.isPostQuantumTransparentAddress(testnetPostQuantumOnly))
-        XCTAssertTrue(mainnet.isPostQuantumTransparentAddress(mainnetPostQuantumOnly))
-        XCTAssertFalse(testnet.isPostQuantumTransparentAddress(mainnetPostQuantumOnly))
-    }
-
-    func testOtherAddressesAreNotPostQuantumOnly() {
-        for address in [testnetOrdinaryUnified, testnetTransparent, testnetTex, testnetSapling] {
-            XCTAssertFalse(testnet.isPostQuantumTransparentAddress(address))
+    func testPostQuantumOnlyAddressBuildsAUnifiedRecipient() throws {
+        guard case .unified = try Recipient(testnetPostQuantumOnly, network: .testnet) else {
+            return XCTFail("a post-quantum-only address must build a unified recipient")
         }
     }
 
-    func testTextThatIsNotAnAddressIsNotPostQuantumOnly() {
-        let withNull = "\(testnetPostQuantumOnly.prefix(10))\0\(testnetPostQuantumOnly.dropFirst(10))"
-        for text in [
-            "",
-            "garbage",
-            withNull
-        ] {
-            XCTAssertFalse(testnet.isPostQuantumTransparentAddress(text))
+    func testPostQuantumOnlyRecipientIsDetectedOnItsOwnNetworkOnly() throws {
+        let testnetRecipient = try Recipient(testnetPostQuantumOnly, network: .testnet)
+        let mainnetRecipient = try Recipient(mainnetPostQuantumOnly, network: .mainnet)
+        XCTAssertTrue(testnet.isPostQuantumTransparentAddress(testnetRecipient))
+        XCTAssertFalse(mainnet.isPostQuantumTransparentAddress(testnetRecipient))
+        XCTAssertTrue(mainnet.isPostQuantumTransparentAddress(mainnetRecipient))
+        XCTAssertFalse(testnet.isPostQuantumTransparentAddress(mainnetRecipient))
+    }
+
+    func testOtherRecipientsAreNotPostQuantumOnly() throws {
+        let unified = try Recipient(testnetOrdinaryUnified, network: .testnet)
+        guard case .unified = unified else {
+            return XCTFail("an ordinary unified address must build a unified recipient")
+        }
+        let transparent = try Recipient(testnetTransparent, network: .testnet)
+        guard case .transparent = transparent else {
+            return XCTFail("a transparent address must build a transparent recipient")
+        }
+        let tex = try Recipient(testnetTex, network: .testnet)
+        guard case .tex = tex else {
+            return XCTFail("a TEX address must build a tex recipient")
+        }
+        let sapling = try Recipient(testnetSapling, network: .testnet)
+        guard case .sapling = sapling else {
+            return XCTFail("a Sapling address must build a sapling recipient")
+        }
+
+        for recipient in [unified, transparent, tex, sapling] {
+            XCTAssertFalse(testnet.isPostQuantumTransparentAddress(recipient))
         }
     }
 
-    /// The payment path ignores whitespace around an address, so the check does too.
-    func testWhitespaceAroundAPostQuantumOnlyAddressIsIgnored() {
-        XCTAssertTrue(testnet.isPostQuantumTransparentAddress(" \t\(testnetPostQuantumOnly)\n "))
+    // Without the guard the C side would read only the valid prefix and answer `true`.
+    func testUnifiedAddressWithANullByteIsNotPostQuantumOnly() throws {
+        let address = UnifiedAddress(validatedEncoding: "\(testnetPostQuantumOnly)\0x", networkType: .testnet)
+        XCTAssertFalse(testnet.isPostQuantumTransparentAddress(Recipient.unified(address)))
     }
 }

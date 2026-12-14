@@ -360,12 +360,13 @@ extension ZcashKeyDerivationBackend {
 }
 
 extension ZcashKeyDerivationBackend {
-    func isPostQuantumTransparentAddress(_ address: String) -> Bool {
-        guard !address.containsCStringNullBytesBeforeStringEnding() else {
+    func isPostQuantumTransparentAddress(_ address: UnifiedAddress) -> Bool {
+        let encoded = address.stringEncoded
+        guard !encoded.containsCStringNullBytesBeforeStringEnding() else {
             return false
         }
 
-        return zcashlc_is_post_quantum_transparent_address([CChar](address.utf8CString), networkType.networkId)
+        return zcashlc_is_post_quantum_transparent_address([CChar](encoded.utf8CString), networkType.networkId)
     }
 }
 

@@ -41,11 +41,10 @@ protocol ZcashKeyDerivationBackendWelding {
     func isValidUnifiedFullViewingKey(_ ufvk: String) -> Bool
 
     /// Tells whether paying `address` goes to a post-quantum transparent output.
-    /// - Parameter address: the encoded address to check
-    /// - Returns: `true` when `address` is a unified address for this backend's `networkType` that has a post-quantum
-    ///   P2SH receiver and no Orchard or Sapling one. `false` in any other case, including text that is not an address
-    ///   and text with null bytes before its end.
-    func isPostQuantumTransparentAddress(_ address: String) -> Bool
+    /// - Parameter address: the unified address to check
+    /// - Returns: `true` when `address` is for this backend's `networkType` and has a post-quantum P2SH receiver and
+    ///   no Orchard or Sapling one. `false` in any other case.
+    func isPostQuantumTransparentAddress(_ address: UnifiedAddress) -> Bool
 
     /// Reports which kinds of item `ufvk` carries.
     ///
