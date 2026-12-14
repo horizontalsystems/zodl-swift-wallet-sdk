@@ -19,8 +19,32 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
   first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
   current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+- `zcashlc_init_on_load` installs the Slipstream engine's rustls provider (aws-lc-rs, X25519MLKEM768 offered
+  first) as the process-wide default unless one is installed already; the Tor runtime constructors
+  (`zcashlc_create_tor_runtime`, `zcashlc_tor_startup_begin_v1`) and the voting session do the same before they
+  create a TLS client, so the order is the same whichever runs first. Arti's TLS (the SDK's Tor and the engine's)
+  offers the hybrid key exchange. The library links aws-lc as well as ring (about 1.5 MB or more per slice); iOS
+  builds need `IPHONEOS_DEPLOYMENT_TARGET`.
+- `zcashlc_ohttp_configure_envelope_v2` refuses any change of the post-quantum settings of a network whose
+  version 2 verifier the engine has (`signing_pubkey_v2_ed25519`), removal included, until the app restarts: the
+  engine keeps the verifier it got for the process. A planned rotation uses the successor pair (`*_next`). `zcashlc_slipstream_start`, the anchor lookup and the voting session open hand the engine the
+  version 2 verifiers it does not have yet first, and fail if it refuses one.
+- `zcashlc_ohttp_sender_pool_clear` also empties the engine's pool (`sender_pool::clear`).
 
 ### Added
+
+- `zcashlc_ohttp_envelope_v2_hand_off()`: hands the Slipstream engine each network's version 2 verifier it does not
+  have yet (`envelope_v2::install_verifier`: the same verifier, budget and anti-rollback state). Call it once the
+  whole OHTTP configuration is accepted; engine clients created afterwards read the version 2 envelope, a running
+  sync session keeps its setup.
+- `zcashlc_ohttp_envelope_v2_state_status(is_testnet)`: the network's anti-rollback state, shared by the library
+  and the engine: 0 version 2 off, 1 readable, 2 unreadable, 3 another network's, 4 storage failing, -1 internal
+  failure. `zcashlc_ohttp_envelope_v2_state_reset(is_testnet)`: removes an unreadable state (2) under its
+  writers' lock, then both layers fetch the network's key configuration afresh; refused (false, last error set)
+  otherwise.
+- `zcashlc_slipstream_ohttp_seal_stats_json` and `zcashlc_slipstream_ohttp_seal_stats_reset`: the engine's sealing
+  statistics (counts and durations only) as JSON, for device measurements. Only in a library built with the
+  feature `ohttp-trace`; elsewhere null and a no-op.
 
 - `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
   `Accept` value of a gateway (the version 2 envelope's for a network that requires it).

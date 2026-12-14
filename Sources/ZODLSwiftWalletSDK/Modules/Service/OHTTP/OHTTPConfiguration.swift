@@ -190,6 +190,53 @@ public struct OHTTPConfiguration: Equatable, Sendable, CustomStringConvertible {
     }
 }
 
+/// What a check of a network's anti-rollback state of the version 2 key-configuration envelope found
+/// (``OHTTPEndpoints/envelopeV2StateStatus(for:)``). The SDK and the Slipstream engine share the state (one per
+/// network), so the answer holds for both. While the state fails, no key configuration of the network is used: the
+/// SDK's OHTTP requests and the engine's sync fail for that network, never falling back to the version 1 envelope.
+///
+/// - Experimental: post-quantum OHTTP; may change without a major release.
+public enum OHTTPEnvelopeV2StateStatus: Equatable, Sendable {
+    /// The network does not read the version 2 envelope.
+    case off
+    /// The state reads (or nothing is stored yet, and the release's floors apply alone).
+    case readable
+    /// The stored state cannot be read: damaged, truncated, or of a format this release does not know.
+    case unreadable
+    /// The state file holds the other network's state: a misplaced file, not a damaged one. Not reset by
+    /// ``OHTTPEndpoints/resetEnvelopeV2State(for:)``.
+    case otherNetwork
+    /// The state's storage fails: the file cannot be opened or read (data protection before the first unlock after a
+    /// restart, a full disk). Removing the file would not repair it; the storage has to work again.
+    case storageFailing
+    /// The check itself failed.
+    case unknown
+
+    /// Whether the state fails: no key configuration of the network is used until it is repaired.
+    public var isFailing: Bool {
+        switch self {
+        case .unreadable, .otherNetwork, .storageFailing: return true
+        case .off, .readable, .unknown: return false
+        }
+    }
+
+    /// Whether ``OHTTPEndpoints/resetEnvelopeV2State(for:)`` repairs it.
+    public var isRepairedByReset: Bool {
+        self == .unreadable
+    }
+
+    init(code: Int32) {
+        switch code {
+        case 0: self = .off
+        case 1: self = .readable
+        case 2: self = .unreadable
+        case 3: self = .otherNetwork
+        case 4: self = .storageFailing
+        default: self = .unknown
+        }
+    }
+}
+
 /// The counters of the pool of prepared sender contexts of the post-quantum hybrid suite since the process started:
 /// sealings that used one (``hits``) or sealed inline (``misses``), contexts ``prepared``, dropped unused for their age
 /// (``expired``) or a key change (``discarded``), failed preparations, and how many are ``ready`` now. Counts only:
@@ -243,10 +290,22 @@ extension OHTTPEndpoints {
                 try OHTTPNative.configure(mainnet: configuration?.mainnet, testnet: configuration?.testnet)
             } catch {
                 // The networks were refused: the version 2 settings go back to those of the configuration installed
-                // before (accepted then), so that both layers hold one configuration again.
-                try? OHTTPNative.configureEnvelopeV2(state.configuration)
+                // before (accepted then), so that both layers hold one configuration again. The engine had none of
+                // the refused settings: it gets them only below, once the whole configuration is accepted.
+                // Only restored settings are marked accepted: were the restore refused, the settings in force are the
+                // refused ones, which must not reach the engine.
+                if (try? OHTTPNative.configureEnvelopeV2(state.configuration)) != nil {
+                    try? OHTTPNative.handOffEnvelopeV2ToEngine()
+                }
                 throw error
             }
+            // The Slipstream engine gets the version 2 verifiers now. From then on a configuration that removes a
+            // network's version 2 keys, or other post-quantum settings for it, is refused until the app restarts (the engine keeps
+            // the verifier it got).
+            // The settings were checked as the engine checks them, so it does not refuse them; were it to, the
+            // configuration still stands here and the next engine use (a sync start, a voting session) retries the
+            // hand-off and fails closed.
+            try? OHTTPNative.handOffEnvelopeV2ToEngine()
             state.configuration = configuration
             state.generation += 1
         }
@@ -291,10 +350,37 @@ extension OHTTPEndpoints {
     }
 
     /// Drops every prepared sender context and stops refilling until the next ``warmSenderPool()``: call it when the app
-    /// goes to the background.
+    /// goes to the background. The Slipstream engine's own pool is emptied too, its fill threads stopped until its next
+    /// key load or request.
     /// - Experimental: post-quantum OHTTP; may change without a major release.
     public static func clearSenderPool() {
         OHTTPNative.clearSenderPool()
+    }
+
+    /// What `network`'s anti-rollback state of the version 2 envelope is now: the SDK and the Slipstream engine share the
+    /// state file, so a state that cannot be read shows here whichever of them met it. A write failure shows only when
+    /// the SDK's own request met it (recently, with no envelope accepted since); one only the engine met does not. A sync that fails with
+    /// ``ZcashError/rustSlipstreamOhttpEnvelopeStateFailed(_:)`` carries this status too. Reads the state file; call
+    /// it off the main thread.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public static func envelopeV2StateStatus(for network: NetworkType) -> OHTTPEnvelopeV2StateStatus {
+        OHTTPNative.envelopeV2StateStatus(network)
+    }
+
+    /// Repairs `network`'s anti-rollback state of the version 2 envelope when it cannot be read
+    /// (``OHTTPEnvelopeV2StateStatus/isRepairedByReset``): removes the state file, then the SDK and the engine fetch
+    /// the network's key configuration afresh (a sync session that is running keeps its failure until it restarts).
+    /// Until the next envelope is accepted, the release's floors and keys apply alone, without the protection the
+    /// stored state gave against an older envelope. The SDK never does this by itself: it is the app's decision.
+    ///
+    /// - Throws: ``ZcashError/rustOhttpEnvelopeV2StateReset(_:)`` when nothing was removed: the network does not read
+    ///   the version 2 envelope, its state reads, or its storage fails.
+    /// - Experimental: post-quantum OHTTP; may change without a major release.
+    public static func resetEnvelopeV2State(for network: NetworkType) throws {
+        // Under the lock of `configure(_:)`, so that a reset never meets settings that are still being configured.
+        try installed.withLock { _ in
+            try OHTTPNative.resetEnvelopeV2State(network)
+        }
     }
 
     /// The configuration ``configure(_:)`` installed last, or nil while there is none and OHTTP is off.
