@@ -191,10 +191,14 @@ extension DerivationTool: KeyValidation {
     /// in `isValidUnifiedAddress(_:)`.
     ///
     /// Paying such an address works as follows:
-    /// - After NU8 the payment is a version 7 transaction with one post-quantum output. Before NU8 `proposeTransfer`
-    ///   throws `ZcashError.rustProposeTransfer` with kind `.noSupportedReceivers`.
-    /// - It cannot carry a memo: a proposal with one throws `ZcashError.rustProposalTransparentMemo`.
-    /// - It must be at least 57 zatoshis. A smaller amount, or zero, fails with kind `.invalidAmount`.
+    /// - After NU8 the payment is a version 7 transaction with one post-quantum output. Before NU8 a payment of more
+    ///   than zero zatoshis without a memo throws `ZcashError.rustProposeTransfer` with kind `.noSupportedReceivers`,
+    ///   whatever the amount.
+    /// - It cannot carry a memo: a proposal with one throws `ZcashError.rustProposalTransparentMemo`, before or after
+    ///   NU8.
+    /// - It cannot be zero: a payment of zero zatoshis fails with kind `.invalidAmount`, before or after NU8. From
+    ///   NU8 an amount of 1 to 56 zatoshis fails with kind `.invalidAmount` too, so the smallest payment is 57
+    ///   zatoshis.
     /// - A Keystone or Ledger account cannot pay it yet: `createPCZTFromProposal` throws
     ///   `ZcashError.rustCreatePCZTFromProposal`.
     /// - The recipient's wallet cannot see or spend the funds until upstream post-quantum wallet support lands.

@@ -55,8 +55,9 @@ pub enum ErrorKind {
     /// The spendable balance does not cover the payment plus its fee. Amounts are reported
     /// alongside, not in the message.
     InsufficientFunds = 2,
-    /// The requested amount is negative or out of the representable range, or is below the
-    /// smallest amount a post-quantum output may carry.
+    /// The requested amount is negative or out of the representable range, is below the
+    /// smallest amount a post-quantum output may carry, or is zero for a recipient paid only
+    /// through a transparent output (P2PKH, P2SH, TEX or a post-quantum-only unified address).
     InvalidAmount = 3,
     /// The recipient address could not be parsed, or is not one this wallet can pay.
     InvalidRecipient = 4,
@@ -327,7 +328,8 @@ impl ClassifiedError {
     ///
     /// On top of [`Self::classify`], it reports a transaction too large for a block as
     /// [`ErrorKind::TransactionTooLarge`], a memo for a recipient that cannot receive one as
-    /// [`ErrorKind::TransparentMemo`], and a shortfall found during change selection as
+    /// [`ErrorKind::TransparentMemo`], a zero payment to a recipient paid only through a
+    /// transparent output as [`ErrorKind::InvalidAmount`], and a shortfall found during change selection as
     /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions,
     /// and the migration lanes, use [`Self::classify`] alone, so they report as they always have.
     pub fn classify_proposing<DbE, CtE, SelE, FeeE, ChE, NoteRef>(

@@ -284,10 +284,10 @@ twice, fails its first open: `prepare(with:walletBirthday:name:keySource:)` thro
 
 A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
 transparent-only. Through `proposeTransfer(accountUUID:recipient:amount:memo:)` and the other
-methods named below, a payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`,
-before any note is selected, and before NU8 a payment of any other amount fails with kind
-`.noSupportedReceivers`, as one to any address with no receiver the wallet can pay. Both failed
-with kind `.noteSelectionFailed`. Once NU8 is active, a payment of any other amount is proposed as
+methods named below, a payment of zero zatoshis to it fails with kind `.invalidAmount`, before any
+note is selected, and before NU8 a payment of any other amount, with no memo, fails with kind
+`.noSupportedReceivers`, as one to any address with no receiver the wallet can pay. Both used to
+fail with kind `.noteSelectionFailed`. Once NU8 is active, a payment of any other amount is proposed as
 a version 7 transaction, and an amount below the smallest a post-quantum output may carry fails
 with kind `.invalidAmount`.
 
@@ -323,10 +323,11 @@ do {
     )
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .noSupportedReceivers {
     showRecipientNotSupported()
-} catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidPaymentRequest {
-    showZeroAmountNotAllowed()
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidAmount {
-    showAmountTooSmallForRecipient()
+    // A zero amount, and from NU8 an amount below the smallest a post-quantum output may carry.
+    showAmountNotAllowedForRecipient()
+} catch ZcashError.rustProposalTransparentMemo {
+    showMemoNotAllowedForRecipient()
 }
 ```
 
@@ -334,6 +335,44 @@ do {
 `proposefulfillingPaymentURI(_:accountUUID:)` and
 `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
 (`ZcashError.rustProposeTransferFromURI`) change the same way.
+
+## A memo to a recipient paid only through a transparent output fails with `rustProposalTransparentMemo`
+
+A memo can ride only in a shielded output. Where the recipient is paid only through a transparent
+output, the call now throws `ZcashError.rustProposalTransparentMemo`:
+
+| Call | Transparent or TEX address | Post-quantum-only unified address |
+|---|---|---|
+| `proposeTransfer(...)` and `proposeSendMax(...)`, every `sizeBound:` variant, on `SDKSynchronizer` and `SlipstreamSynchronizer` | `ZcashError.synchronizerSendMemoToTransparentAddress`, as before | `ZcashError.rustProposalTransparentMemo` |
+| `proposefulfillingPaymentURI(...)` | `ZcashError.rustProposalTransparentMemo` | `ZcashError.rustProposalTransparentMemo` |
+
+For a payment URI to a transparent or TEX address the call threw
+`ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest`. For a transfer to a
+post-quantum-only address it threw `ZcashError.rustProposeTransfer` or
+`ZcashError.rustProposeSendMaxTransfer`.
+
+Before:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposefulfillingPaymentURI(uri, accountUUID: account)
+} catch ZcashError.rustProposeTransferFromURI(let report) where report.kind == .invalidPaymentRequest {
+    showMemoNotAllowedForRecipient()
+}
+```
+
+After:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposefulfillingPaymentURI(uri, accountUUID: account)
+} catch ZcashError.rustProposalTransparentMemo {
+    showMemoNotAllowedForRecipient()
+}
+```
+
+Keep matching `ZcashError.synchronizerSendMemoToTransparentAddress` for a transfer to a transparent
+or TEX address, and add `ZcashError.rustProposalTransparentMemo` for a post-quantum-only one.
 
 ## From NU8, no transaction moves value into the Sapling pool
 

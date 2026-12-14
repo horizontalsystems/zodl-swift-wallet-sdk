@@ -30,6 +30,8 @@ pub(crate) enum RecipientRoute {
 /// It decodes as the payment path does, so whitespace around the address is ignored.
 pub(crate) fn recipient_route<P: Parameters>(network: &P, address: &str) -> RecipientRoute {
     match Address::decode(network, address) {
+        // ZIP 273 decoding refuses a Sapling (or P2PKH/P2SH) receiver beside a PQ one, so the
+        // `!ua.has_sapling()` check is a safeguard.
         Some(Address::Unified(ua))
             if ua.has_pq_p2sh() && !ua.has_orchard() && !ua.has_sapling() =>
         {

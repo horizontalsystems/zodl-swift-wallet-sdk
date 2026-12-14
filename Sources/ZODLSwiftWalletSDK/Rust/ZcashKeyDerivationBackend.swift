@@ -143,14 +143,6 @@ struct ZcashKeyDerivationBackend: ZcashKeyDerivationBackendWelding {
         return zcashlc_is_valid_unified_full_viewing_key([CChar](key.utf8CString), networkType.networkId)
     }
 
-    func isPostQuantumTransparentAddress(_ address: String) -> Bool {
-        guard !address.containsCStringNullBytesBeforeStringEnding() else {
-            return false
-        }
-
-        return zcashlc_is_post_quantum_transparent_address([CChar](address.utf8CString), networkType.networkId)
-    }
-
     func isValidUnifiedIncomingViewingKey(_ key: String) -> Bool {
         guard !key.containsCStringNullBytesBeforeStringEnding() else {
             return false
@@ -364,6 +356,16 @@ extension ZcashKeyDerivationBackend {
         }
 
         return UnifiedFullViewingKeyComponents(bitmask: bitmask)
+    }
+}
+
+extension ZcashKeyDerivationBackend {
+    func isPostQuantumTransparentAddress(_ address: String) -> Bool {
+        guard !address.containsCStringNullBytesBeforeStringEnding() else {
+            return false
+        }
+
+        return zcashlc_is_post_quantum_transparent_address([CChar](address.utf8CString), networkType.networkId)
     }
 }
 

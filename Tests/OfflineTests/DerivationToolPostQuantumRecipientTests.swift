@@ -37,7 +37,7 @@ final class DerivationToolPostQuantumRecipientTests: XCTestCase {
     }
 
     func testTextThatIsNotAnAddressIsNotPostQuantumOnly() {
-        let withNull = String(testnetPostQuantumOnly.prefix(10)) + "\0" + String(testnetPostQuantumOnly.dropFirst(10))
+        let withNull = "\(testnetPostQuantumOnly.prefix(10))\0\(testnetPostQuantumOnly.dropFirst(10))"
         for text in [
             "",
             "garbage",

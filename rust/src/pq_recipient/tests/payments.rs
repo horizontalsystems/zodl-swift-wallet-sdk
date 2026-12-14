@@ -169,6 +169,19 @@ fn assert_builds_a_version_7_post_quantum_payment(note: Note) {
     assert_eq!(outputs.len(), 1, "exactly one post-quantum output");
     assert_eq!(outputs[0].commitment().as_bytes(), &[0x5A; 32]);
     assert_eq!(outputs[0].value(), amount);
+    match note {
+        Note::Orchard => {
+            assert!(tx.orchard_bundle().is_some(), "the spend is an Orchard one");
+            assert!(tx.ironwood_bundle().is_none(), "no Ironwood bundle");
+        }
+        Note::Ironwood => {
+            assert!(tx.orchard_bundle().is_none(), "no Orchard bundle");
+            assert!(
+                tx.ironwood_bundle().is_some(),
+                "the spend is an Ironwood one"
+            );
+        }
+    }
 }
 
 #[test]
@@ -221,10 +234,12 @@ fn a_payment_of_the_post_quantum_dust_threshold_builds() {
 
     let tx = pay(&mut st, &to, PQ_OUTPUT_DUST_THRESHOLD);
 
-    let outputs = tx
+    assert_eq!(tx.version(), TxVersion::V7);
+    let bundle = tx
         .transparent_bundle()
-        .expect("a post-quantum output is in the transparent bundle")
-        .pq_outputs();
+        .expect("a post-quantum output is in the transparent bundle");
+    assert!(bundle.vout().is_empty(), "no legacy transparent output");
+    let outputs = bundle.pq_outputs();
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0].value(), PQ_OUTPUT_DUST_THRESHOLD);
 }

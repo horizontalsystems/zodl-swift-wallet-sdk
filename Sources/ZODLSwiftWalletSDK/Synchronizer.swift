@@ -295,8 +295,9 @@ public protocol Synchronizer: AnyObject {
     /// a wallet still catching up throws `ZcashError.rustProposalScanRequired` (`ZRUST0153`). A balance spread
     /// over more notes than one transaction can spend within the block size limit throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) here rather than when the transaction is
-    /// created; a memo for a transparent or TEX recipient throws `ZcashError.rustProposalTransparentMemo`
-    /// (`ZRUST0175`); and a recipient with no receiver this wallet can pay throws
+    /// created; a memo for a transparent or TEX recipient throws
+    /// `ZcashError.synchronizerSendMemoToTransparentAddress`, and a memo for a recipient whose only receiver
+    /// is post-quantum throws `ZcashError.rustProposalTransparentMemo` (`ZRUST0175`); and a recipient with no receiver this wallet can pay throws
     /// `ZcashError.rustProposalUnsupportedAddress` (`ZRUST0176`). Anything else the rust layer returns
     /// surfaces as `ZcashError.rustProposeSendMaxTransfer` (`ZRUST0129`), whose `RedactedRustError` payload
     /// names the condition without carrying an amount or an address.
