@@ -380,7 +380,13 @@ fn the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed_in_
     assert!(configure(Some(&dir), Some(&Settings::synthetic())));
     // Nothing reaches the engine before the commit (the app's networks may still be refused), not
     // even through an engine use meanwhile, and until then the settings can still be taken back.
-    assert!(ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), false).is_ok());
+    assert!(
+        ohttp_pq::hand_off_to_engine(
+            crate::ohttp_engine::engine(),
+            ohttp_pq::HandOff::AcceptedOnly
+        )
+        .is_ok()
+    );
     assert!(installs().is_empty());
     assert!(configure(None, None));
     assert!(zcashlc_ohttp_envelope_v2_hand_off());
@@ -406,7 +412,7 @@ fn the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed_in_
     assert!(!configure(Some(&dir), None));
     assert_eq!(verifier_address(Network::Testnet), first);
     assert_eq!(
-        ohttp_pq::envelope_v2_state_status(Network::Testnet),
+        ohttp_pq::envelope_v2_state_status(Network::Testnet, NOW),
         ohttp_pq::StateStatus::Readable
     );
     assert!(zcashlc_ohttp_envelope_v2_hand_off());
@@ -469,20 +475,32 @@ fn a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset_in_isolation(
     install_for_test(example::networks());
     let dir = temp_dir("state-reset");
     // Off: nothing to report, nothing to reset.
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 0);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(true),
+        ohttp_pq::ENVELOPE_V2_STATE_OFF
+    );
     assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
     assert!(configure(Some(&dir), Some(&Settings::synthetic())));
     assert!(zcashlc_ohttp_envelope_v2_hand_off());
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(false), 0);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(false),
+        ohttp_pq::ENVELOPE_V2_STATE_OFF
+    );
     // Nothing stored yet: the release's floors apply alone, which reads.
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 1);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(true),
+        ohttp_pq::ENVELOPE_V2_STATE_READABLE
+    );
     crate::zcashlc_clear_last_error();
     assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
     assert!(last_error().contains("anti-rollback state"));
     // A damaged state is reported, and the envelope is refused as the state's failure.
     let path = ohttp_pq::rollback_state_path(&dir, Network::Testnet);
     std::fs::write(&path, b"not a state").unwrap();
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 2);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(true),
+        ohttp_pq::ENVELOPE_V2_STATE_UNREADABLE
+    );
     let verifier = ohttp_pq::envelope_v2(Network::Testnet).unwrap();
     let failure = ohttp_pq::StateFailure::default();
     let refused = ohttp_pq::accept_envelope_v2(
@@ -503,7 +521,10 @@ fn a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset_in_isolation(
         installs().last().unwrap().1,
         verifier_address(Network::Testnet)
     );
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 1);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(true),
+        ohttp_pq::ENVELOPE_V2_STATE_READABLE
+    );
     let key = ohttp_pq::accept_envelope_v2(
         &verifier,
         &failure,
@@ -521,7 +542,10 @@ fn a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset_in_isolation(
     // A storage that fails is reported as such and not reset: removing it would repair nothing.
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 4);
+    assert_eq!(
+        zcashlc_ohttp_envelope_v2_state_status(true),
+        ohttp_pq::ENVELOPE_V2_STATE_STORAGE_FAILING
+    );
     assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
     assert!(path.is_dir());
     std::fs::remove_dir(&path).unwrap();

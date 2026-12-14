@@ -3494,6 +3494,7 @@ dependencies = [
  "sharded-slab",
  "shardtree 0.8.0",
  "tempfile",
+ "thiserror 2.0.19",
  "tokio",
  "tonic",
  "tor-rtcompat",

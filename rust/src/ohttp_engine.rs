@@ -33,6 +33,23 @@ pub(crate) fn install_tls_provider() -> slipstream_core::tls::ProcessDefault {
     slipstream_core::tls::install_default_crypto_provider()
 }
 
+/// Why a version 2 verifier was not handed to the engine. Names the rule, never a value.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum HandOffError {
+    /// The verifier is of another network than the one it was to be installed for.
+    #[error("OHTTP version 2 settings: the verifier must be of the network it is installed for")]
+    OtherNetwork,
+    /// The floors are not the ones the verifier's anti-rollback state was built with.
+    #[error(
+        "OHTTP version 2 settings: the floors must be the ones the verifier's anti-rollback state \
+         was built with"
+    )]
+    OtherFloors,
+    /// The engine refused the installation (its error names the rule).
+    #[error(transparent)]
+    Refused(#[from] slipstream_core::ohttp::envelope_v2::SettingsError),
+}
+
 /// The engine's version 2 envelope installation, as the configuration code uses it: the engine
 /// itself in the library, a recorder in the unit tests (the engine's installation is per process
 /// and has no way back, see [`Slipstream`]).
@@ -48,7 +65,7 @@ pub(crate) trait EngineEnvelopeV2: Sync {
         network: Network,
         verifier: Arc<EnvelopeV2Verifier>,
         floors: CompiledFloors,
-    ) -> Result<(), String>;
+    ) -> Result<(), HandOffError>;
 }
 
 /// The Slipstream engine of this process. Its installation cannot be taken back: a network the
@@ -65,9 +82,9 @@ impl EngineEnvelopeV2 for Slipstream {
         network: Network,
         verifier: Arc<EnvelopeV2Verifier>,
         floors: CompiledFloors,
-    ) -> Result<(), String> {
-        slipstream_core::ohttp::envelope_v2::install_verifier(network, verifier, floors)
-            .map_err(|e| e.to_string())
+    ) -> Result<(), HandOffError> {
+        slipstream_core::ohttp::envelope_v2::install_verifier(network, verifier, floors)?;
+        Ok(())
     }
 }
 
@@ -105,14 +122,13 @@ pub(crate) fn check_hand_off(
     network: Network,
     verifier: &EnvelopeV2Verifier,
     floors: CompiledFloors,
-) -> Result<(), &'static str> {
+) -> Result<(), HandOffError> {
+    // The engine's own checks (`envelope_v2::install_verifier`), made before anything changes.
     if verifier.network() != network {
-        return Err("the verifier must be of the network it is installed for");
+        return Err(HandOffError::OtherNetwork);
     }
     if verifier.rollback().compiled() != floors {
-        return Err(
-            "the floors must be the ones the verifier's anti-rollback state was built with",
-        );
+        return Err(HandOffError::OtherFloors);
     }
     Ok(())
 }
@@ -145,7 +161,7 @@ pub(crate) mod tests {
             network: Network,
             verifier: Arc<EnvelopeV2Verifier>,
             floors: CompiledFloors,
-        ) -> Result<(), String> {
+        ) -> Result<(), HandOffError> {
             check_hand_off(network, &verifier, floors)?;
             let address = Arc::as_ptr(&verifier) as usize;
             INSTALLS.with(|i| i.borrow_mut().push((network, address)));

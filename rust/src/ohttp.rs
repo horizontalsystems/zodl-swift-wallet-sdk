@@ -35,7 +35,7 @@ use std::os::raw::c_char;
 use std::panic::AssertUnwindSafe;
 use std::ptr;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
 use ffi_helpers::panic::catch_panic;
@@ -1364,31 +1364,40 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure_envelope_v2(
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_ohttp_envelope_v2_hand_off() -> bool {
     let res = catch_panic(|| {
-        ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), true)?;
+        ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), ohttp_pq::HandOff::Commit)?;
         Ok(true)
     });
     unwrap_exc_or(res, false)
 }
 
 /// What the network's version 2 anti-rollback state is now, which this library and the
-/// Slipstream engine share (one verifier per network): 0 the network does not read the version 2
-/// envelope, 1 the state reads (or nothing is stored yet), 2 the stored state cannot be read, 3
-/// the file holds the other network's state, 4 the storage fails (the file cannot be opened or
-/// read: data protection before the first unlock, a full disk). 2 is repaired by
-/// [`zcashlc_ohttp_envelope_v2_state_reset`]; 3 (a misplaced file) and 4 (the storage has to work
-/// again) are not.
+/// Slipstream engine share (one verifier per network), as one of the codes of `ohttp_pq`:
+/// `ENVELOPE_V2_STATE_OFF` (0) the network does not read the version 2 envelope,
+/// `ENVELOPE_V2_STATE_READABLE` (1) the state reads (or nothing is stored yet),
+/// `ENVELOPE_V2_STATE_UNREADABLE` (2) the stored state cannot be read,
+/// `ENVELOPE_V2_STATE_OTHER_NETWORK` (3) the file holds the other network's state,
+/// `ENVELOPE_V2_STATE_STORAGE_FAILING` (4) the storage fails (the file cannot be opened or read:
+/// data protection before the first unlock, a full disk). Only an unreadable state is repaired
+/// by [`zcashlc_ohttp_envelope_v2_state_reset`]; a misplaced file and a failing storage are not.
 ///
 /// A failure of this state ends every key fetch of the network, the engine's included: the
 /// library's own requests report it with an error whose text begins with
 /// "version 2 envelope state", the engine's sync pass fails (its state `Error`). Reads the state
-/// file; never on the main thread. -1 on an internal failure.
+/// file; never on the main thread. `ENVELOPE_V2_STATE_INTERNAL_FAILURE` (-1) when the check
+/// itself fails.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_ohttp_envelope_v2_state_status(is_testnet: bool) -> i32 {
-    std::panic::catch_unwind(|| ohttp_pq::envelope_v2_state_status(network_of(is_testnet)).code())
-        .unwrap_or(-1)
+    std::panic::catch_unwind(|| {
+        // A clock before 1970 reads as 0: a recorded write failure then counts as recent.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        ohttp_pq::envelope_v2_state_status(network_of(is_testnet), now).code()
+    })
+    .unwrap_or(ohttp_pq::ENVELOPE_V2_STATE_INTERNAL_FAILURE)
 }
 
-/// Repairs the network's version 2 anti-rollback state when it cannot be read (status 2 of
+/// Repairs the network's version 2 anti-rollback state when it cannot be read (`ENVELOPE_V2_STATE_UNREADABLE` of
 /// [`zcashlc_ohttp_envelope_v2_state_status`]): removes its state file, under the lock its
 /// writers take and only if it still cannot be read then. Until the next envelope is accepted
 /// the release's floors and keys apply alone, without the protection the stored state gave

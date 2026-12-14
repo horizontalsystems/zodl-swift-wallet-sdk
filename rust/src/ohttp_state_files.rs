@@ -19,14 +19,24 @@ pub(crate) trait StateFiles: Sync {
 
     /// Removes the anti-rollback state file at `path` (and a temporary file of an interrupted
     /// write) if `still_unreadable` says so once the lock its writers take (`<path>.lock`) is
-    /// held, so that no write lands between the check and the removal. `Ok(true)` once removed
-    /// (a failure to make the removal durable is logged, not returned), `Ok(false)` when the
-    /// check said no, an error when the lock cannot be taken or the file cannot be removed.
+    /// held, so that no write lands between the check and the removal. [`ResetOutcome::Removed`]
+    /// once removed (a failure to make the removal durable is logged, not returned),
+    /// [`ResetOutcome::Kept`] when the check said no, an error when the lock cannot be taken or
+    /// the file cannot be removed.
     fn reset_rollback_state(
         &self,
         path: &Path,
         still_unreadable: &dyn Fn() -> bool,
-    ) -> std::io::Result<bool>;
+    ) -> std::io::Result<ResetOutcome>;
+}
+
+/// What [`StateFiles::reset_rollback_state`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResetOutcome {
+    /// The state file was removed.
+    Removed,
+    /// The check under the lock said the state is not to be removed; nothing changed.
+    Kept,
 }
 
 /// `path` with `suffix` appended to its file name.
@@ -52,7 +62,7 @@ impl StateFiles for SystemStateFiles {
         &self,
         path: &Path,
         still_unreadable: &dyn Fn() -> bool,
-    ) -> std::io::Result<bool> {
+    ) -> std::io::Result<ResetOutcome> {
         // The lock of `FileRollbackStorage`'s compare-and-swap, the same file and the same
         // advisory lock.
         let lock = std::fs::OpenOptions::new()
@@ -62,7 +72,7 @@ impl StateFiles for SystemStateFiles {
             .open(sibling(path, ".lock"))?;
         lock.lock()?;
         if !still_unreadable() {
-            return Ok(false);
+            return Ok(ResetOutcome::Kept);
         }
         match std::fs::remove_file(path) {
             Ok(()) => {}
@@ -83,6 +93,6 @@ impl StateFiles for SystemStateFiles {
         {
             tracing::warn!(error = ?e.kind(), "OHTTP anti-rollback reset: removal not synced");
         }
-        Ok(true)
+        Ok(ResetOutcome::Removed)
     }
 }

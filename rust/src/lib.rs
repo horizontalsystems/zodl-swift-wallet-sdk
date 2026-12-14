@@ -9656,8 +9656,7 @@ unsafe fn start_slipstream(
         // The engine reads a network the library holds to the version 2 envelope through the
         // library's verifier, never the version 1 envelope: handed over before the session
         // (normally done already when the app configured OHTTP; fails closed).
-        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), false)
-            .map_err(|e| anyhow!("OHTTP version 2 settings: {e}"))?;
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         // The OHTTP configuration the app installed, as it stands at this start: the pass keeps
         // it, and the next start reads the installed one again.
         #[allow(unused_mut)] // `mut` is only used under the `gpu` feature below.
@@ -10123,8 +10122,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_restore_anchor(
 
         // A server that is the gateway of a network the app configured is reached through OHTTP,
         // version 2 networks through the library's verifier (as at a sync start).
-        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), false)
-            .map_err(|e| anyhow!("OHTTP version 2 settings: {e}"))?;
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         let ohttp = ohttp_config::installed_networks();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
