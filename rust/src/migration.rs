@@ -16360,7 +16360,8 @@ mod tests {
     /// or not the bypass is on.
     #[test]
     fn take_broadcast_refuses_an_expired_transaction() {
-        let (path, account) = committed_run_fixture("take_expired", 3_600_000);
+        // Keep the commit and its expiry on NU8 so this isolates expiry from branch refusal.
+        let (path, account) = committed_run_fixture("take_expired", 3_700_000);
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let expiry = i64::from(row.expiry);
