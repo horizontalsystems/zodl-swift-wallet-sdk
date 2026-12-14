@@ -1349,6 +1349,78 @@ pub unsafe extern "C" fn zcashlc_ohttp_configure_envelope_v2(
     unwrap_exc_or(res, false)
 }
 
+/// Marks the version 2 settings in force as accepted and hands the Slipstream engine the verifier
+/// of every network that has one the engine does not have yet (the same verifier: one budget and
+/// one anti-rollback state per network). Call it once the whole OHTTP configuration is accepted
+/// (after `zcashlc_ohttp_configure` succeeded, and after settings are restored when it failed):
+/// until then settings from [`zcashlc_ohttp_configure_envelope_v2`] never reach the engine. Before
+/// every engine use (a sync start, the anchor lookup, a voting session) the library hands over
+/// accepted settings the engine does not have yet (a failed hand-off retried, failing closed). From then on any other post-quantum settings for a
+/// handed network are refused until the app restarts: the engine keeps the verifier it got. Engine
+/// clients created afterwards read the version 2 envelope; a running sync session keeps its setup.
+///
+/// Returns `true` once the engine has every verifier; on `false` the thread's last error says
+/// why.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_envelope_v2_hand_off() -> bool {
+    let res = catch_panic(|| {
+        ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), true)?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// What the network's version 2 anti-rollback state is now, which this library and the
+/// Slipstream engine share (one verifier per network): 0 the network does not read the version 2
+/// envelope, 1 the state reads (or nothing is stored yet), 2 the stored state cannot be read, 3
+/// the file holds the other network's state, 4 the storage fails (the file cannot be opened or
+/// read: data protection before the first unlock, a full disk). 2 is repaired by
+/// [`zcashlc_ohttp_envelope_v2_state_reset`]; 3 (a misplaced file) and 4 (the storage has to work
+/// again) are not.
+///
+/// A failure of this state ends every key fetch of the network, the engine's included: the
+/// library's own requests report it with an error whose text begins with
+/// "version 2 envelope state", the engine's sync pass fails (its state `Error`). Reads the state
+/// file; never on the main thread. -1 on an internal failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_envelope_v2_state_status(is_testnet: bool) -> i32 {
+    std::panic::catch_unwind(|| ohttp_pq::envelope_v2_state_status(network_of(is_testnet)).code())
+        .unwrap_or(-1)
+}
+
+/// Repairs the network's version 2 anti-rollback state when it cannot be read (status 2 of
+/// [`zcashlc_ohttp_envelope_v2_state_status`]): removes its state file, under the lock its
+/// writers take and only if it still cannot be read then. Until the next envelope is accepted
+/// the release's floors and keys apply alone, without the protection the stored state gave
+/// against an older envelope. The network then fetches its key configuration afresh, in this
+/// library and in the engine (a sync session already running keeps its own failure until it
+/// restarts).
+///
+/// Returns `true` once removed. On `false` nothing changed and the thread's last error says why:
+/// the network does not read the version 2 envelope, the state reads, or its storage fails.
+/// Removing the state on purpose is the app's decision (a damaged file), never automatic.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_ohttp_envelope_v2_state_reset(is_testnet: bool) -> bool {
+    let res = catch_panic(|| {
+        ohttp_pq::reset_envelope_v2_state(
+            &crate::ohttp_state_files::SystemStateFiles,
+            crate::ohttp_engine::engine(),
+            network_of(is_testnet),
+        )?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// The network of the `is_testnet` flag of the FFI.
+fn network_of(is_testnet: bool) -> Network {
+    if is_testnet {
+        Network::Testnet
+    } else {
+        Network::Mainnet
+    }
+}
+
 /// The counters of the pool of prepared sender contexts of the hybrid suite since the process
 /// started. Counts only: nothing about a request.
 #[repr(C)]
@@ -1397,10 +1469,43 @@ pub extern "C" fn zcashlc_ohttp_sender_pool_warm() {
 }
 
 /// Drops every prepared sender context (the keys stay) and stops refilling until the next warm:
-/// when the app goes to the background.
+/// when the app goes to the background. The Slipstream engine's own pool is emptied too, and its
+/// fill threads stopped until its next key load or request.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_ohttp_sender_pool_clear() {
     let _ = std::panic::catch_unwind(|| ohttp_pq::POOL.clear());
+    let _ = std::panic::catch_unwind(slipstream_core::ohttp::sender_pool::clear);
+}
+
+/// The Slipstream engine's sealing statistics as one JSON object (counts and durations only:
+/// sealings per suite, pool hits and misses, latency and burst histograms; nothing about a
+/// request), for the measurement of a sync on a device. Only in a library built with the feature
+/// `ohttp-trace` (QA and debug builds); otherwise, and on an internal failure, null. Free the
+/// string with `zcashlc_string_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_slipstream_ohttp_seal_stats_json() -> *mut c_char {
+    #[cfg(feature = "ohttp-trace")]
+    {
+        std::panic::catch_unwind(|| {
+            CString::new(slipstream_core::ohttp::sender_pool::seal_stats_json())
+                .map_or(ptr::null_mut(), CString::into_raw)
+        })
+        .unwrap_or(ptr::null_mut())
+    }
+    #[cfg(not(feature = "ohttp-trace"))]
+    {
+        ptr::null_mut()
+    }
+}
+
+/// Starts the Slipstream engine's sealing statistics afresh (before the sync a measurement
+/// covers). Only in a library built with the feature `ohttp-trace`; otherwise it does nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn zcashlc_slipstream_ohttp_seal_stats_reset() {
+    #[cfg(feature = "ohttp-trace")]
+    {
+        let _ = std::panic::catch_unwind(slipstream_core::ohttp::sender_pool::reset_seal_stats);
+    }
 }
 
 /// The sealing benchmark, in nanoseconds, written to `out` (8 values): classic inline p50, p95,

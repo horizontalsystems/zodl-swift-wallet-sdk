@@ -309,6 +309,13 @@ impl VotingSession {
         route: SdkRoute,
         epoch: u64,
     ) -> anyhow::Result<Self> {
+        // The voting crate installs ring as the process-wide rustls provider before its first
+        // TLS connection when none is installed: the engine's goes first (`ohttp_engine`).
+        crate::ohttp_engine::install_tls_provider();
+        // Its OHTTP requests go through the engine: version 2 networks through the library's
+        // verifier (as at a sync start).
+        crate::ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), false)
+            .map_err(|e| anyhow::anyhow!("OHTTP version 2 settings: {e}"))?;
         let database = store.scoped()?;
         // See the `_root` field's own doc comment: this keeps the handle's
         // registry entry alive for as long as this session runs, even if the

@@ -343,3 +343,208 @@ fn the_benchmarks_follow_the_build() {
     let stats = zcashlc_ohttp_sender_pool_stats();
     let _ = stats.ready;
 }
+
+/// The thread's last error.
+fn last_error() -> String {
+    let len = crate::zcashlc_last_error_length();
+    assert!(len > 0, "a last error is set");
+    let mut error = vec![0u8; len as usize];
+    let copied =
+        unsafe { crate::zcashlc_error_message_utf8(error.as_mut_ptr().cast::<c_char>(), len) };
+    assert_eq!(copied, len);
+    unsafe { CStr::from_ptr(error.as_ptr().cast::<c_char>()) }
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The address of `network`'s verifier, as the engine recorder keeps it.
+fn verifier_address(network: Network) -> usize {
+    std::sync::Arc::as_ptr(&ohttp_pq::envelope_v2(network).expect("version 2 is on")) as usize
+}
+
+#[test]
+fn the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed() {
+    crate::ohttp_weights_v2::tests::isolated(
+        "ohttp::pq_ffi_tests::the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed",
+        the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed_in_isolation,
+    );
+}
+
+fn the_engine_gets_the_accepted_verifier_and_the_network_settings_stay_fixed_in_isolation() {
+    use crate::ohttp_engine::tests::{installs, keep_installations};
+    let _guard = lock_installed_networks();
+    install_for_test(example::networks());
+    keep_installations();
+    let dir = temp_dir("engine-hand-off");
+    assert!(configure(Some(&dir), Some(&Settings::synthetic())));
+    // Nothing reaches the engine before the commit (the app's networks may still be refused), not
+    // even through an engine use meanwhile, and until then the settings can still be taken back.
+    assert!(ohttp_pq::hand_off_to_engine(crate::ohttp_engine::engine(), false).is_ok());
+    assert!(installs().is_empty());
+    assert!(configure(None, None));
+    assert!(zcashlc_ohttp_envelope_v2_hand_off());
+    assert!(installs().is_empty());
+    // The library's own verifier is the one the engine gets.
+    assert!(configure(Some(&dir), Some(&Settings::synthetic())));
+    assert!(zcashlc_ohttp_envelope_v2_hand_off());
+    let first = verifier_address(Network::Testnet);
+    assert_eq!(installs(), vec![(Network::Testnet, first)]);
+    // The same settings keep the verifier: nothing is handed again.
+    assert!(configure(Some(&dir), Some(&Settings::synthetic())));
+    assert!(zcashlc_ohttp_envelope_v2_hand_off());
+    assert_eq!(installs().len(), 1);
+    // Once the engine has the network's verifier, other settings for it are refused.
+    let mut classic_floor = Settings::synthetic();
+    classic_floor.floor.clear();
+    assert!(!configure(Some(&dir), Some(&classic_floor)));
+    assert!(last_error().contains("signing_pubkey_v2_ed25519"));
+    assert_eq!(verifier_address(Network::Testnet), first);
+    // Removing the keys, or the whole configuration, is refused too; nothing changes.
+    assert!(!configure(None, None));
+    assert!(last_error().contains("signing_pubkey_v2_ed25519"));
+    assert!(!configure(Some(&dir), None));
+    assert_eq!(verifier_address(Network::Testnet), first);
+    assert_eq!(
+        ohttp_pq::envelope_v2_state_status(Network::Testnet),
+        ohttp_pq::StateStatus::Readable
+    );
+    assert!(zcashlc_ohttp_envelope_v2_hand_off());
+    assert_eq!(installs().len(), 1);
+}
+
+#[test]
+fn the_engine_accepts_the_verifier_the_library_hands_it() {
+    crate::ohttp_weights_v2::tests::isolated(
+        "ohttp::pq_ffi_tests::the_engine_accepts_the_verifier_the_library_hands_it",
+        the_engine_accepts_the_verifier_the_library_hands_it_in_isolation,
+    );
+}
+
+fn the_engine_accepts_the_verifier_the_library_hands_it_in_isolation() {
+    use crate::ohttp_engine::{EngineEnvelopeV2 as _, Slipstream};
+    use zodl_ohttp_client::CompiledFloors;
+    let _guard = lock_installed_networks();
+    install_for_test(example::networks());
+    let dir = temp_dir("engine-real");
+    assert!(configure(Some(&dir), Some(&Settings::synthetic())));
+    let verifier = ohttp_pq::envelope_v2(Network::Testnet).unwrap();
+    // The synthetic settings' floor and minimum signing generation.
+    let floors = CompiledFloors::new(PqFloor::Pq1, 1);
+    // The real engine of this (separate) process, with the floors the settings were built with.
+    assert!(!Slipstream.is_installed(Network::Testnet));
+    assert!(
+        Slipstream
+            .install(Network::Mainnet, std::sync::Arc::clone(&verifier), floors)
+            .is_err()
+    );
+    assert!(
+        Slipstream
+            .install(
+                Network::Testnet,
+                std::sync::Arc::clone(&verifier),
+                CompiledFloors::new(PqFloor::Pq1, 0)
+            )
+            .is_err()
+    );
+    assert!(!Slipstream.is_installed(Network::Testnet));
+    Slipstream
+        .install(Network::Testnet, verifier, floors)
+        .expect("the engine accepts the library's verifier");
+    assert!(Slipstream.is_installed(Network::Testnet));
+    assert!(!Slipstream.is_installed(Network::Mainnet));
+}
+
+#[test]
+fn a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset() {
+    crate::ohttp_weights_v2::tests::isolated(
+        "ohttp::pq_ffi_tests::a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset",
+        a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset_in_isolation,
+    );
+}
+
+fn a_state_that_cannot_be_read_is_reported_and_repaired_by_a_reset_in_isolation() {
+    use crate::ohttp_engine::tests::installs;
+    let _guard = lock_installed_networks();
+    install_for_test(example::networks());
+    let dir = temp_dir("state-reset");
+    // Off: nothing to report, nothing to reset.
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 0);
+    assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
+    assert!(configure(Some(&dir), Some(&Settings::synthetic())));
+    assert!(zcashlc_ohttp_envelope_v2_hand_off());
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(false), 0);
+    // Nothing stored yet: the release's floors apply alone, which reads.
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 1);
+    crate::zcashlc_clear_last_error();
+    assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
+    assert!(last_error().contains("anti-rollback state"));
+    // A damaged state is reported, and the envelope is refused as the state's failure.
+    let path = ohttp_pq::rollback_state_path(&dir, Network::Testnet);
+    std::fs::write(&path, b"not a state").unwrap();
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 2);
+    let verifier = ohttp_pq::envelope_v2(Network::Testnet).unwrap();
+    let failure = ohttp_pq::StateFailure::default();
+    let refused = ohttp_pq::accept_envelope_v2(
+        &verifier,
+        &failure,
+        ENVELOPE,
+        NOW,
+        &zodl_ohttp_client::KeySelection::LIBRARY,
+        None,
+    );
+    assert!(matches!(refused, Err(ohttp_pq::AcceptError::State(_))));
+    // The reset removes it, hands the verifier to the engine again, and the envelope is accepted.
+    let handed = installs().len();
+    assert!(zcashlc_ohttp_envelope_v2_state_reset(true));
+    assert!(!path.exists());
+    assert_eq!(installs().len(), handed + 1);
+    assert_eq!(
+        installs().last().unwrap().1,
+        verifier_address(Network::Testnet)
+    );
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 1);
+    let key = ohttp_pq::accept_envelope_v2(
+        &verifier,
+        &failure,
+        ENVELOPE,
+        NOW,
+        &zodl_ohttp_client::KeySelection::LIBRARY,
+        None,
+    )
+    .expect("accepted once the state is reset");
+    assert_eq!(key.floor, PqFloor::Pq1);
+    assert!(path.exists());
+    // A state that reads is never reset.
+    assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
+    assert!(path.exists());
+    // A storage that fails is reported as such and not reset: removing it would repair nothing.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(zcashlc_ohttp_envelope_v2_state_status(true), 4);
+    assert!(!zcashlc_ohttp_envelope_v2_state_reset(true));
+    assert!(path.is_dir());
+    std::fs::remove_dir(&path).unwrap();
+    reset();
+}
+
+/// The engine's statistics exist only in an `ohttp-trace` build. (The engine's `clear` is
+/// covered by the engine's own tests; the pool only fills from an engine key load, which needs a
+/// gateway.)
+#[test]
+fn the_engine_seal_stats_follow_the_build() {
+    crate::ohttp_weights_v2::tests::isolated(
+        "ohttp::pq_ffi_tests::the_engine_seal_stats_follow_the_build",
+        the_engine_seal_stats_follow_the_build_in_isolation,
+    );
+}
+
+fn the_engine_seal_stats_follow_the_build_in_isolation() {
+    zcashlc_ohttp_sender_pool_clear();
+    zcashlc_slipstream_ohttp_seal_stats_reset();
+    let json = take(zcashlc_slipstream_ohttp_seal_stats_json());
+    assert_eq!(json.is_some(), cfg!(feature = "ohttp-trace"));
+    if let Some(json) = json {
+        assert!(json.starts_with('{') && json.contains("\"hybrid_seals\":0"));
+    }
+}

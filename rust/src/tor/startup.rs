@@ -52,6 +52,10 @@ impl<T: Send + 'static> StartupJob<T> {
             let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if *cancelled.borrow() { return (CANCELLED, None); }
                 if Instant::now() >= deadline { return (TIMED_OUT, None); }
+                // Before the runtime: with both rustls providers compiled in, Arti's runtime
+                // needs a process-wide default (it panics without one), and the client would
+                // otherwise install ring, classical only (`ohttp_engine`).
+                crate::ohttp_engine::install_tls_provider();
                 let Ok(runtime) = PreferredRuntime::create() else { return (FAILED, None); };
                 runtime.block_on(async {
                     // Construct only inside the selected branch so expired work never starts.
