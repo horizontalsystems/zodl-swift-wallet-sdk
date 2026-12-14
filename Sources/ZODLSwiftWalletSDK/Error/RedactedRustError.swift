@@ -41,6 +41,19 @@ public enum RustErrorKind: UInt32, Equatable {
     case transparentMemo = 23
     /// The account reached its gap limit of single-use addresses.
     case gapLimitReached = 24
+    /// The account is not derived from a seed, so no seed can derive its post-quantum receivers.
+    case quantumSafeAccountNotSeedDerived = 25
+    /// The seed given for the account's post-quantum receivers is not the one the account was
+    /// derived from.
+    case quantumSafeSeedMismatch = 26
+    /// ZIP 333 refuses to derive the account's post-quantum keys on this network, as on mainnet.
+    case quantumSafeDerivationRefused = 27
+    /// The wallet has no post-quantum receiver of the account left to issue an address from: the account's
+    /// post-quantum receivers must be set up from its seed first.
+    case quantumSafeReceiversNotProvisioned = 28
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue
+    /// as the account's post-quantum address.
+    case quantumSafeAddressWindowFull = 29
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

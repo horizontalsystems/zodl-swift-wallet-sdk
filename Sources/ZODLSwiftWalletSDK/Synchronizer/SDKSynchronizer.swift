@@ -196,6 +196,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             throw error
         }
 
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
+
         let initResult = try await self.initializer.initialize(
             with: seed,
             walletBirthday: walletBirthday,
@@ -546,10 +551,9 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
-        throw ZcashError.quantumSafeNotSupported
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
     }
 
     @_spi(QuantumSafe)
@@ -578,13 +582,12 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
     @_spi(QuantumSafe)
     public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
-        throw ZcashError.quantumSafeNotSupported
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
@@ -593,7 +596,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,

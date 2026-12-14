@@ -168,6 +168,7 @@ pub(crate) fn default_tx_target_height_for_expiry<P: Parameters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom_network::local_network_from_heights;
     use zcash_protocol::consensus::{MAIN_NETWORK, TEST_NETWORK};
     use zcash_protocol::local_consensus::LocalNetwork;
 
@@ -182,23 +183,16 @@ mod tests {
         BlockHeight::from_u32(height)
     }
 
-    /// Every other upgrade at height 1; Blossom and NU7 where given.
+    /// Blossom and NU7 where given, the only upgrades that set the target spacing. Every other
+    /// upgrade has no height of its own, so it activates with the next of the two that has one:
+    /// network upgrades activate in order, so the upgrades between Blossom and NU7 cannot keep a
+    /// height of 1 below a later Blossom. An upgrade after the last one given never activates.
     fn custom(blossom: Option<u32>, nu7: Option<u32>) -> LocalNetwork {
-        let one = Some(h(1));
-        LocalNetwork {
-            overwinter: one,
-            sapling: one,
-            blossom: blossom.map(h),
-            heartwood: one,
-            canopy: one,
-            nu5: one,
-            nu6: one,
-            nu6_1: one,
-            nu6_2: one,
-            nu6_3: one,
-            nu7: nu7.map(h),
-            nu8: None,
-        }
+        local_network_from_heights(&[
+            (NetworkUpgrade::Blossom, blossom.map(h)),
+            (NetworkUpgrade::Nu7, nu7.map(h)),
+        ])
+        .expect("NU7 is never below Blossom here")
     }
 
     /// A schedule on which NU7 never activates: Blossom at mainnet's height, NU7 never. Its 75 s
@@ -215,9 +209,9 @@ mod tests {
         }
     }
 
-    /// Both standard networks, NU7 above Blossom, both at one height, NU7 without Blossom, Blossom
-    /// at genesis, and Blossom at mainnet's height with NU7 never activating. The checks run
-    /// through it are properties of any schedule, never fixed values.
+    /// Both standard networks, NU7 above Blossom, both at one height, NU7 alone (so Blossom
+    /// activates with it), Blossom at genesis, and Blossom at mainnet's height with NU7 never
+    /// activating. The checks run through it are properties of any schedule, never fixed values.
     macro_rules! for_every_network {
         ($check:ident) => {
             $check(&MAIN_NETWORK);
@@ -450,11 +444,18 @@ mod tests {
         );
     }
 
+    /// NU7 at 10 with no Blossom height: network upgrades activate in order, so Blossom activates
+    /// with NU7 at 10, where a network could once leave Blossom off and keep 150 s blocks past NU7.
+    /// The spacing goes from 150 s straight to 25 s, and the 75 s era is empty.
     #[test]
     fn eras_on_custom_networks() {
         assert_eq!(
+            spacing_era(&custom(None, Some(10)), h(9)),
+            era(0, Some(10), 150)
+        );
+        assert_eq!(
             spacing_era(&custom(None, Some(10)), h(1_000)),
-            era(0, None, 150)
+            era(10, None, 25)
         );
         assert_eq!(spacing_era(&custom(Some(0), None), h(0)), era(0, None, 75));
         assert_eq!(
@@ -700,10 +701,12 @@ mod tests {
         );
     }
 
+    /// The saturating case is NU7 at genesis, with Blossom activating with it: network upgrades
+    /// activate in order, so Blossom can no longer follow NU7, and the inverse reads only NU7.
     #[test]
     fn the_expiry_inverse_matches_its_stated_rule_including_saturation() {
         for_every_network!(assert_matches_stated_inverse);
-        assert_matches_stated_inverse(&custom(Some(1), Some(0)));
+        assert_matches_stated_inverse(&custom(None, Some(0)));
         assert_eq!(
             default_tx_target_height_for_expiry(&MAIN_NETWORK, h(10)),
             h(0)

@@ -110,6 +110,7 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(RustErrorKind(ffiValue: 21), .anchorNotFound)
         XCTAssertEqual(RustErrorKind(ffiValue: 22), .transactionTooLarge)
         XCTAssertEqual(RustErrorKind(ffiValue: 23), .transparentMemo)
-        XCTAssertEqual(RustErrorKind(ffiValue: 25), .unclassified)
+        // A value no kind will plausibly take, so this example does not move with every new kind.
+        XCTAssertEqual(RustErrorKind(ffiValue: 250), .unclassified)
     }
 }

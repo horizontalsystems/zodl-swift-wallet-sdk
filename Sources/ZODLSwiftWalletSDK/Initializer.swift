@@ -159,6 +159,11 @@ public class Initializer {
     /// or `SDKSynchronizer.wipe()`.
     var urlsParsingError: ZcashError?
 
+    /// Error created when the Rust core refuses the custom network of this initializer, because its activation heights go backwards. Nothing
+    /// is registered then. It is thrown from `SDKSynchronizer.prepare()` and `SlipstreamSynchronizer.prepare()`. Always `nil` for a
+    /// network that isn't custom.
+    var customNetworkRefusal: ZcashError?
+
     /// [v2.1 E-6] Engine-owned wallet-provisioning anchor source. `SlipstreamSynchronizer`
     /// sets this before `prepare()` runs `initialize`, routing the restore/new chain-fact
     /// fetch (recover_until tip; reorg-safe new-wallet tree state) through the engine's
@@ -203,7 +208,7 @@ public class Initializer {
 
         // It's not possible to fail from constructor. Technically it's possible but it can be pain for the client apps to handle errors thrown
         // from constructor. So `parsingError` is just stored in initializer and `SDKSynchronizer.prepare()` throw this error if it exists.
-        let (updatedURLs, parsingError) = Self.setup(
+        let setupResult = Self.setup(
             container: container,
             cacheDbURL: cacheDbURL,
             fsBlockDbRoot: fsBlockDbRoot,
@@ -220,6 +225,9 @@ public class Initializer {
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
         )
+        let updatedURLs = setupResult.urls
+        let parsingError = setupResult.parsingError
+        let customNetworkRefusal = setupResult.customNetworkRefusal
 
         self.init(
             container: container,
@@ -230,6 +238,7 @@ public class Initializer {
             saplingParamsSourceURL: saplingParamsSourceURL,
             alias: alias,
             urlsParsingError: parsingError,
+            customNetworkRefusal: customNetworkRefusal,
             loggingPolicy: loggingPolicy,
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
@@ -256,7 +265,7 @@ public class Initializer {
     ) {
         // It's not possible to fail from constructor. Technically it's possible but it can be pain for the client apps to handle errors thrown
         // from constructor. So `parsingError` is just stored in initializer and `SDKSynchronizer.prepare()` throw this error if it exists.
-        let (updatedURLs, parsingError) = Self.setup(
+        let setupResult = Self.setup(
             container: container,
             cacheDbURL: cacheDbURL,
             fsBlockDbRoot: fsBlockDbRoot,
@@ -273,6 +282,9 @@ public class Initializer {
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
         )
+        let updatedURLs = setupResult.urls
+        let parsingError = setupResult.parsingError
+        let customNetworkRefusal = setupResult.customNetworkRefusal
 
         self.init(
             container: container,
@@ -283,6 +295,7 @@ public class Initializer {
             saplingParamsSourceURL: saplingParamsSourceURL,
             alias: alias,
             urlsParsingError: parsingError,
+            customNetworkRefusal: customNetworkRefusal,
             loggingPolicy: loggingPolicy,
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
@@ -298,6 +311,7 @@ public class Initializer {
         saplingParamsSourceURL: SaplingParamsSourceURL,
         alias: ZcashSynchronizerAlias,
         urlsParsingError: ZcashError?,
+        customNetworkRefusal: ZcashError?,
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
         isExchangeRateEnabled: Bool
@@ -321,7 +335,14 @@ public class Initializer {
         self.network = network
         self.walletBirthday = container.resolve(CheckpointSource.self).saplingActivation.height
         self.urlsParsingError = urlsParsingError
+        self.customNetworkRefusal = customNetworkRefusal
         self.logger = container.resolve(Logger.self)
+    }
+
+    private struct SetupResult {
+        let urls: URLs
+        let parsingError: ZcashError?
+        let customNetworkRefusal: ZcashError?
     }
 
     // swiftlint:disable:next function_parameter_count
@@ -341,7 +362,8 @@ public class Initializer {
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
         isExchangeRateEnabled: Bool
-    ) -> (URLs, ZcashError?) {
+    ) -> SetupResult {
+        var customNetworkRefusal: ZcashError?
         let urls = URLs(
             fsBlockDbRoot: fsBlockDbRoot,
             dataDbURL: dataDbURL,
@@ -359,11 +381,13 @@ public class Initializer {
         // the Rust core before any FFI call resolves the custom (regtest-slot) network id.
         // Process-global (see MIGRATING.md).
         if let activationHeights = network.customActivationHeights {
-            let cleanRegistration = ZcashRustBackend.setCustomNetwork(
+            switch ZcashRustBackend.setCustomNetwork(
                 base: network.customNetworkBase ?? network.networkType,
                 activationHeights
-            )
-            if !cleanRegistration {
+            ) {
+            case .registered:
+                break
+            case .replaced:
                 // A different custom network was already registered in this process. The new values
                 // are applied (last writer wins), but per-instance state of any earlier Initializer
                 // (e.g. its checkpoint source) no longer matches the process-global parameters —
@@ -371,6 +395,9 @@ public class Initializer {
                 assertionFailure(
                     "Conflicting custom-network registration: a different custom network was already registered in this process."
                 )
+            case .refused:
+                // The Rust core registered nothing. `prepare()` throws this error.
+                customNetworkRefusal = ZcashError.customNetworkActivationOrder
             }
         }
 
@@ -386,7 +413,11 @@ public class Initializer {
             regtestActivationHeights: network.customActivationHeights
         )
 
-        return (updatedURLs, parsingError)
+        return SetupResult(
+            urls: updatedURLs,
+            parsingError: parsingError,
+            customNetworkRefusal: customNetworkRefusal
+        )
     }
 
     /// Try to update URLs with `alias`.

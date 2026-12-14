@@ -17,7 +17,10 @@ use transparent::{
         pq::{self, bonsai},
     },
 };
-use zcash_primitives::transaction::fees::{FeeRule, transparent::InputView, zip317};
+use zcash_primitives::transaction::{
+    TxVersion,
+    fees::{FeeRule, transparent::InputView, zip317},
+};
 use zcash_protocol::{
     consensus::{BlockHeight, Parameters},
     value::Zatoshis,
@@ -141,7 +144,10 @@ fn pq_coin_spend_fee<P: Parameters>(
         .fee_required(
             params,
             target_height,
-            [InputView::serialized_size(&input)],
+            [InputView::serialized_size(
+                &input,
+                TxVersion::suggested_for_height(params, target_height),
+            )],
             [zip317::P2PKH_STANDARD_OUTPUT_SIZE],
             0,
             0,
@@ -153,9 +159,12 @@ fn pq_coin_spend_fee<P: Parameters>(
 
 /// Returns the fee, in zatoshis, of a transaction that is expected to be mined at `target_height`
 /// on the network `network_id` names and that spends one coin of a post-quantum transparent
-/// address with a single-key (Bonsai) body, in full, to one transparent address. It is 53 logical
-/// actions: 265,000 zatoshis before the fee reduction of ZIP 2009 and 53,000 from it, which
-/// follows the height like [`zcashlc_zip317_marginal_fee_at`].
+/// address with a single-key (Bonsai) body, in full, to one transparent address. Before NU8 it is
+/// 53 logical actions: 265,000 zatoshis before the fee reduction of ZIP 2009 and 53,000 from it,
+/// which follows the height like [`zcashlc_zip317_marginal_fee_at`]. From NU8, ZIP 317 Revision 3
+/// counts the bytes of a post-quantum input at a fifth of their size, so the spend is 10 logical
+/// actions: 10,000 zatoshis today, on mainnet (NU8 at 3,685,000) and testnet (NU8 at 4,726,000)
+/// alike.
 ///
 /// A spend into Orchard or Ironwood, or one with shielded change, costs more, because each
 /// shielded bundle is padded to at least two actions.

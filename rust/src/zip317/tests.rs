@@ -4,7 +4,7 @@ use super::*;
 
 use zcash_client_backend::fees::StandardFeeRule;
 use zcash_primitives::transaction::fees::{FeeRule, transparent::InputSize, zip317};
-use zcash_protocol::consensus::{BlockHeight, MAIN_NETWORK};
+use zcash_protocol::consensus::{BlockHeight, MAIN_NETWORK, NetworkUpgrade};
 
 /// The fee [`StandardFeeRule::Zip317`], the rule every proposal in this library is built with,
 /// requires for a transaction of `orchard_actions` Orchard actions and nothing else.
@@ -122,8 +122,9 @@ fn the_marginal_fee_at_a_height_is_what_the_standard_fee_rule_charges_per_action
     }
 }
 
-/// One single-key PQ coin spent in full to one transparent address costs ZIP 273's 53 logical
-/// actions: 265,000 zatoshis before ZIP 2009 and 53,000 from it.
+/// Before NU8, one single-key PQ coin spent in full to one transparent address costs ZIP 273's 53
+/// logical actions: 265,000 zatoshis before ZIP 2009 and 53,000 from it. Both heights are below
+/// NU8 on each network.
 #[test]
 fn the_pq_coin_spend_fee_is_53_logical_actions() {
     for (network_id, reduction) in REDUCTION_HEIGHTS {
@@ -141,6 +142,59 @@ fn the_pq_coin_spend_fee_is_53_logical_actions() {
                 53 * zcashlc_zip317_marginal_fee_at(network_id, height)
             );
         }
+    }
+}
+
+/// One single-key (Bonsai) post-quantum input, built here rather than taken from the library's
+/// placeholder.
+fn pq_input() -> PqInputInfo<Zatoshis> {
+    let key = bonsai::PublicKey::from_array([2; bonsai::PUBLIC_KEY_BYTES]);
+    let body = script::Code(key.single_key_body().to_vec());
+    let coin = pq::Output::new(
+        Zatoshis::ZERO,
+        pq::Scheme::BONSAI,
+        pq::Commitment::from_body(&body.0),
+    );
+    PqInputInfo::from_parts(OutPoint::new([2; 32], 1), coin, body)
+        .expect("the input is well formed")
+}
+
+/// From NU8, ZIP 317 Revision 3 counts a post-quantum input's bytes at a fifth of a legacy
+/// input's, so the fee to spend one post-quantum coin is the standard rule's fee for one such
+/// input, sized for the transaction version NU8 takes, and one standard P2PKH output, and it is
+/// lower than the fee for the same spend before NU8 on the same network.
+#[test]
+fn the_pq_coin_spend_fee_from_nu8_follows_zip_317_revision_3() {
+    for network_id in [crate::NETWORK_ID_TESTNET, crate::NETWORK_ID_MAINNET] {
+        let params = crate::parse_network(network_id).unwrap();
+        let nu8 = params
+            .activation_height(NetworkUpgrade::Nu8)
+            .expect("the network activates NU8");
+        let input_size =
+            InputView::serialized_size(&pq_input(), TxVersion::suggested_for_height(&params, nu8));
+        let expected = zip317::FeeRule::standard()
+            .fee_required(
+                &params,
+                nu8,
+                [input_size],
+                [zip317::P2PKH_STANDARD_OUTPUT_SIZE],
+                0,
+                0,
+                0,
+                0,
+            )
+            .expect("the fee is computable");
+
+        let at_nu8 = zcashlc_zip317_pq_coin_spend_fee_at(network_id, u32::from(nu8));
+        assert_eq!(
+            at_nu8,
+            i64::try_from(expected.into_u64()).unwrap(),
+            "network {network_id}"
+        );
+        assert!(
+            at_nu8 < zcashlc_zip317_pq_coin_spend_fee_at(network_id, u32::from(nu8) - 1),
+            "network {network_id}: the fee from NU8 is lower than before it"
+        );
     }
 }
 

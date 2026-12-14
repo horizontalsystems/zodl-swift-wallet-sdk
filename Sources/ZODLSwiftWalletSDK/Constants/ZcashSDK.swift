@@ -129,7 +129,7 @@ class ZcashRegtest: ZcashNetwork {
         self.activationHeights = activationHeights
     }
 
-    var saplingActivationHeight: BlockHeight { activationHeights.sapling ?? 1 }
+    var saplingActivationHeight: BlockHeight { activationHeights.saplingActivation ?? 1 }
     var customActivationHeights: NetworkActivationHeights? { activationHeights }
     var customNetworkBase: NetworkType? { base }
 }

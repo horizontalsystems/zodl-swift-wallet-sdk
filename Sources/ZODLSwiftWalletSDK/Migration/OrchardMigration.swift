@@ -158,6 +158,10 @@ actor OrchardMigration {
 
     private let welding: ZcashRustBackendWelding
     private let accountUUID: AccountUUID
+    /// The refusal of the Rust core to register this migration's custom network, when its activation
+    /// heights go backwards. `nil` when the network is registered or isn't custom. Every throwing
+    /// method throws it (see ``requireRegisteredNetwork()``).
+    private let customNetworkRefusal: ZcashError?
     private let broadcaster: any MigrationBroadcasting
     private let syncGate: MigrationSyncGate
     private let logger: Logger
@@ -214,12 +218,15 @@ actor OrchardMigration {
     ///   it -- an app may construct this before any `Initializer` exists at all. Process-global (see
     ///   `MIGRATING.md`); a conflicting re-registration is a host configuration bug (`assertionFailure`).
     init(config: Config, sharedBroadcaster: any MigrationBroadcasting) {
+        var customNetworkRefusal: ZcashError?
         if let activationHeights = config.network.customActivationHeights {
-            let cleanRegistration = ZcashRustBackend.setCustomNetwork(
+            switch ZcashRustBackend.setCustomNetwork(
                 base: config.network.customNetworkBase ?? config.network.networkType,
                 activationHeights
-            )
-            if !cleanRegistration {
+            ) {
+            case .registered:
+                break
+            case .replaced:
                 // A different custom network was already registered in this process. The new values
                 // are applied (last writer wins), but per-instance state of any earlier registrant
                 // (e.g. its checkpoint source) no longer matches the process-global parameters -- a
@@ -227,8 +234,12 @@ actor OrchardMigration {
                 assertionFailure(
                     "Conflicting custom-network registration: a different custom network was already registered in this process."
                 )
+            case .refused:
+                // The Rust core registered nothing; every throwing method throws this error.
+                customNetworkRefusal = ZcashError.customNetworkActivationOrder
             }
         }
+        self.customNetworkRefusal = customNetworkRefusal
 
         let logger = config.loggingPolicy.makeLogger(category: "migrationLogs")
         let welding = ZcashRustBackend(
@@ -276,6 +287,7 @@ actor OrchardMigration {
         now: @escaping @Sendable () -> Date = { Date() },
         submissionHeight: @escaping @Sendable (_ txid: Data) async throws -> BlockHeight = OrchardMigration.unreadableSubmissionHeight
     ) {
+        self.customNetworkRefusal = nil
         self.welding = welding
         self.accountUUID = accountUUID
         self.broadcaster = broadcaster
@@ -284,6 +296,12 @@ actor OrchardMigration {
         self.spacing = spacing
         self.now = now
         self.submissionHeight = submissionHeight
+    }
+
+    /// Throws ``ZcashError/customNetworkActivationOrder`` when the Rust core refused this migration's
+    /// custom network, so no call reaches the wallet on a network that isn't registered.
+    private func requireRegisteredNetwork() throws {
+        if let customNetworkRefusal { throw customNetworkRefusal }
     }
 
     /// A ``Config/submissionHeight`` for a migration with no server to ask: it always fails, so the
@@ -309,6 +327,7 @@ actor OrchardMigration {
     /// estimate may only ever ACCELERATE schedule due-ness — expiry stays scanned-tip — and an
     /// estimator failure degrades to scanned-tip behavior rather than blocking the advance.
     func advanceStep() async throws -> MigrationAdvance? {
+        try requireRegisteredNetwork()
         let estimatedTip = await MigrationTipEstimation.gatingEstimatedTip(welding: welding, spacing: spacing, now: now())
         let advance = try await welding.migrationAdvanceStep(for: accountUUID, estimatedTip: estimatedTip)
         // Every crank -- regardless of which caller drove it -- replaces the retained outlook,
@@ -346,13 +365,15 @@ actor OrchardMigration {
     /// engine run is ACTIVE or a recorded immediate sweep is pending (unmined and unexpired);
     /// terminal — complete or cancelled — runs report `nil`.
     func migrationProgress() async throws -> MigrationProgress? {
-        try await welding.migrationProgress(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationProgress(for: accountUUID)
     }
 
     /// The LIVE status of every committed migration transaction, keyed by its stable id -- the
     /// per-transaction detail view behind ``migrationProgress()``'s aggregate summary.
     func transactionStatuses() async throws -> [MigrationTransactionStatus] {
-        try await welding.migrationTransactionStatuses(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationTransactionStatuses(for: accountUUID)
     }
 
     /// The stored run's sync/proving wake-up schedule as of the scanned tip — the heights at
@@ -361,7 +382,8 @@ actor OrchardMigration {
     /// every call; recompute (and re-register with the OS) after any state change rather than
     /// caching. Empty when there is nothing left to prove.
     func syncWakeups() async throws -> [MigrationSyncWakeup] {
-        try await welding.migrationSyncWakeups(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationSyncWakeups(for: accountUUID)
     }
 
     // MARK: - Instruction executors
@@ -406,6 +428,7 @@ actor OrchardMigration {
         _ instruction: [MigrationProveTarget],
         maxProofs: Int
     ) async throws -> MigrationProveOutcome {
+        try requireRegisteredNetwork()
         guard maxProofs >= 1 else {
             throw ZcashError.rustMigrationProveTransactions(
                 "`proveTransactions` was given a proof budget of \(maxProofs); it must be at least 1"
@@ -472,6 +495,7 @@ actor OrchardMigration {
     ///   for the readiness refusal of a preparation that is not proved — which a host discharges by
     ///   proving again rather than retrying this.
     func takePreparation(byTxid txid: Data) async throws -> PreparedMigrationTransfer {
+        try requireRegisteredNetwork()
         let serverHeight = try await submissionHeight(txid)
         return try await welding.migrationTakePreparation(
             txid: txid,
@@ -524,6 +548,7 @@ actor OrchardMigration {
         _ prepared: PreparedMigrationTransfer,
         result: MigrationTransferResult
     ) async throws {
+        try requireRegisteredNetwork()
         // The gate reads the engine's own public status view rather than trusting the caller's
         // DTO: `PreparedMigrationTransfer` is a plain value type, so its `id` is an assertion, not
         // a capability. This is the same question the accessor's gate asks of a txid, asked of an
@@ -600,6 +625,7 @@ actor OrchardMigration {
         _ instruction: MigrationBroadcastInstruction,
         options: MigrationNetworkPrivacyOptions
     ) async throws -> MigrationTransferResult {
+        try requireRegisteredNetwork()
         let welding = self.welding
         let accountUUID = self.accountUUID
         return try await serializedBroadcastFlow { () async throws -> MigrationTransferResult in
@@ -628,12 +654,14 @@ actor OrchardMigration {
     /// - Note: Requires at least one completed sync. On a wallet that has never completed a sync (no
     ///   chain tip known) this throws rather than returning `false`.
     func isNoteSplitNeeded() async throws -> Bool {
-        try await welding.migrationIsNoteSplitNeeded(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationIsNoteSplitNeeded(for: accountUUID)
     }
 
     /// The optimal note split for the spendable Orchard balance.
     func prepareNoteSplit() async throws -> NoteSplitProposal {
-        try await welding.migrationPrepareNoteSplit(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationPrepareNoteSplit(for: accountUUID)
     }
 
     /// Signs, extracts, broadcasts, and records the note-split transaction, returning the broadcast
@@ -666,6 +694,7 @@ actor OrchardMigration {
         usk: UnifiedSpendingKey,
         options: MigrationNetworkPrivacyOptions
     ) async throws -> MigrationTransferResult {
+        try requireRegisteredNetwork()
         let welding = self.welding
         let accountUUID = self.accountUUID
         return try await serializedBroadcastFlow { () async throws -> MigrationTransferResult in
@@ -684,7 +713,8 @@ actor OrchardMigration {
 
     /// The full migration schedule for the spendable Orchard balance.
     func proposeMigrationTransfers() async throws -> MigrationSchedule {
-        try await welding.migrationProposeTransfers(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationProposeTransfers(for: accountUUID)
     }
 
     /// Proposes the immediate (single-transaction) migration: an ordinary send-max that spends ALL
@@ -694,6 +724,7 @@ actor OrchardMigration {
     /// returned proposal is an ORDINARY proposal held by the caller, so no engine plan-cache
     /// staleness applies to it (unlike ``proposeMigrationTransfers()``).
     func proposeImmediateMigration() async throws -> ImmediateMigrationProposal {
+        try requireRegisteredNetwork()
         let ownAddress = try await welding.getCurrentAddress(accountUUID: accountUUID)
         let ffiProposal = try await welding.proposeSendMaxTransfer(
             accountUUID: accountUUID,
@@ -716,6 +747,7 @@ actor OrchardMigration {
     /// guarded there) -- this only records the outcome, so it is not gated by
     /// ``serializedBroadcastFlow(_:)``.
     func recordImmediateMigration(txid: Data) async throws {
+        try requireRegisteredNetwork()
         try await welding.migrationRecordImmediateRun(txid: txid, for: accountUUID)
     }
 
@@ -727,7 +759,8 @@ actor OrchardMigration {
     ///   a wallet that has never completed a sync (no chain tip known) this throws rather than
     ///   returning `nil`.
     func residualAfterMigration() async throws -> Zatoshi? {
-        try await welding.migrationResidualAfterMigration(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationResidualAfterMigration(for: accountUUID)
     }
 
     /// Locks every currently-spendable, not-already-locked legacy-Orchard note until explicit
@@ -735,21 +768,24 @@ actor OrchardMigration {
     /// `Complete`. A straight delegation to the welding lock call, bound to this actor's own
     /// account; not broadcast-performing, so it is not gated by ``serializedBroadcastFlow(_:)``.
     func lockMigrationResidual() async throws -> Zatoshi {
-        try await welding.lockMigrationResidual(accountUUID: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.lockMigrationResidual(accountUUID: accountUUID)
     }
 
     /// Unlocks the account's locked outputs — the release half of ``lockMigrationResidual()`` —
     /// and returns the number of outputs unlocked. A straight delegation to the welding unlock
     /// call, bound to this actor's own account.
     func unlockMigrationResidual() async throws -> Int {
-        try await welding.unlockMigrationResidual(accountUUID: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.unlockMigrationResidual(accountUUID: accountUUID)
     }
 
     /// The multi-run ("rounds") estimate for migrating the whole spendable Orchard balance. A
     /// straight delegation to the welding estimate call, bound to this actor's own account; the
     /// zero-run estimate is a legitimate answer, not an error. Costs one planning pass per run.
     func estimateMigrationRuns() async throws -> MigrationRunEstimate {
-        try await welding.estimateMigrationRuns(accountUUID: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.estimateMigrationRuns(accountUUID: accountUUID)
     }
 
     /// Pre-signs and persists every transfer in `schedule` in the migration engine.
@@ -757,6 +793,7 @@ actor OrchardMigration {
     /// The SDK does not retain the proposal list: hosts that need to render the committed schedule
     /// later must persist it themselves at confirmation time.
     func signAndStoreMigrationSchedule(_ schedule: MigrationSchedule, usk: UnifiedSpendingKey) async throws {
+        try requireRegisteredNetwork()
         try await welding.migrationSignAndStoreSchedule(schedule, usk: usk, for: accountUUID)
     }
 
@@ -819,6 +856,7 @@ actor OrchardMigration {
     /// only ACCELERATE due-ness (expiry stays scanned-tip), and an estimator failure degrades to
     /// the scanned-tip behavior — the same plumbing ``advanceStep()`` always applies.
     func hasOverdueTransfers(useEstimatedTip: Bool) async throws -> Bool {
+        try requireRegisteredNetwork()
         let estimatedTip = useEstimatedTip ? await MigrationTipEstimation.gatingEstimatedTip(welding: welding, spacing: spacing, now: now()) : nil
         return try await welding.migrationHasOverdueTransfers(for: accountUUID, estimatedTip: estimatedTip)
     }
@@ -826,7 +864,8 @@ actor OrchardMigration {
     /// Whether the migration is in an invalid state (spendable Orchard remains but no scheduled
     /// transfer covers it).
     func hasInvalidTransfers() async throws -> Bool {
-        try await welding.migrationHasInvalidTransfers(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationHasInvalidTransfers(for: accountUUID)
     }
 
     // MARK: - Invalidity recovery
@@ -844,7 +883,8 @@ actor OrchardMigration {
     /// ``MigrationRestartOutcome/cancelledUntilNetworkUpgrade(activationHeight:)`` rather than a
     /// schedule.
     func restartCurrentMigrationStep() async throws -> MigrationRestartOutcome {
-        try await welding.migrationRestartStep(for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationRestartStep(for: accountUUID)
     }
 
     /// Cancels the stored run and nothing more: it is persisted as cancelled and eligible advisory
@@ -856,6 +896,7 @@ actor OrchardMigration {
     /// pending the call succeeds and changes no stored run. The network-upgrade gate never refuses
     /// it.
     func cancelMigrationRun() async throws {
+        try requireRegisteredNetwork()
         try await welding.migrationCancelRun(for: accountUUID)
     }
 
@@ -885,7 +926,8 @@ actor OrchardMigration {
     ///   batch's rebuilds, so a non-throwing return's schedule is exactly what was atomically
     ///   persisted, never a partial batch.
     func refreshStaleTransfers(usk: UnifiedSpendingKey?) async throws -> MigrationSchedule {
-        try await welding.migrationRefreshStaleTransfers(usk: usk, for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationRefreshStaleTransfers(usk: usk, for: accountUUID)
     }
 
     // MARK: - External signing (PCZT)
@@ -897,7 +939,8 @@ actor OrchardMigration {
     /// terminal one. Only `schedule.proposalHandle` crosses to the native side, and only when this
     /// call is the one creating the run — the display fields are never echoed back.
     func createUnsignedNoteSplitPCZTs(for schedule: MigrationSchedule) async throws -> [MigrationUnsignedTransferPczt] {
-        try await welding.migrationCreateUnsignedNoteSplitPczts(for: schedule, for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationCreateUnsignedNoteSplitPczts(for: schedule, for: accountUUID)
     }
 
     /// Applies the ceremony's signatures to the run's preparation (note-split) transactions,
@@ -905,12 +948,14 @@ actor OrchardMigration {
     /// broadcastable, proven value is served by ``performBroadcast(_:options:)``, once a crank
     /// names it).
     func storeSignedNoteSplitPCZTs(_ signed: [MigrationSignedTransferPczt]) async throws -> PreparedMigrationTransfer {
-        try await welding.migrationStoreSignedNoteSplitPczts(signed, for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationStoreSignedNoteSplitPczts(signed, for: accountUUID)
     }
 
     /// Builds one unsigned, proven PCZT per transfer of `schedule` for an external signer.
     func createUnsignedTransferPCZTs(for schedule: MigrationSchedule) async throws -> [MigrationUnsignedTransferPczt] {
-        try await welding.migrationCreateUnsignedTransferPczts(for: schedule, for: accountUUID)
+        try requireRegisteredNetwork()
+        return try await welding.migrationCreateUnsignedTransferPczts(for: schedule, for: accountUUID)
     }
 
     /// Accepts the full set of externally signed transfer PCZTs (all-or-nothing), persisting them in
@@ -919,6 +964,7 @@ actor OrchardMigration {
     /// The SDK does not retain the proposal list: hosts that need to render the committed schedule
     /// later must persist it themselves at confirmation time.
     func storeSignedSchedulePCZTs(_ signed: [MigrationSignedTransferPczt]) async throws {
+        try requireRegisteredNetwork()
         try await welding.migrationStoreSignedSchedulePczts(signed, for: accountUUID)
     }
 

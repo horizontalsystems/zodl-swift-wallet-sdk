@@ -23,7 +23,7 @@ use zcash_protocol::{
 };
 
 use super::*;
-use crate::test_networks::nu8_network;
+use crate::{custom_network::local_network_from_heights, test_networks::nu8_network};
 
 type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
 
@@ -56,12 +56,24 @@ fn chain_tip(st: &TestWallet) -> BlockHeight {
         .expect("a scanned wallet has a tip")
 }
 
-/// Parameters that are NU8 from `nu8`, and otherwise those of [`nu8_network`].
+/// Parameters on which Overwinter and Sapling activate as on [`nu8_network`] and NU8 activates at
+/// `nu8`, or never. The upgrades between Sapling and NU8 have no height of their own, so they
+/// activate with NU8: network upgrades activate in order, and `nu8` may be the wallet's chain tip,
+/// below the height [`nu8_network`] gives them. Only NU8's height decides the upgrade condition.
 fn network_with_nu8_at(nu8: Option<BlockHeight>) -> LocalNetwork {
-    LocalNetwork {
-        nu8,
-        ..nu8_network()
-    }
+    let base = nu8_network();
+    local_network_from_heights(&[
+        (
+            NetworkUpgrade::Overwinter,
+            base.activation_height(NetworkUpgrade::Overwinter),
+        ),
+        (
+            NetworkUpgrade::Sapling,
+            base.activation_height(NetworkUpgrade::Sapling),
+        ),
+        (NetworkUpgrade::Nu8, nu8),
+    ])
+    .expect("NU8 is never below Sapling here")
 }
 
 #[test]
@@ -155,6 +167,36 @@ fn the_upgrade_is_judged_at_the_block_after_the_chain_tip() {
         UpgradeStatus::NotActive,
         "activating one block after the next is not"
     );
+}
+
+/// A wallet on [`nu8_network`] whose chain tip is `tip`: a chain-tip update, with nothing scanned.
+fn wallet_with_chain_tip(tip: BlockHeight) -> TestWallet {
+    let mut st = unscanned_wallet_on(nu8_network());
+    st.wallet_mut().update_chain_tip(tip).unwrap();
+    assert_eq!(st.wallet().chain_height().unwrap(), Some(tip));
+    st
+}
+
+/// Mainnet activates NU8 at 3,685,000, so under mainnet parameters the upgrade is active from a
+/// chain tip of 3,684,999, the tip whose next block is NU8's first. Mainnet stays a network the
+/// move is not offered on.
+#[test]
+fn under_mainnet_parameters_the_upgrade_is_active_from_mainnet_nu8() {
+    for (tip, upgrade) in [
+        (3_684_998, UpgradeStatus::NotActive),
+        (3_684_999, UpgradeStatus::Active),
+        (3_685_000, UpgradeStatus::Active),
+    ] {
+        let st = wallet_with_chain_tip(BlockHeight::from_u32(tip));
+        let conditions =
+            quantum_safe_conditions(st.wallet(), &Network::MainNetwork, seed_account(&st)).unwrap();
+        assert_eq!(conditions.upgrade(), upgrade, "chain tip {tip}");
+        assert_eq!(
+            conditions.network(),
+            NetworkSupport::Mainnet,
+            "chain tip {tip}"
+        );
+    }
 }
 
 #[test]

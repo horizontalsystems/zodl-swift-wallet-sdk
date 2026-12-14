@@ -165,20 +165,25 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// Rust core: its `base` identity (address encoding / `chainName`) plus its per-NU activation
     /// heights, so subsequent FFI calls made with that network id resolve to it instead of failing.
     /// Process-global and idempotent; call once before using a custom network (see `MIGRATING.md`).
-    /// A `nil` height means "not activated on this network".
+    /// A `nil` height means the upgrade has no height of its own: it activates together with the next
+    /// upgrade that has one, and not at all when no later upgrade has one.
     ///
-    /// Returns `true` on a fresh registration or an identical re-registration. Returns `false` when
-    /// the call replaced a **different** existing configuration (the replacement is still applied,
-    /// last writer wins) — a host configuration bug, since the parameters are process-global and two
-    /// live instances with different custom networks cannot both be honored.
+    /// Returns ``CustomNetworkRegistration/registered`` on a fresh registration or an identical
+    /// re-registration, and ``CustomNetworkRegistration/replaced`` when the call replaced a
+    /// **different** existing configuration (the replacement is still applied, last writer wins) — a
+    /// host configuration bug, since the parameters are process-global and two live instances with
+    /// different custom networks cannot both be honored. Returns ``CustomNetworkRegistration/refused``
+    /// when the heights go backwards, an upgrade's height below the height of an earlier upgrade, or
+    /// the base network is invalid; nothing is registered then, and an earlier registration stays in
+    /// effect.
     @discardableResult
-    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> Bool {
+    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> CustomNetworkRegistration {
         func height(_ value: BlockHeight?) -> Int64 {
             guard let value else { return -1 }
             return Int64(value)
         }
 
-        return zcashlc_set_custom_network(
+        let result = zcashlc_set_custom_network(
             base.networkId,
             height(heights.overwinter),
             height(heights.sapling),
@@ -193,6 +198,15 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             height(heights.nu7),
             height(heights.nu8)
         )
+
+        switch result {
+        case CUSTOM_NETWORK_REGISTERED:
+            return .registered
+        case CUSTOM_NETWORK_REPLACED:
+            return .replaced
+        default:
+            return .refused
+        }
     }
 
     // DB-AUDIT (2026-08-03): SELECT-only, but stays serialized — listAccounts' per-id
@@ -1817,6 +1831,51 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns.
+        let success = seed.withBytes { bytes in
+            zcashlc_provision_pq_receivers(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                bytes,
+                UInt(bytes.count)
+            )
+        }
+
+        guard success else {
+            throw quantumSafeReceiversError(
+                for: lastErrorReport(fallback: "`provisionQuantumSafeReceivers` failed with unknown error")
+            )
+        }
+    }
+
+    @DBActor
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        let addressCStr = zcashlc_get_quantum_safe_address(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id
+        )
+
+        guard let addressCStr else {
+            throw quantumSafeAddressError(
+                for: lastErrorReport(fallback: "`quantumSafeAddress` failed with unknown error")
+            )
+        }
+
+        defer { zcashlc_string_free(addressCStr) }
+
+        guard let address = String(validatingUTF8: addressCStr) else {
+            throw ZcashError.rustQuantumSafeAddress("`quantumSafeAddress` returned an address that is not valid UTF-8")
+        }
+
+        return QuantumSafeAddress(encoding: address)
+    }
+
+    @DBActor
     func deleteAccount(_ accountUUID: AccountUUID) async throws {
         let success = zcashlc_delete_account(
             dbData.0,
@@ -3318,6 +3377,50 @@ nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashEr
     }
 }
 
+/// Maps a failed `provisionQuantumSafeReceivers` to the `ZcashError` the wallet should act on: an unknown account, an
+/// account not derived from a seed, a seed that is not the account's and a derivation ZIP 333 refuses are each their own
+/// case, and anything else is `rustProvisionQuantumSafeReceivers` with the redacted message.
+nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound
+
+    case .quantumSafeAccountNotSeedDerived:
+        return ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount
+
+    case .quantumSafeSeedMismatch:
+        return ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch
+
+    case .quantumSafeDerivationRefused:
+        return ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused
+
+    default:
+        return ZcashError.rustProvisionQuantumSafeReceivers(report.message)
+    }
+}
+
+/// Maps a failed `quantumSafeAddress` to the `ZcashError` the wallet should act on: an unknown account, a wallet that must
+/// sync first, receivers that are not set up and an issue window with every receiver already used are each their own case, and
+/// anything else is `rustQuantumSafeAddress` with the redacted message.
+nonisolated func quantumSafeAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustQuantumSafeAddressAccountNotFound
+
+    case .scanRequired:
+        return ZcashError.rustQuantumSafeAddressScanRequired
+
+    case .quantumSafeReceiversNotProvisioned:
+        return ZcashError.rustQuantumSafeAddressReceiversNotProvisioned
+
+    case .quantumSafeAddressWindowFull:
+        return ZcashError.rustQuantumSafeAddressWindowFull
+
+    default:
+        return ZcashError.rustQuantumSafeAddress(report.message)
+    }
+}
+
 /// Maps a failed bounded `createPCZTFromProposal` to the `ZcashError` the wallet should act on:
 /// a proposal over its size bound (or a block) is `rustProposalTransactionTooLarge`, and anything
 /// else `rustCreatePCZTFromProposal` with the redacted message.
@@ -4102,4 +4205,14 @@ struct FfiTxId {
             [UInt8](buf)
         }
     }
+}
+
+/// The outcome of registering a custom network with the Rust core.
+enum CustomNetworkRegistration: Equatable {
+    /// A fresh registration, or one identical to the registration already in place.
+    case registered
+    /// A different registration was in place and is replaced.
+    case replaced
+    /// The Rust core refused the network and registered nothing.
+    case refused
 }

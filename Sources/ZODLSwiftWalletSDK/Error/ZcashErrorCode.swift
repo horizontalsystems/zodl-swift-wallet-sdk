@@ -23,6 +23,8 @@ public enum ZcashErrorCode: String {
     case initializerCantSetNoBackupFlagToGeneralStorageURL = "ZINIT0005"
     /// The seed passed to `prepare` does not match the seed-derived account(s) already stored in `data.db`; restoring a different wallet requires wiping first.
     case initializerSeedMismatch = "ZINIT0006"
+    /// The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network.
+    case customNetworkActivationOrder = "ZINIT0007"
     /// Unknown GRPC Service error
     case serviceUnknownError = "ZSRVC0001"
     /// LightWalletService.getInfo failed.
@@ -229,6 +231,26 @@ public enum ZcashErrorCode: String {
     case rustProposalUnsupportedAddress = "ZRUST0176"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
     case rustQuantumSafeConditions = "ZRUST0181"
+    /// The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers.
+    case rustProvisionQuantumSafeReceiversAccountNotFound = "ZRUST0182"
+    /// The account is not derived from a seed, so no seed can derive its post-quantum receivers.
+    case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
+    /// The seed is not the one the account was derived from.
+    case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
+    /// Post-quantum key derivation is refused for the account on this network.
+    case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
+    /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
+    case rustProvisionQuantumSafeReceivers = "ZRUST0186"
+    /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.
+    case rustQuantumSafeAddressAccountNotFound = "ZRUST0187"
+    /// The wallet knows no chain tip yet, as before its first sync, so it cannot issue the account's post-quantum address.
+    case rustQuantumSafeAddressScanRequired = "ZRUST0188"
+    /// The account's post-quantum receivers are not set up, so the wallet has none to issue an address from.
+    case rustQuantumSafeAddressReceiversNotProvisioned = "ZRUST0189"
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue.
+    case rustQuantumSafeAddressWindowFull = "ZRUST0190"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeAddress
+    case rustQuantumSafeAddress = "ZRUST0191"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get

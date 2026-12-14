@@ -5983,6 +5983,49 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
+    }
+
+    // MARK: - quantumSafeAddress
+
+    var quantumSafeAddressAccountUUIDThrowableError: Error?
+    var quantumSafeAddressAccountUUIDCallsCount = 0
+    var quantumSafeAddressAccountUUIDCalled: Bool {
+        return quantumSafeAddressAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAddressAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAddressAccountUUIDReturnValue: QuantumSafeAddress!
+    var quantumSafeAddressAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeAddress)?
+
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        if let error = quantumSafeAddressAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeAddressAccountUUIDCallsCount += 1
+        quantumSafeAddressAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAddressAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeAddressAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - getSingleUseTransparentAddress
 
     var getSingleUseTransparentAddressAccountUUIDThrowableError: Error?

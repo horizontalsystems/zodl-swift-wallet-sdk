@@ -225,6 +225,8 @@ mod tests {
     };
     use zcash_protocol::local_consensus::LocalNetwork;
 
+    use crate::custom_network::local_network_from_heights;
+
     /// Every upgrade a `LocalNetwork` can carry, oldest first.
     ///
     /// `zcashlc_set_custom_network` takes a height for each of these, so a case
@@ -258,26 +260,11 @@ mod tests {
         match base {
             NetworkType::Main => crate::NetworkParams::Standard(Network::MainNetwork),
             NetworkType::Test => crate::NetworkParams::Standard(Network::TestNetwork),
-            NetworkType::Regtest => {
-                let genesis = Some(BlockHeight::from_u32(1));
-                crate::NetworkParams::Custom {
-                    base,
-                    local: LocalNetwork {
-                        overwinter: genesis,
-                        sapling: genesis,
-                        blossom: genesis,
-                        heartwood: genesis,
-                        canopy: genesis,
-                        nu5: genesis,
-                        nu6: genesis,
-                        nu6_1: genesis,
-                        nu6_2: genesis,
-                        nu6_3: genesis,
-                        nu7: None,
-                        nu8: None,
-                    },
-                }
-            }
+            NetworkType::Regtest => crate::NetworkParams::Custom {
+                base,
+                local: LocalNetwork::new(&[(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(1))])
+                    .expect("one step activates every upgrade through NU6.3"),
+            },
         }
     }
 
@@ -285,25 +272,35 @@ mod tests {
     /// [`crate::zcashlc_set_custom_network`] stores: a base identity plus a
     /// [`LocalNetwork`]. Building it here rather than registering it keeps these
     /// cases off the process-global slot.
+    ///
+    /// Network upgrades activate in order, so an upgrade whose own height falls
+    /// on the wrong side of the moved NU6.3 keeps none, as a host mirroring such a
+    /// node would leave it out: an earlier one activates with NU6.3, and a later
+    /// one with the next upgrade that keeps its height, or never.
     fn custom_with_nu6_3(base: NetworkType, nu6_3: u32) -> crate::NetworkParams {
         let standard = standard(base);
-        let at = |nu| standard.activation_height(nu);
+        let nu6_3 = BlockHeight::from_u32(nu6_3);
+        let nu6_3_index = UPGRADES
+            .iter()
+            .position(|nu| *nu == NetworkUpgrade::Nu6_3)
+            .expect("NU6.3 is an upgrade");
+        let heights: Vec<_> = UPGRADES
+            .iter()
+            .enumerate()
+            .map(|(index, nu)| {
+                let own = standard.activation_height(*nu);
+                let height = match index.cmp(&nu6_3_index) {
+                    std::cmp::Ordering::Less => own.filter(|height| *height <= nu6_3),
+                    std::cmp::Ordering::Equal => Some(nu6_3),
+                    std::cmp::Ordering::Greater => own.filter(|height| *height >= nu6_3),
+                };
+                (*nu, height)
+            })
+            .collect();
         crate::NetworkParams::Custom {
             base,
-            local: LocalNetwork {
-                overwinter: at(NetworkUpgrade::Overwinter),
-                sapling: at(NetworkUpgrade::Sapling),
-                blossom: at(NetworkUpgrade::Blossom),
-                heartwood: at(NetworkUpgrade::Heartwood),
-                canopy: at(NetworkUpgrade::Canopy),
-                nu5: at(NetworkUpgrade::Nu5),
-                nu6: at(NetworkUpgrade::Nu6),
-                nu6_1: at(NetworkUpgrade::Nu6_1),
-                nu6_2: at(NetworkUpgrade::Nu6_2),
-                nu6_3: Some(BlockHeight::from_u32(nu6_3)),
-                nu7: at(NetworkUpgrade::Nu7),
-                nu8: at(NetworkUpgrade::Nu8),
-            },
+            local: local_network_from_heights(&heights)
+                .expect("no kept height is on the wrong side of NU6.3"),
         }
     }
 
@@ -487,7 +484,9 @@ mod tests {
 
         let mut aligned = params;
         if let crate::NetworkParams::Custom { local, .. } = &mut aligned {
-            local.nu7 = Some(BlockHeight::from_u32(11));
+            *local = local
+                .activating_through(NetworkUpgrade::Nu7, BlockHeight::from_u32(11))
+                .expect("NU7 at 11 is above NU6.3 at 1");
         } else {
             panic!("regtest fixture must use a custom schedule");
         }
@@ -503,14 +502,16 @@ mod tests {
     /// on, and voting refuses the round at session open.
     #[test]
     fn a_custom_nu8_height_is_refused_where_the_voting_schedule_has_none() {
-        let mut params = standard(NetworkType::Regtest);
-        if let crate::NetworkParams::Custom { local, .. } = &mut params {
-            local.nu6_3 = Some(BlockHeight::from_u32(10));
-            local.nu7 = Some(BlockHeight::from_u32(11));
-            local.nu8 = Some(BlockHeight::from_u32(20));
-        } else {
-            panic!("regtest fixture must use a custom schedule");
-        }
+        let params = crate::NetworkParams::Custom {
+            base: NetworkType::Regtest,
+            local: LocalNetwork::new(&[
+                (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(1)),
+                (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(10)),
+                (NetworkUpgrade::Nu7, BlockHeight::from_u32(11)),
+                (NetworkUpgrade::Nu8, BlockHeight::from_u32(20)),
+            ])
+            .expect("the heights increase with the upgrades"),
+        };
         let network = voting_identity(NetworkType::Regtest);
 
         for height in [11u64, 19] {

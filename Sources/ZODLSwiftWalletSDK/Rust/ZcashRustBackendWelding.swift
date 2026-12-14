@@ -536,6 +536,25 @@ protocol ZcashRustBackendWelding {
     /// Throws when the wallet has no such account or cannot be read.
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
 
+    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks.
+    /// A second call stores only what is missing, and nothing when nothing is.
+    /// - Parameters:
+    ///   - accountUUID: the account to set up.
+    ///   - seed: the seed the account was derived from. It is lent to the rust layer for this call only.
+    /// - Throws: `rustProvisionQuantumSafeReceiversAccountNotFound`, `rustProvisionQuantumSafeReceiversNotSeedAccount`,
+    ///   `rustProvisionQuantumSafeReceiversSeedMismatch` or `rustProvisionQuantumSafeReceiversDerivationRefused` for those
+    ///   refusals, and `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
+
+    /// Returns the account's post-quantum P2SH address: the one the wallet issued last, or, when it has issued none, the one
+    /// it issues now from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is issued, every
+    /// call returns that same address: this call never issues a second one.
+    /// - Parameter accountUUID: the account whose address to return.
+    /// - Throws: `rustQuantumSafeAddressAccountNotFound`, `rustQuantumSafeAddressScanRequired`,
+    ///   `rustQuantumSafeAddressReceiversNotProvisioned` or `rustQuantumSafeAddressWindowFull` for those refusals, and
+    ///   `rustQuantumSafeAddress` with a redacted message for any other failure.
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
+
     /// Get an ephemeral single use transparent address
     func getSingleUseTransparentAddress(accountUUID: AccountUUID) async throws -> SingleUseTransparentAddress
 
