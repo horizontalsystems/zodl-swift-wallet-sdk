@@ -42,6 +42,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
+  unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
+  recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is
+  ignored, as when a payment is proposed. It returns false for any other
+  text, for an address of another network, and on any failure.
 - `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
   conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
   (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the

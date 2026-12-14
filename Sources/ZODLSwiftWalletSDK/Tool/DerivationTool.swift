@@ -180,6 +180,29 @@ extension DerivationTool: KeyValidation {
         backend.isValidUnifiedIncomingViewingKey(uivk)
     }
 
+    // UPSTREAM(lrz): PCZT support for post-quantum receivers, so that a Keystone or Ledger account can pay one
+    // UPSTREAM(lrz): wallet support to see and spend post-quantum transparent funds (COR-3360, COR-3361, zcash/librustzcash#3540)
+    /// Tells whether paying `address` goes to a post-quantum transparent output.
+    ///
+    /// This is a pure check: it reads no wallet and does not say whether NU8 is active. It is `true` for a unified
+    /// address of this tool's network that has a post-quantum P2SH receiver and no Orchard or Sapling one, and
+    /// `false` for anything else, including text that is not an address. Whitespace around the address is ignored, as
+    /// it is when the payment is proposed. Such an address still validates as unified
+    /// in `isValidUnifiedAddress(_:)`.
+    ///
+    /// Paying such an address works as follows:
+    /// - After NU8 the payment is a version 7 transaction with one post-quantum output. Before NU8 `proposeTransfer`
+    ///   throws `ZcashError.rustProposeTransfer` with kind `.noSupportedReceivers`.
+    /// - It cannot carry a memo: a proposal with one throws `ZcashError.rustProposalTransparentMemo`.
+    /// - It must be at least 57 zatoshis. A smaller amount, or zero, fails with kind `.invalidAmount`.
+    /// - A Keystone or Ledger account cannot pay it yet: `createPCZTFromProposal` throws
+    ///   `ZcashError.rustCreatePCZTFromProposal`.
+    /// - The recipient's wallet cannot see or spend the funds until upstream post-quantum wallet support lands.
+    @_spi(QuantumSafe)
+    public func isPostQuantumTransparentAddress(_ address: String) -> Bool {
+        backend.isPostQuantumTransparentAddress(address)
+    }
+
     public func isValidUnifiedAddress(_ unifiedAddress: String) -> Bool {
         DerivationTool.getAddressMetadata(unifiedAddress).map {
             $0.networkType == backend.networkType && $0.addressType == AddressType.unified

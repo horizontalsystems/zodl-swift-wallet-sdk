@@ -140,6 +140,7 @@ mod pczt_txid;
 #[cfg(test)]
 mod pczt_validation_tests;
 mod pool_selection;
+mod pq_recipient;
 mod quantum_safe;
 mod retained_marks;
 mod sapling_prover;

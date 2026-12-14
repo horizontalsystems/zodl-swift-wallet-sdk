@@ -8,6 +8,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) tells whether paying an
+  address goes to a post-quantum transparent output: a unified address of the tool's network with a
+  post-quantum P2SH receiver and no Orchard or Sapling one. It reads no wallet and does not say whether
+  NU8 is active. Such a payment needs NU8 and cannot carry a memo, and its amount must be at least 57
+  zatoshis. A Keystone or Ledger account cannot pay it yet, and the recipient's wallet cannot see or
+  spend the funds until upstream post-quantum wallet support lands.
 - `ZcashError.customNetworkActivationOrder` (`ZINIT0007`) is the error of a custom network whose
   activation heights go backwards, an upgrade's height below an earlier upgrade's. The Rust core
   refuses such a network. `SDKSynchronizer.prepare` and `SlipstreamSynchronizer.prepare` throw it,
