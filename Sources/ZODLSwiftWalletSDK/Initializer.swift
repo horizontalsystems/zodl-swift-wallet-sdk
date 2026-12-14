@@ -208,7 +208,7 @@ public class Initializer {
 
         // It's not possible to fail from constructor. Technically it's possible but it can be pain for the client apps to handle errors thrown
         // from constructor. So `parsingError` is just stored in initializer and `SDKSynchronizer.prepare()` throw this error if it exists.
-        let (updatedURLs, parsingError, customNetworkRefusal) = Self.setup(
+        let setupResult = Self.setup(
             container: container,
             cacheDbURL: cacheDbURL,
             fsBlockDbRoot: fsBlockDbRoot,
@@ -225,6 +225,9 @@ public class Initializer {
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
         )
+        let updatedURLs = setupResult.urls
+        let parsingError = setupResult.parsingError
+        let customNetworkRefusal = setupResult.customNetworkRefusal
 
         self.init(
             container: container,
@@ -262,7 +265,7 @@ public class Initializer {
     ) {
         // It's not possible to fail from constructor. Technically it's possible but it can be pain for the client apps to handle errors thrown
         // from constructor. So `parsingError` is just stored in initializer and `SDKSynchronizer.prepare()` throw this error if it exists.
-        let (updatedURLs, parsingError, customNetworkRefusal) = Self.setup(
+        let setupResult = Self.setup(
             container: container,
             cacheDbURL: cacheDbURL,
             fsBlockDbRoot: fsBlockDbRoot,
@@ -279,6 +282,9 @@ public class Initializer {
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled
         )
+        let updatedURLs = setupResult.urls
+        let parsingError = setupResult.parsingError
+        let customNetworkRefusal = setupResult.customNetworkRefusal
 
         self.init(
             container: container,
@@ -333,6 +339,12 @@ public class Initializer {
         self.logger = container.resolve(Logger.self)
     }
 
+    private struct SetupResult {
+        let urls: URLs
+        let parsingError: ZcashError?
+        let customNetworkRefusal: ZcashError?
+    }
+
     // swiftlint:disable:next function_parameter_count
     private static func setup(
         container: DIContainer,
@@ -350,7 +362,7 @@ public class Initializer {
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
         isExchangeRateEnabled: Bool
-    ) -> (URLs, ZcashError?, ZcashError?) {
+    ) -> SetupResult {
         var customNetworkRefusal: ZcashError?
         let urls = URLs(
             fsBlockDbRoot: fsBlockDbRoot,
@@ -401,7 +413,11 @@ public class Initializer {
             regtestActivationHeights: network.customActivationHeights
         )
 
-        return (updatedURLs, parsingError, customNetworkRefusal)
+        return SetupResult(
+            urls: updatedURLs,
+            parsingError: parsingError,
+            customNetworkRefusal: customNetworkRefusal
+        )
     }
 
     /// Try to update URLs with `alias`.
