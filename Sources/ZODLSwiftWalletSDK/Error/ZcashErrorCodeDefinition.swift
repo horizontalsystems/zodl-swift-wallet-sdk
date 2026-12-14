@@ -51,6 +51,9 @@ enum ZcashErrorDefinition {
     /// Proceeding would desync the keychain seed from the on-disk account (funds shown/received for an address the seed cannot spend).
     // sourcery: code="ZINIT0006"
     case initializerSeedMismatch
+    /// The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network.
+    // sourcery: code="ZINIT0007"
+    case customNetworkActivationOrder
 
     // MARK: - LightWalletService
 

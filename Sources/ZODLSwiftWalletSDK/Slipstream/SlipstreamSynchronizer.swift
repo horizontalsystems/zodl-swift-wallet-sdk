@@ -535,6 +535,10 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         if let initialisationError = initializer.urlsParsingError {
             throw initialisationError
         }
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
         torTransition.invalidate()
         torIntendedRunning = nil
         // Provisioning owns a route before capture, but releases it before entering the lifecycle

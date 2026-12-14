@@ -17,8 +17,11 @@ import Foundation
 /// activate at arbitrary heights instead of the hardcoded mainnet/testnet values. See `MIGRATING.md`.
 ///
 /// Set the heights to match the full node / `lightwalletd` you are connecting to (mirroring that
-/// node's `nuparams`). The Rust core does not register heights that go backwards, where an upgrade's
-/// height is below the height of an earlier upgrade.
+/// node's `nuparams`). The Rust core refuses heights that go backwards, where an upgrade's height is
+/// below the height of an earlier upgrade, and registers nothing: ``Initializer`` and
+/// `OrchardMigration` then fail with ``ZcashError/customNetworkActivationOrder``. Heights with gaps
+/// are fine: with only `sapling` and `nu5` set, Overwinter activates with Sapling, Blossom through
+/// NU5 activate with NU5, and no later upgrade activates.
 public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
     public var overwinter: BlockHeight?
     public var sapling: BlockHeight?
@@ -35,6 +38,12 @@ public struct NetworkActivationHeights: Equatable, Hashable, Sendable {
     public var nu7: BlockHeight?
     /// NU8 activation height.
     public var nu8: BlockHeight?
+
+    /// The height Sapling activates at, following the activation order of the Rust core: `sapling`
+    /// when set, else the height of the first upgrade after Sapling that has one, else `nil`.
+    var saplingActivation: BlockHeight? {
+        sapling ?? [blossom, heartwood, canopy, nu5, nu6, nu6_1, nu6_2, nu6_3, nu7, nu8].compactMap { $0 }.first
+    }
 
     public init(
         overwinter: BlockHeight? = nil,

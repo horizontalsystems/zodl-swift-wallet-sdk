@@ -196,6 +196,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             throw error
         }
 
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
+
         let initResult = try await self.initializer.initialize(
             with: seed,
             walletBirthday: walletBirthday,

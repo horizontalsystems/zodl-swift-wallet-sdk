@@ -773,9 +773,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   activated on this network"; it now means the upgrade has no height of its own, so it activates
   together with the next upgrade that has a height, and never when no later upgrade has one. For
   example, `nu7` `-1` with `nu8` 1,000 activates NU7 at 1,000 too. Heights that go backwards, an
-  upgrade's height below an earlier upgrade's, are refused: the call returns `false`, as it does
-  when it replaces a different registration, but registers nothing, so an earlier registration
-  stays in effect.
+  upgrade's height below an earlier upgrade's, are refused and nothing is registered, so an earlier
+  registration stays in effect.
+- `zcashlc_set_custom_network` returns an `int32_t` result code where it returned `bool`:
+  `CUSTOM_NETWORK_REGISTERED` (`0`) for a fresh or identical registration, `CUSTOM_NETWORK_REPLACED`
+  (`1`) when it replaced a different registration (applied, last writer wins), and
+  `CUSTOM_NETWORK_REFUSED` (`-1`), registering nothing, for heights that go backwards, an invalid
+  base network or a poisoned lock. `true` and `false` both used to come back for a replacement and a
+  refusal alike.
 - `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
   server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
   a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60

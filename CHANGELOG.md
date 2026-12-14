@@ -8,6 +8,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `ZcashError.customNetworkActivationOrder` (`ZINIT0007`) is the error of a custom network whose
+  activation heights go backwards, an upgrade's height below an earlier upgrade's. The Rust core
+  refuses such a network. `SDKSynchronizer.prepare` and `SlipstreamSynchronizer.prepare` throw it,
+  and so does each throwing method of `OrchardMigration` built for that network. Its message names
+  no heights.
 - `WalletSeed` is a wallet seed held in memory the SDK wipes when it is released, and redacted in
   `description`, `debugDescription`, `dump` and reflection. Build it with `WalletSeed(bytes:)`, which
   copies the bytes and does not wipe them, so your own array stays in memory until you overwrite it.
@@ -264,11 +269,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NetworkActivationHeights` meant that the upgrade never activates; it now means the upgrade
   activates together with the next upgrade that has a height, and never when no later upgrade has
   one. For example, NU8 at 1,000 with NU7 `nil` activates NU7 at 1,000 too, where NU7 stayed off.
-  Heights that go backwards, an upgrade's height below an earlier upgrade's, are not registered:
-  the SDK's calls on that network fail, or keep using a network registered earlier in the process,
-  and in a debug build `Initializer` and `OrchardMigration` stop at the assertion they make for a
-  conflicting registration. Give every upgrade the height the node's `nuparams` give it. See
-  `MIGRATING.md`.
+  Heights that go backwards, an upgrade's height below an earlier upgrade's, are not registered,
+  and a network registered earlier in the process stays in effect: `prepare` of `SDKSynchronizer`
+  and `SlipstreamSynchronizer` and the throwing methods of `OrchardMigration` throw the new
+  `ZcashError.customNetworkActivationOrder`. Sapling activates with the next upgrade that has a
+  height when `sapling` is `nil`, so a network with only `nu5` at 100 starts at height 100, where
+  it started at 1. Give every upgrade the height the node's `nuparams` give it. See `MIGRATING.md`.
 - A PCZT that decodes but fails validation, for example one whose two transparent inputs spend the
   same outpoint, is refused as soon as it is read, with an error that says the PCZT is invalid,
   instead of failing later or being taken for another kind of bad input. The PCZT methods throw the

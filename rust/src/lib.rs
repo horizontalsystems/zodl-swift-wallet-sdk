@@ -7031,6 +7031,19 @@ fn network_type_for_id(network_id: u32) -> Option<NetworkType> {
     }
 }
 
+/// Result of [`zcashlc_set_custom_network`]: the custom network is registered, either fresh or
+/// identical to the registration already in place.
+pub const CUSTOM_NETWORK_REGISTERED: i32 = 0;
+
+/// Result of [`zcashlc_set_custom_network`]: the custom network is registered and replaced a
+/// different registration, which is a host configuration bug.
+pub const CUSTOM_NETWORK_REPLACED: i32 = 1;
+
+/// Result of [`zcashlc_set_custom_network`]: the custom network is refused and nothing is
+/// registered. The heights go backwards (an upgrade's height is below the height of an earlier
+/// upgrade), the base network is invalid, or the lock is poisoned.
+pub const CUSTOM_NETWORK_REFUSED: i32 = -1;
+
 /// Registers the **custom network** resolved for `network_id` [`NETWORK_ID_REGTEST`], which every
 /// subsequent `zcashlc_*` call resolves through [`parse_network`]. `base_network_id` selects the base
 /// identity — address encoding and `chainName` — as mainnet (1), testnet (0), or regtest (2); the
@@ -7040,14 +7053,14 @@ fn network_type_for_id(network_id: u32) -> Option<NetworkType> {
 /// activates together with the next upgrade that has one, and an upgrade after the last one with a
 /// height does not activate on this network. Idempotent; intended to be called once at init.
 ///
-/// Returns `true` on a fresh registration or an identical re-registration. Returns `false`, and
-/// registers nothing, on an invalid `base_network_id` or on heights that go backwards (an upgrade's
-/// height below the height of an earlier upgrade). Returns `false` on a poisoned lock, or when the
-/// call **replaced a different existing configuration** — the replacement is still applied (last
-/// writer wins, since per-instance state such as checkpoint sources follows the newest
-/// `Initializer`), but the caller should treat a conflicting re-registration as a host configuration
-/// bug: the parameters are process-global, so two live instances with different custom networks
-/// cannot both be honored.
+/// Returns [`CUSTOM_NETWORK_REGISTERED`] on a fresh registration or an identical re-registration,
+/// [`CUSTOM_NETWORK_REPLACED`] when the call replaced a different existing configuration, and
+/// [`CUSTOM_NETWORK_REFUSED`], registering nothing, on an invalid `base_network_id`, on heights that
+/// go backwards (an upgrade's height below the height of an earlier upgrade) or on a poisoned lock.
+/// A replacement is still applied (last writer wins, since per-instance state such as checkpoint
+/// sources follows the newest `Initializer`), but the caller should treat a conflicting
+/// re-registration as a host configuration bug: the parameters are process-global, so two live
+/// instances with different custom networks cannot both be honored.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_set_custom_network(
     base_network_id: u32,
@@ -7063,16 +7076,15 @@ pub extern "C" fn zcashlc_set_custom_network(
     nu6_3: i64,
     nu7: i64,
     nu8: i64,
-) -> bool {
+) -> i32 {
     fn height(value: i64) -> Option<BlockHeight> {
         u32::try_from(value).ok().map(BlockHeight::from_u32)
     }
 
     let Some(base) = network_type_for_id(base_network_id) else {
-        return false;
+        return CUSTOM_NETWORK_REFUSED;
     };
-
-    let Ok(local) = custom_network::local_network_from_heights(&[
+    let heights = [
         (NetworkUpgrade::Overwinter, height(overwinter)),
         (NetworkUpgrade::Sapling, height(sapling)),
         (NetworkUpgrade::Blossom, height(blossom)),
@@ -7085,17 +7097,23 @@ pub extern "C" fn zcashlc_set_custom_network(
         (NetworkUpgrade::Nu6_3, height(nu6_3)),
         (NetworkUpgrade::Nu7, height(nu7)),
         (NetworkUpgrade::Nu8, height(nu8)),
-    ]) else {
-        return false;
+    ];
+
+    let Ok(local) = custom_network::local_network_from_heights(&heights) else {
+        return CUSTOM_NETWORK_REFUSED;
     };
 
     match CUSTOM_PARAMS.write() {
         Ok(mut guard) => {
             let replaced_different = matches!(*guard, Some(existing) if existing != (base, local));
             *guard = Some((base, local));
-            !replaced_different
+            if replaced_different {
+                CUSTOM_NETWORK_REPLACED
+            } else {
+                CUSTOM_NETWORK_REGISTERED
+            }
         }
-        Err(_) => false,
+        Err(_) => CUSTOM_NETWORK_REFUSED,
     }
 }
 
@@ -7369,27 +7387,151 @@ mod tests {
         assert_eq!(TEST_ANCHOR_RETENTION_INTERVAL.block_count().get(), 12);
     }
 
+    /// Heights that go backwards (NU6 below NU5) are refused: nothing is registered, and a
+    /// following resolve still sees the previous registration.
+    #[test]
+    fn a_custom_network_with_backwards_heights_is_refused_and_registers_nothing() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                7,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(
+            params.activation_height(NetworkUpgrade::Nu5),
+            Some(BlockHeight::from_u32(7))
+        );
+    }
+
+    /// A refusal on a fresh slot leaves it unregistered.
+    #[test]
+    fn a_refused_custom_network_leaves_the_slot_unregistered() {
+        let _custom_network = lock_custom_network();
+        *CUSTOM_PARAMS.write().unwrap() = None;
+
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        assert!(parse_network(NETWORK_ID_REGTEST).is_err());
+    }
+
+    /// An unknown base network is refused.
+    #[test]
+    fn a_custom_network_with_an_invalid_base_network_is_refused() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(99, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1),
+            CUSTOM_NETWORK_REFUSED
+        );
+    }
+
+    /// The default heights register, the same registration again is `REGISTERED`, and a different
+    /// one replaces it and says so.
+    #[test]
+    fn a_custom_network_reports_registered_and_replaced() {
+        let _custom_network = lock_custom_network();
+        *CUSTOM_PARAMS.write().unwrap() = None;
+
+        let register = |nu5: i64| {
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                nu5,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+            )
+        };
+        assert_eq!(register(1), CUSTOM_NETWORK_REGISTERED);
+        assert_eq!(register(1), CUSTOM_NETWORK_REGISTERED);
+        assert_eq!(register(2), CUSTOM_NETWORK_REPLACED);
+        assert_eq!(register(2), CUSTOM_NETWORK_REGISTERED);
+    }
+
     /// The NU7 height a host passes to `zcashlc_set_custom_network` selects the NU7 branch from
     /// that height, and a negative height leaves NU7 not activated.
     #[test]
     fn the_custom_network_takes_its_nu7_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
 
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_REGTEST,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            300,
-            -1,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 300, -1,),
+            CUSTOM_NETWORK_REGISTERED
+        );
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(
             params.activation_height(NetworkUpgrade::Nu7),
@@ -7416,21 +7558,24 @@ mod tests {
     fn the_custom_network_takes_its_nu8_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
 
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_REGTEST,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            -1,
-            1_000,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                -1,
+                1_000,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(
             params.activation_height(NetworkUpgrade::Nu8),
@@ -12529,21 +12674,24 @@ mod ohttp_single_use_taddr_timing_tests {
     #[test]
     fn ohttp_ffi_look_back_uses_custom_nu7_activation() {
         let _custom = lock_custom_network();
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_TESTNET,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            4_500_000,
-            -1,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_TESTNET,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                4_500_000,
+                -1,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 - 2, 1_152);
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 + 1_000, 1_819);
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 + 5_000, 3_456);
@@ -12655,21 +12803,24 @@ mod ohttp_single_use_taddr_timing_tests {
     #[test]
     fn ohttp_wallet_recheck_uses_custom_nu7_activation() {
         let _custom = lock_custom_network();
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_TESTNET,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            4_500_000,
-            -1,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_TESTNET,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                4_500_000,
+                -1,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 2, 249);
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 1, 83);
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 + 5_000, 83);

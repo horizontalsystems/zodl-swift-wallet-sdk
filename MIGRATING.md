@@ -338,9 +338,12 @@ Network upgrades activate in order on a network from `ZcashNetworkBuilder.regtes
 or `ZcashNetworkBuilder.custom(base:activationHeights:)`. A `nil` height in
 `NetworkActivationHeights` meant that the upgrade never activates. Now it means the upgrade has no
 height of its own: it activates together with the next upgrade that has a height, and never when no
-later upgrade has one. Heights that go backwards, an upgrade's height below an earlier upgrade's,
-are not registered: the SDK's calls on that network fail, or keep using a network registered
-earlier in the process.
+later upgrade has one. Sapling follows the same rule: with `sapling` `nil` it activates with the next
+upgrade that has a height, and the network starts at that height, where it started at 1. Heights
+that go backwards, an upgrade's height below an earlier upgrade's, are not registered, and a network
+registered earlier in the process stays in effect: `prepare` of `SDKSynchronizer` and
+`SlipstreamSynchronizer` and the throwing methods of `OrchardMigration` throw
+`ZcashError.customNetworkActivationOrder`.
 
 Before:
 
@@ -2632,7 +2635,7 @@ Ironwood testing backend) whose network upgrades activate at arbitrary heights:
   `NetworkActivationHeights`. Network upgrades activate in order: a `nil` height means the upgrade
   has no height of its own and activates together with the next upgrade that has one, or not at all
   when no later upgrade has one. Heights that go backwards, an upgrade below an earlier one, are not
-  registered. Mirror the `nuparams` of the node/`lightwalletd` you connect to.
+  registered, and `prepare` throws `ZcashError.customNetworkActivationOrder`. Mirror the `nuparams` of the node/`lightwalletd` you connect to.
 - `ZcashNetworkBuilder.custom(base:activationHeights:)` combines a chosen base identity (address
   encoding + expected `chainName`, e.g. `.mainnet` for a modified-mainnet backend) with custom
   heights. On-disk databases still use the `regtest`-slot name prefix, so a custom network never

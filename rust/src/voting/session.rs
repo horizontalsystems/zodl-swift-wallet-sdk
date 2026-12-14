@@ -1327,10 +1327,13 @@ mod tests {
         // Modified mainnet: mainnet's own heights, except that this deployment
         // has activated none of NU6.3, NU7 and NU8 yet. Mainnet is on NU8 well
         // below the synthetic snapshot, so the two schedules disagree there.
-        assert!(crate::zcashlc_set_custom_network(
-            1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
-            3_364_600, 10_000_000, -1, -1,
-        ));
+        assert_eq!(
+            crate::zcashlc_set_custom_network(
+                1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
+                3_364_600, 10_000_000, -1, -1,
+            ),
+            crate::CUSTOM_NETWORK_REGISTERED
+        );
 
         let store = open_memory_store(crate::NETWORK_ID_REGTEST, "w");
         let (_dir, wallet_path, account_uuid) =

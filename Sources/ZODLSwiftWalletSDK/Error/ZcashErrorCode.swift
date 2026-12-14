@@ -23,6 +23,8 @@ public enum ZcashErrorCode: String {
     case initializerCantSetNoBackupFlagToGeneralStorageURL = "ZINIT0005"
     /// The seed passed to `prepare` does not match the seed-derived account(s) already stored in `data.db`; restoring a different wallet requires wiping first.
     case initializerSeedMismatch = "ZINIT0006"
+    /// The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network.
+    case customNetworkActivationOrder = "ZINIT0007"
     /// Unknown GRPC Service error
     case serviceUnknownError = "ZSRVC0001"
     /// LightWalletService.getInfo failed.

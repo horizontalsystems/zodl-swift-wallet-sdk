@@ -168,20 +168,22 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// A `nil` height means the upgrade has no height of its own: it activates together with the next
     /// upgrade that has one, and not at all when no later upgrade has one.
     ///
-    /// Returns `true` on a fresh registration or an identical re-registration. Returns `false` when
-    /// the call replaced a **different** existing configuration (the replacement is still applied,
-    /// last writer wins) — a host configuration bug, since the parameters are process-global and two
-    /// live instances with different custom networks cannot both be honored. Also returns `false`
-    /// when the heights go backwards, an upgrade's height below the height of an earlier upgrade; it
-    /// then registers nothing, and an earlier registration stays in effect.
+    /// Returns ``CustomNetworkRegistration/registered`` on a fresh registration or an identical
+    /// re-registration, and ``CustomNetworkRegistration/replaced`` when the call replaced a
+    /// **different** existing configuration (the replacement is still applied, last writer wins) — a
+    /// host configuration bug, since the parameters are process-global and two live instances with
+    /// different custom networks cannot both be honored. Returns ``CustomNetworkRegistration/refused``
+    /// when the heights go backwards, an upgrade's height below the height of an earlier upgrade, or
+    /// the base network is invalid; nothing is registered then, and an earlier registration stays in
+    /// effect.
     @discardableResult
-    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> Bool {
+    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> CustomNetworkRegistration {
         func height(_ value: BlockHeight?) -> Int64 {
             guard let value else { return -1 }
             return Int64(value)
         }
 
-        return zcashlc_set_custom_network(
+        let result = zcashlc_set_custom_network(
             base.networkId,
             height(heights.overwinter),
             height(heights.sapling),
@@ -196,6 +198,15 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             height(heights.nu7),
             height(heights.nu8)
         )
+
+        switch result {
+        case CUSTOM_NETWORK_REGISTERED:
+            return .registered
+        case CUSTOM_NETWORK_REPLACED:
+            return .replaced
+        default:
+            return .refused
+        }
     }
 
     // DB-AUDIT (2026-08-03): SELECT-only, but stays serialized — listAccounts' per-id
@@ -4105,4 +4116,14 @@ struct FfiTxId {
             [UInt8](buf)
         }
     }
+}
+
+/// The outcome of registering a custom network with the Rust core.
+enum CustomNetworkRegistration: Equatable {
+    /// A fresh registration, or one identical to the registration already in place.
+    case registered
+    /// A different registration was in place and is replaced.
+    case replaced
+    /// The Rust core refused the network and registered nothing.
+    case refused
 }

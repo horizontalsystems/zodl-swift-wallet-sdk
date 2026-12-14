@@ -35,6 +35,9 @@ public enum ZcashError: Equatable, Error {
     /// Proceeding would desync the keychain seed from the on-disk account (funds shown/received for an address the seed cannot spend).
     /// ZINIT0006
     case initializerSeedMismatch
+    /// The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network.
+    /// ZINIT0007
+    case customNetworkActivationOrder
     /// Unknown GRPC Service error
     /// ZSRVC0001
     case serviceUnknownError(_ error: Error)
@@ -1283,6 +1286,7 @@ public enum ZcashError: Equatable, Error {
         case .initializerGeneralStorageCantCreate: return "Can't create directory at `generalStorageURL` path."
         case .initializerCantSetNoBackupFlagToGeneralStorageURL: return "Can't set `isExcludedFromBackup` flag to `generalStorageURL`."
         case .initializerSeedMismatch: return "The seed passed to `prepare` does not match the seed-derived account(s) already stored in `data.db`; restoring a different wallet requires wiping first."
+        case .customNetworkActivationOrder: return "The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network."
         case .serviceUnknownError: return "Unknown GRPC Service error"
         case .serviceGetInfoFailed: return "LightWalletService.getInfo failed."
         case .serviceLatestBlockFailed: return "LightWalletService.latestBlock failed."
@@ -1650,6 +1654,7 @@ public enum ZcashError: Equatable, Error {
         case .initializerGeneralStorageCantCreate: return .initializerGeneralStorageCantCreate
         case .initializerCantSetNoBackupFlagToGeneralStorageURL: return .initializerCantSetNoBackupFlagToGeneralStorageURL
         case .initializerSeedMismatch: return .initializerSeedMismatch
+        case .customNetworkActivationOrder: return .customNetworkActivationOrder
         case .serviceUnknownError: return .serviceUnknownError
         case .serviceGetInfoFailed: return .serviceGetInfoFailed
         case .serviceLatestBlockFailed: return .serviceLatestBlockFailed
