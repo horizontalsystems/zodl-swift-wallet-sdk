@@ -4302,7 +4302,7 @@ dependencies = [
 [[package]]
 name = "pczt_ledger"
 version = "0.1.0-pre.0"
-source = "git+https://github.com/zodl-inc/pczt-ledger?rev=37f166dbd7ff0d983d83081a26af6663c8fc83f3#37f166dbd7ff0d983d83081a26af6663c8fc83f3"
+source = "git+https://github.com/zodl-inc/pczt-ledger?rev=cdf53436841d2a316fe53f2b70e82644f15092ec#cdf53436841d2a316fe53f2b70e82644f15092ec"
 dependencies = [
  "blake2b_simd",
  "ff 0.14.0",
@@ -9554,7 +9554,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream"
 version = "0.8.0"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=386e0a79235c1aaf8dcb3c095667e88be3c9db4d#386e0a79235c1aaf8dcb3c095667e88be3c9db4d"
+source = "git+https://github.com/zodl-inc/slipstream-internal?rev=9a8bb6d01a42b90f696cea27e17722e70145ea9f#9a8bb6d01a42b90f696cea27e17722e70145ea9f"
 dependencies = [
  "arti-client",
  "bytes",
@@ -9610,7 +9610,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=386e0a79235c1aaf8dcb3c095667e88be3c9db4d#386e0a79235c1aaf8dcb3c095667e88be3c9db4d"
+source = "git+https://github.com/zodl-inc/slipstream-internal?rev=9a8bb6d01a42b90f696cea27e17722e70145ea9f#9a8bb6d01a42b90f696cea27e17722e70145ea9f"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",
