@@ -251,12 +251,56 @@ extension OHTTPNative {
         zcashlc_ohttp_sender_pool_warm()
     }
 
-    /// Drops every prepared sender context and stops refilling until the next warm.
+    /// Drops every prepared sender context, the Slipstream engine's included, and stops refilling until the next warm.
     static func clearSenderPool() {
         zcashlc_ohttp_sender_pool_clear()
     }
 
+    /// Hands the Slipstream engine the version 2 envelope verifier of every network that has one it does not have yet.
+    ///
+    /// - Throws: ``ZcashError/ohttpConfigurationInvalid(_:)`` with the core's message if the engine refused one.
+    static func handOffEnvelopeV2ToEngine() throws {
+        guard zcashlc_ohttp_envelope_v2_hand_off() else {
+            throw ZcashError.ohttpConfigurationInvalid(
+                lastErrorMessage(fallback: "The OHTTP version 2 settings were not handed to the sync engine")
+            )
+        }
+    }
+
+    /// What `network`'s anti-rollback state of the version 2 envelope is now. The state is shared with the Slipstream
+    /// engine (one verifier per network). Reads the state file; never on the main thread.
+    static func envelopeV2StateStatus(_ network: NetworkType) -> OHTTPEnvelopeV2StateStatus {
+        OHTTPEnvelopeV2StateStatus(code: zcashlc_ohttp_envelope_v2_state_status(network == .testnet))
+    }
+
+    /// Removes `network`'s anti-rollback state of the version 2 envelope when it cannot be read; the network then
+    /// fetches its key configuration afresh, in the SDK and in the engine.
+    ///
+    /// - Throws: ``ZcashError/rustOhttpEnvelopeV2StateReset(_:)`` with the core's message when nothing was removed:
+    ///   the network does not read the version 2 envelope, its state reads, or its storage fails.
+    static func resetEnvelopeV2State(_ network: NetworkType) throws {
+        guard zcashlc_ohttp_envelope_v2_state_reset(network == .testnet) else {
+            throw ZcashError.rustOhttpEnvelopeV2StateReset(
+                lastErrorMessage(fallback: "The OHTTP version 2 anti-rollback state was not reset")
+            )
+        }
+    }
+
 #if DEBUG
+    /// The Slipstream engine's sealing statistics as one JSON object (counts and durations only), for the measurement
+    /// of a sync on a device; nil unless the native library was built with the `ohttp-trace` feature (QA builds).
+    static func engineSealStatsJSON() -> String? {
+        guard let json = zcashlc_slipstream_ohttp_seal_stats_json() else { return nil }
+        defer { zcashlc_string_free(json) }
+        return String(cString: json)
+    }
+
+    /// Starts the Slipstream engine's sealing statistics afresh, before the sync a measurement covers (a no-op without
+    /// the `ohttp-trace` feature).
+    static func resetEngineSealStats() {
+        zcashlc_slipstream_ohttp_seal_stats_reset()
+    }
+
     /// The sealing benchmark in nanoseconds: classic inline p50, p95, hybrid inline p50, p95, hybrid with a
     /// prepared context p50, p95, preparation p50, p95. Blocks; never on the main thread. Throws unless the native
     /// library was built with the `device-benchmarks` feature (benchmark builds only).

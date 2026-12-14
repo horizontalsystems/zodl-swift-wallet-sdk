@@ -101,6 +101,8 @@ nonempty = "0.11"
 
 # FFI
 anyhow = "1.0"
+# Typed errors of the engine hand-off (`rust/src/ohttp_engine.rs`); already in the graph.
+thiserror = "2"
 ffi_helpers = "0.3"
 uuid = "1.1"
 bitflags = "2"
@@ -154,7 +156,8 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
 # drives, published to crates.io as `zodl-slipstream` from zodl-inc/slipstream.
-# 0.8.0 takes zodl-ohttp-client 2.6.0, the release this package uses; since 0.7.0 it reports a
+# The post-quantum engine is pinned in `[patch.crates-io]` below (zodl-ohttp-client 2.7.0, the release this
+# package uses); since 0.7.0 it reports a
 # catch-up's own progress (MOB-2651), and since 0.6.0 it sends the fixed OHTTP User-Agent that
 # every Zodl client sends.
 slipstream-core = { version = "0.8", package = "zodl-slipstream" }
@@ -191,6 +194,10 @@ ed25519-dalek = "2"
 # Signs the version 2 relay weights objects of the tests (`rust/src/ohttp_weights_v2.rs`): the
 # ML-DSA-87 implementation and version `zodl-ohttp-client` verifies with.
 ml-dsa = { version = "=0.1.2", default-features = false }
+# Checks the process-wide TLS provider `zcashlc_init_on_load` installs, and that the later ring
+# installs of the Tor and voting crates are refused without a panic (`rust/src/ohttp_engine.rs`).
+# Already in the graph with ring (through `zcash_client_backend`'s Tor support).
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Authenticated response fixtures exercise the real OHTTP decoder.
 aes-gcm = "0.10"
 hkdf = "0.12"
@@ -317,9 +324,15 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "d067be10aa63848
 # the merged `feature/nu8` commits of slipstream-internal and pczt-ledger, which move both to
 # librustzcash d067be10. Both are built against what d067be10 adds: the ZIP 333 post-quantum
 # receiver storage and post-quantum-only addresses, mainnet NU8, ZIP 317 Revision 3 and the ordered
-# `LocalNetwork` constructor. Remove these with the librustzcash pins, once releases of both build
-# against a librustzcash release.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "9a8bb6d01a42b90f696cea27e17722e70145ea9f" }
+# `LocalNetwork` constructor. The Slipstream revision also carries the post-quantum engine of
+# slipstream-internal `main` (not released yet, and no release is planned before NU8): the TLS
+# provider with X25519MLKEM768 (`tls::install_default_crypto_provider`), the version 2 envelope
+# installation this package hands its verifiers to (`envelope_v2::install_verifier`), the engine's
+# sender-context pool and the typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client
+# =2.7.0 from crates.io with the same two features as this package, so the graph keeps one copy of
+# that crate. Remove these with the librustzcash pins, once releases of both build against a
+# librustzcash release and a zodl-slipstream release carries the post-quantum engine.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "ecebd127fdc8ddc14957cd05d11e47f42b30b14f" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "cdf53436841d2a316fe53f2b70e82644f15092ec" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io

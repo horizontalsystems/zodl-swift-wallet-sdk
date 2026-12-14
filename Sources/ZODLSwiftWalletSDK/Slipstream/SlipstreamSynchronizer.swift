@@ -1115,9 +1115,21 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             let fullyScannedHeight = summary?.fullyScannedHeight ?? latestState.fullyScannedHeight
             let balances = summary?.accountBalances ?? latestState.accountsBalances
 
+            // Read on every tick in the error state (a file of about a hundred bytes), so that each failed pass is
+            // attributed by the state as it is then, whatever happened between two ticks.
+            let envelopeState = snap.state == 2
+                ? OHTTPEndpoints.envelopeV2StateStatus(for: initializer.network.networkType)
+                : nil
             let newStatus: InternalSyncStatus = {
                 switch snap.state {
-                case 2: return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
+                case 2:
+                    // The engine reports every failed pass alike. A failing version 2 anti-rollback state is the one
+                    // the app can act on (it is shared with the SDK's own OHTTP requests), so it gets its own error.
+                    // The attribution is by the state's status, not by the engine's error (it reports none).
+                    if let envelopeState, envelopeState.isFailing {
+                        return .error(ZcashError.rustSlipstreamOhttpEnvelopeStateFailed(envelopeState))
+                    }
+                    return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
                 default: return .disconnected
                 }
             }()

@@ -437,6 +437,10 @@ public enum ZcashErrorCode: String {
     case rustCheckTransactionSubmittable = "ZRUST0163"
     /// Error from rust layer when calling ZcashRustBackend.zip317MarginalFee or ZcashRustBackend.zip317MinimumFee
     case rustZip317Fee = "ZRUST0164"
+    /// The Slipstream sync failed because the network's OHTTP version 2 anti-rollback state cannot be read, or its storage fails.
+    case rustSlipstreamOhttpEnvelopeStateFailed = "ZRUST0192"
+    /// Error from rust layer when calling OHTTPEndpoints.resetEnvelopeV2State
+    case rustOhttpEnvelopeV2StateReset = "ZRUST0193"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
     /// Fetched accounts from SQLite but can't decode them.

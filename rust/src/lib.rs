@@ -124,6 +124,7 @@ mod migration_plan_cache;
 mod migration_turnstile;
 mod ohttp;
 mod ohttp_config;
+mod ohttp_engine;
 #[cfg(any(test, feature = "device-benchmarks"))]
 mod ohttp_envelope_bench;
 mod ohttp_health;
@@ -430,6 +431,10 @@ fn log_targets(host: LevelFilter) -> tracing_subscriber::filter::Targets {
 
 /// Initializes global Rust state, such as the logging infrastructure and threadpools.
 ///
+/// It also installs the process-wide rustls crypto provider: the Slipstream engine's (aws-lc-rs,
+/// with the hybrid post-quantum key exchange X25519MLKEM768 offered first), unless the host
+/// installed one before. Call it before anything in the process starts TLS.
+///
 /// `log_level` defines how the Rust layer logs its events. These values are supported,
 /// each level logging more information in addition to the earlier levels:
 /// - `off`: The logs are completely disabled.
@@ -484,6 +489,13 @@ pub unsafe extern "C" fn zcashlc_init_on_load(log_level: *const c_char) {
     #[cfg(target_vendor = "apple")]
     let registry = registry.with(log_layer).with(signpost_layer);
     registry.with(log_filter).init();
+
+    // The process-wide rustls provider, before anything in the process can start TLS: the
+    // engine's (aws-lc-rs, X25519MLKEM768 first), so that Arti's TLS to Tor relays and
+    // `zcash_client_backend`'s Tor HTTP client offer the hybrid key exchange too. Right after the
+    // subscriber, so that its outcome is logged. The Tor and voting paths call it again before
+    // they create a TLS client, in case one of them runs first (`ohttp_engine`).
+    ohttp_engine::install_tls_provider();
 
     // Freshness marker for the FFI layer itself (the engine's ENGINE_BUILD
     // can't see rust/ changes — this line is the slice-staleness truth for
@@ -10133,6 +10145,10 @@ unsafe fn start_slipstream(
             )
         };
 
+        // The engine reads a network the library holds to the version 2 envelope through the
+        // library's verifier, never the version 1 envelope: handed over before the session
+        // (normally done already when the app configured OHTTP; fails closed).
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         // The OHTTP configuration the app installed, as it stands at this start: the pass keeps
         // it, and the next start reads the installed one again.
         #[allow(unused_mut)] // `mut` is only used under the `gpu` feature below.
@@ -10275,6 +10291,8 @@ unsafe fn start_slipstream(
             *h.state.lock().unwrap_or_else(|p| p.into_inner()) = SyncState::Error(2);
             return Ok(false);
         }
+        // OHTTP version 2 settings handed to the engine from now on apply from its next session.
+        ohttp_engine::session_starting();
         h.task = Some(slipstream_core::ffi_handle::spawn_supervised(
             &h.runtime,
             slipstream_core::session::run_session_with_tor_startup(
@@ -10594,7 +10612,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_restore_anchor(
             slipstream_core::anchor::AnchorIntent::New
         };
 
-        // A server that is the gateway of a network the app configured is reached through OHTTP.
+        // A server that is the gateway of a network the app configured is reached through OHTTP,
+        // version 2 networks through the library's verifier (as at a sync start).
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         let ohttp = ohttp_config::installed_networks();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -12193,6 +12213,8 @@ mod tor_http_stream_tests {
             .boxed_unsync();
 
         // Create a runtime with the timer driver (required for tokio::time::timeout)
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
 
         let mut stream_box = Box::new(super::TorHttpStream {
@@ -12257,6 +12279,8 @@ mod tor_http_stream_tests {
             .boxed_unsync();
 
         // Create a runtime with the timer driver (required for tokio::time::timeout)
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
 
         let mut stream_box = Box::new(super::TorHttpStream {
@@ -12318,6 +12342,8 @@ mod tor_http_stream_tests {
         .map_err(|_: std::io::Error| unreachable!("test chunks are all Ok"))
         .boxed_unsync();
 
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         Box::new(super::TorHttpStream {
             retry_not_before_ns: 0,
             runtime: tor_rtcompat::PreferredRuntime::create().unwrap(),
@@ -12469,6 +12495,8 @@ mod tor_http_stream_tests {
         .map_err(|_: std::io::Error| unreachable!("test chunks are all Ok"))
         .boxed_unsync();
 
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
         let mut stream_box = Box::new(super::TorHttpStream {
             retry_not_before_ns: 0,

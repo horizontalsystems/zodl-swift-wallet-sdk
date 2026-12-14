@@ -146,7 +146,11 @@ pub(crate) fn storage_path(dir: &Path, network: Network) -> PathBuf {
 
 /// `base` with each network's post-quantum relay weights key where its setting turns it on, and
 /// as it is elsewhere. A key the configuration cannot take (no Ed25519 relay weights key, a key
-/// the crate refuses) is logged and left out.
+/// the crate refuses) is logged and left out. Each network also carries its post-quantum floor
+/// (`ohttp_pq::pq_floor`), so that the engine, which builds its clients from this configuration,
+/// holds the network to it even before it has the network's version 2 verifier (under `pq1` a
+/// version 1 document, which offers no hybrid key, gives no key). The floor of settings the app is
+/// still configuring is published too: the stricter side, taken back with the settings.
 pub(crate) fn apply(base: &OhttpNetworks) -> OhttpNetworks {
     let settings = SETTINGS
         .read()
@@ -182,6 +186,9 @@ pub(crate) fn apply(base: &OhttpNetworks) -> OhttpNetworks {
             }
         }
     };
+    let config = |network: Network| {
+        config(network).map(|c| c.with_pq_floor(crate::ohttp_pq::pq_floor(network)))
+    };
     OhttpNetworks::new(config(Network::Mainnet), config(Network::Testnet)).unwrap_or_else(|error| {
         // For one: both networks carry the same post-quantum relay weights key.
         tracing::warn!(
@@ -189,7 +196,13 @@ pub(crate) fn apply(base: &OhttpNetworks) -> OhttpNetworks {
             reason = %error,
             "OHTTP relay weights version 2 off for both networks"
         );
-        base.clone()
+        let floor_only = |network: Network| {
+            base.get(network)
+                .cloned()
+                .map(|c| c.with_pq_floor(crate::ohttp_pq::pq_floor(network)))
+        };
+        OhttpNetworks::new(floor_only(Network::Mainnet), floor_only(Network::Testnet))
+            .unwrap_or_else(|_| base.clone())
     })
 }
 
