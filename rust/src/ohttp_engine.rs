@@ -35,6 +35,7 @@ pub(crate) fn install_tls_provider() -> slipstream_core::tls::ProcessDefault {
 
 /// Why a version 2 verifier was not handed to the engine. Names the rule, never a value.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub(crate) enum HandOffError {
     /// The verifier is of another network than the one it was to be installed for.
     #[error("OHTTP version 2 settings: the verifier must be of the network it is installed for")]
