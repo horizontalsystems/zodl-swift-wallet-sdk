@@ -3081,28 +3081,6 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         return signedPczts
     }
 
-    /// HS NU8 bridge: see `zcashlc_set_nu8_activation_height`.
-    static func setNU8ActivationHeight(_ height: BlockHeight, networkType: NetworkType) -> Bool {
-        zcashlc_set_nu8_activation_height(networkType.networkId, Int64(height))
-    }
-
-    /// HS NU8 bridge: see `zcashlc_clear_nu8_activation_height`.
-    static func clearNU8ActivationHeight(networkType: NetworkType) -> Bool {
-        zcashlc_clear_nu8_activation_height(networkType.networkId)
-    }
-
-    /// HS NU8 bridge: the NU8 activation height in effect, `nil` when there is none.
-    static func nu8ActivationHeight(networkType: NetworkType) -> BlockHeight? {
-        let height = zcashlc_nu8_activation_height(networkType.networkId)
-        return height >= 0 ? BlockHeight(height) : nil
-    }
-
-    /// HS NU8 bridge: the compiled-in NU8 activation height, `nil` when the build has none.
-    static func defaultNU8ActivationHeight(networkType: NetworkType) -> BlockHeight? {
-        let height = zcashlc_nu8_activation_height_default(networkType.networkId)
-        return height >= 0 ? BlockHeight(height) : nil
-    }
-
     /// The NU6.3 (Ironwood) activation height for `networkType`, or `nil` when NU6.3 is unset for
     /// that network. Stateless (no db access).
     ///

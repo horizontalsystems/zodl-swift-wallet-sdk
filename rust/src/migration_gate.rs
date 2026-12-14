@@ -437,6 +437,10 @@ mod tests {
     fn check_submittable_treats_expiry_zero_as_none() {
         assert_eq!(
             check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu7), h(0), h(9_000_000)),
+            Err(SubmissionRefusal::WrongBranch)
+        );
+        assert_eq!(
+            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu8), h(0), h(9_000_000)),
             Ok(())
         );
     }

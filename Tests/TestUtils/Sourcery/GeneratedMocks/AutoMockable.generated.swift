@@ -1376,14 +1376,6 @@ class LightWalletdInfoMock: LightWalletdInfo {
         get { return underlyingZcashdSubversion }
     }
     var underlyingZcashdSubversion: String!
-    var upgradeName: String {
-        get { return underlyingUpgradeName }
-    }
-    var underlyingUpgradeName: String!
-    var upgradeHeight: UInt64 {
-        get { return underlyingUpgradeHeight }
-    }
-    var underlyingUpgradeHeight: UInt64!
 
 }
 class LoggerMock: Logger {

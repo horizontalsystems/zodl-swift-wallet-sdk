@@ -1777,7 +1777,7 @@ dependencies = [
 [[package]]
 name = "equihash"
 version = "0.3.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -1824,7 +1824,7 @@ dependencies = [
 [[package]]
 name = "f4jumble"
 version = "0.1.2"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "blake2b_simd",
 ]
@@ -3213,7 +3213,7 @@ dependencies = [
 
 [[package]]
 name = "libzcashlc"
-version = "8.2.0-hs.2"
+version = "8.2.0-hs.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4005,7 +4005,7 @@ dependencies = [
 [[package]]
 name = "pczt"
 version = "0.10.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "blake2b_simd",
  "bls12_381",
@@ -8537,7 +8537,7 @@ dependencies = [
 [[package]]
 name = "zcash_address"
 version = "0.14.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "bech32",
  "bs58",
@@ -8550,7 +8550,7 @@ dependencies = [
 [[package]]
 name = "zcash_client_backend"
 version = "0.25.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "ambassador",
  "arti-client",
@@ -8623,7 +8623,7 @@ dependencies = [
 [[package]]
 name = "zcash_client_sqlite"
 version = "0.23.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "ambassador",
  "bip32",
@@ -8675,7 +8675,7 @@ dependencies = [
 [[package]]
 name = "zcash_encoding"
 version = "0.5.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "corez",
  "hex",
@@ -8685,7 +8685,7 @@ dependencies = [
 [[package]]
 name = "zcash_keys"
 version = "0.17.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "bech32",
  "bip32",
@@ -8728,7 +8728,7 @@ dependencies = [
 [[package]]
 name = "zcash_pool_migration"
 version = "0.2.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -8749,7 +8749,7 @@ dependencies = [
 [[package]]
 name = "zcash_primitives"
 version = "0.31.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -8778,7 +8778,7 @@ dependencies = [
 [[package]]
 name = "zcash_proofs"
 version = "0.31.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "bellman",
  "blake2b_simd",
@@ -8801,7 +8801,7 @@ dependencies = [
 [[package]]
 name = "zcash_protocol"
 version = "0.11.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "corez",
  "document-features",
@@ -8842,7 +8842,7 @@ dependencies = [
 [[package]]
 name = "zcash_transparent"
 version = "0.11.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "bip32",
  "bs58",
@@ -9020,7 +9020,7 @@ dependencies = [
 [[package]]
 name = "zip321"
 version = "0.10.0"
-source = "git+https://github.com/horizontalsystems/librustzcash?rev=b10866db33fe2e71687205cf0e4f38dbc99bdf55#b10866db33fe2e71687205cf0e4f38dbc99bdf55"
+source = "git+https://github.com/horizontalsystems/librustzcash?rev=193a8d49d33fd1a80b2fe88431f8dcfec16f934b#193a8d49d33fd1a80b2fe88431f8dcfec16f934b"
 dependencies = [
  "base64",
  "nom",
@@ -9059,7 +9059,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream"
 version = "0.7.0"
-source = "git+https://github.com/horizontalsystems/slipstream?rev=a2b12a072e3309e5281fa0ba7128c8d11ce68563#a2b12a072e3309e5281fa0ba7128c8d11ce68563"
+source = "git+https://github.com/horizontalsystems/slipstream?rev=b60b414831856cf5e201ca8d55a13bdbfd4cbfa2#b60b414831856cf5e201ca8d55a13bdbfd4cbfa2"
 dependencies = [
  "arti-client",
  "bytes",
@@ -9115,7 +9115,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/horizontalsystems/slipstream?rev=a2b12a072e3309e5281fa0ba7128c8d11ce68563#a2b12a072e3309e5281fa0ba7128c8d11ce68563"
+source = "git+https://github.com/horizontalsystems/slipstream?rev=b60b414831856cf5e201ca8d55a13bdbfd4cbfa2#b60b414831856cf5e201ca8d55a13bdbfd4cbfa2"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",

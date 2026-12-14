@@ -123,11 +123,6 @@ fn main() {
             "zcashlc_free_transparent_address_check",
             "zcashlc_schedule_single_use_taddr_check",
             "zcashlc_transparent_address_utxo_start_height",
-            // HS NU8 bridge: the runtime NU8 activation height.
-            "zcashlc_set_nu8_activation_height",
-            "zcashlc_clear_nu8_activation_height",
-            "zcashlc_nu8_activation_height",
-            "zcashlc_nu8_activation_height_default",
         ] {
             assert!(
                 header.contains(symbol),
