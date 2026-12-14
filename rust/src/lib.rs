@@ -3306,11 +3306,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
 
         let payments = TransactionRequest::from_uri(payment_uri_str).map_err(|e| {
             debug!("{CONTEXT}: payment URI did not parse: {e:?}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidPaymentRequest,
-                "the payment URI could not be parsed",
-            )
+            ClassifiedError::from_zip321_error(CONTEXT, &e, "the payment URI could not be parsed")
         })?;
 
         let request = pool_selection::TransferRequest {

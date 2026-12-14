@@ -98,17 +98,13 @@ pub(crate) unsafe fn payment_request(
 
     let payment = Payment::new(to, Some(value), memo, None, None, vec![]).map_err(|e| {
         debug!("{context}: payment could not be constructed: {e}");
-        ClassifiedError::new(
-            context,
-            ErrorKind::InvalidPaymentRequest,
-            "the payment could not be constructed",
-        )
+        ClassifiedError::from_payment_error(context, &e, "the payment could not be constructed")
     })?;
     TransactionRequest::new(vec![payment]).map_err(|e| {
         debug!("{context}: transaction request could not be constructed: {e:?}");
-        ClassifiedError::new(
+        ClassifiedError::from_zip321_error(
             context,
-            ErrorKind::InvalidPaymentRequest,
+            &e,
             "the transaction request could not be constructed",
         )
     })

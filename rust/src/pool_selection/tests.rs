@@ -2,6 +2,7 @@
 //!
 //! The proposals run against `zcash_client_backend`'s synthetic test wallet.
 
+use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::{
     data_api::{
@@ -17,6 +18,7 @@ use zcash_client_sqlite::{
         db::{TestDb, TestDbFactory},
     },
 };
+use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_primitives::{
     block::BlockHash, transaction::fees::transparent::PQ_OUTPUT_DUST_THRESHOLD,
 };
@@ -214,4 +216,94 @@ fn a_transfer_below_the_post_quantum_dust_threshold_is_an_invalid_amount_after_n
 
     propose(&mut st, transfer(recipient, threshold))
         .expect("a post-quantum output of the dust threshold itself is proposed");
+}
+
+// Payment construction
+
+/// The transparent receiver of an account outside the test wallet.
+const OUTSIDE_TRANSPARENT: [u8; 20] = [7; 20];
+
+/// A memo to attach to a payment, in the 512-byte buffer `payment_request` reads.
+const MEMO_BUFFER: [u8; 512] = [0; 512];
+
+/// The encoding of a transparent P2PKH address that belongs to nobody in the test wallet.
+fn transparent_encoding() -> String {
+    Address::Transparent(TransparentAddress::PublicKeyHash(OUTSIDE_TRANSPARENT))
+        .to_zcash_address(&crate::test_networks::nu8_network())
+        .encode()
+}
+
+/// The encoding of a ZIP 320 (TEX) address that belongs to nobody in the test wallet.
+fn tex_encoding() -> String {
+    Address::Tex(OUTSIDE_TRANSPARENT)
+        .to_zcash_address(&crate::test_networks::nu8_network())
+        .encode()
+}
+
+/// The encoding of a revision 2 unified address whose only receiver is a post-quantum P2SH
+/// receiver (ZIP 273).
+fn post_quantum_only_encoding() -> String {
+    unified::Address::try_from_items(
+        unified::Revision::R2,
+        vec![unified::Uitem::Data(unified::Receiver::PqP2sh(
+            unified::PqP2shReceiver::from_parts(unified::PqScheme::BONSAI, [0x5A; 32]),
+        ))],
+    )
+    .expect("a post-quantum P2SH receiver alone is valid at revision 2")
+    .encode(&crate::test_networks::nu8_network().network_type())
+}
+
+/// The encoding of an Orchard-only unified address that belongs to nobody in the test wallet.
+fn orchard_encoding() -> String {
+    let key = orchard::keys::SpendingKey::from_bytes([9; 32]).unwrap();
+    let address =
+        orchard::keys::FullViewingKey::from(&key).address_at(0u32, orchard::keys::Scope::External);
+    let ua = UnifiedAddress::from_receivers(Some(address), None, None, None, None)
+        .expect("an Orchard receiver");
+    Address::from(ua)
+        .to_zcash_address(&crate::test_networks::nu8_network())
+        .encode()
+}
+
+/// A zero payment to a recipient that can be paid only through a transparent output is an invalid
+/// amount, and the error names neither the address nor the payment's index.
+#[test]
+fn a_zero_payment_to_a_transparent_only_recipient_is_an_invalid_amount() {
+    for encoded in [
+        transparent_encoding(),
+        tex_encoding(),
+        post_quantum_only_encoding(),
+    ] {
+        let e = unsafe { payment_request(&encoded, 0, std::ptr::null(), CONTEXT) }
+            .expect_err("a transparent output cannot carry a zero amount");
+
+        assert_eq!(e.kind(), ErrorKind::InvalidAmount, "{encoded}");
+        let rendered = e.to_string();
+        assert_eq!(rendered, format!("{CONTEXT}: {}", e.message()));
+        assert!(!rendered.contains(&encoded), "{rendered}");
+        assert!(!rendered.contains('0'), "{rendered}");
+    }
+}
+
+/// A memo to a post-quantum-only recipient is refused as a memo to a recipient that cannot
+/// receive one.
+#[test]
+fn a_memo_to_a_post_quantum_only_recipient_is_a_transparent_memo() {
+    let encoded = post_quantum_only_encoding();
+
+    let e = unsafe { payment_request(&encoded, 100_000, MEMO_BUFFER.as_ptr(), CONTEXT) }
+        .expect_err("a post-quantum output cannot carry a memo");
+
+    assert_eq!(e.kind(), ErrorKind::TransparentMemo);
+    let rendered = e.to_string();
+    assert_eq!(rendered, format!("{CONTEXT}: {}", e.message()));
+    assert!(!rendered.contains(&encoded), "{rendered}");
+}
+
+/// A zero payment with a memo to a shielded recipient stays allowed: the new classification must
+/// not refuse more than before.
+#[test]
+fn a_zero_payment_with_a_memo_to_an_orchard_recipient_is_allowed() {
+    unsafe { payment_request(&orchard_encoding(), 0, MEMO_BUFFER.as_ptr(), CONTEXT) }
+        .expect("a memo may accompany a zero payment to a shielded recipient");
 }

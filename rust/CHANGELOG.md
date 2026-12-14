@@ -8,6 +8,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A memo to a recipient that is paid only through a transparent output, which includes a unified
+  address whose only receiver is post-quantum transparent, fails with kind `TransparentMemo` in
+  `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri`, where it failed with kind
+  `InvalidPaymentRequest`. A zero amount to such a recipient, or a payment URI that pays one,
+  fails with kind `InvalidAmount`, where it failed with kind `InvalidPaymentRequest`. The messages
+  name no address, amount or payment index.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and

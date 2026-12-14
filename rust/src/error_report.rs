@@ -35,6 +35,10 @@ use zcash_protocol::value::Zatoshis;
 const NO_SUPPORTED_RECEIVERS_MESSAGE: &str =
     "the recipient address exposes no receiver this wallet can pay";
 
+/// The message of a zero amount paid to a transparent output, which names neither the amount nor
+/// the payment.
+const ZERO_TRANSPARENT_OUTPUT_MESSAGE: &str = "a transparent output cannot carry a zero amount";
+
 /// Stable discriminants for the conditions a wallet is expected to render itself rather than
 /// show as an opaque error.
 ///
@@ -211,9 +215,11 @@ impl ClassifiedError {
                 ErrorKind::TransactionTooLarge,
                 "the transaction would spend too many notes to fit in a block",
             ),
-            ProposalError::Zip321(Zip321Error::TransparentMemo(_)) => {
-                Self::transparent_memo(context)
-            }
+            ProposalError::Zip321(e) => Self::from_zip321_error(
+                context,
+                e,
+                "the transaction proposal was rejected as invalid",
+            ),
             // A post-quantum receiver is payable only by a version 7 transaction, and upstream
             // raises this once NU8 is active for a proposal pinned to another version. The wallet
             // never pins one, so no path reaches it today; before NU8 the selector refuses the
@@ -240,6 +246,49 @@ impl ClassifiedError {
             context,
             ErrorKind::NoSupportedReceivers,
             NO_SUPPORTED_RECEIVERS_MESSAGE,
+        )
+    }
+
+    /// Classifies a refusal to construct a payment from `error`: a memo for a recipient that can
+    /// be paid only through a transparent output is [`ErrorKind::TransparentMemo`], a zero amount
+    /// for one is [`ErrorKind::InvalidAmount`], and anything else is
+    /// [`ErrorKind::InvalidPaymentRequest`] with `otherwise` as its message.
+    ///
+    /// A post-quantum-only unified address is such a recipient. No message carries the recipient,
+    /// an amount or a payment's index.
+    pub fn from_payment_error(
+        context: &'static str,
+        error: &PaymentError,
+        otherwise: &'static str,
+    ) -> Self {
+        match error {
+            PaymentError::TransparentMemo => Self::transparent_memo(context),
+            PaymentError::ZeroValuedTransparentOutput => Self::zero_transparent_output(context),
+            _ => Self::new(context, ErrorKind::InvalidPaymentRequest, otherwise),
+        }
+    }
+
+    /// Classifies a refusal of a payment request, as [`Self::from_payment_error`] classifies a
+    /// refusal of one payment. The index of the payment the refusal names is not reported.
+    pub fn from_zip321_error(
+        context: &'static str,
+        error: &Zip321Error,
+        otherwise: &'static str,
+    ) -> Self {
+        match error {
+            Zip321Error::TransparentMemo(_) => Self::transparent_memo(context),
+            Zip321Error::ZeroValuedTransparentOutput(_) => Self::zero_transparent_output(context),
+            _ => Self::new(context, ErrorKind::InvalidPaymentRequest, otherwise),
+        }
+    }
+
+    /// An [`ErrorKind::InvalidAmount`] classification for a zero amount paid to a transparent
+    /// output.
+    fn zero_transparent_output(context: &'static str) -> Self {
+        Self::new(
+            context,
+            ErrorKind::InvalidAmount,
+            ZERO_TRANSPARENT_OUTPUT_MESSAGE,
         )
     }
 
@@ -294,7 +343,11 @@ impl ClassifiedError {
                 required,
             }) => Self::insufficient_funds(context, *available, *required),
             WalletError::Proposal(e) => Self::classify_proposal(context, e),
-            WalletError::Payment(PaymentError::TransparentMemo) => Self::transparent_memo(context),
+            WalletError::Payment(e) => Self::from_payment_error(
+                context,
+                e,
+                "the payment could not be constructed from this request",
+            ),
             other => Self::classify(context, other),
         }
     }

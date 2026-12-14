@@ -4,6 +4,7 @@ use super::*;
 use std::convert::Infallible;
 
 use zcash_client_backend::data_api::error::PcztError;
+use zcash_client_backend::zip321::TransactionRequest;
 use zcash_primitives::transaction::TxVersion;
 
 type TestError = WalletError<Infallible, Infallible, Infallible, Infallible, Infallible, u32>;
@@ -323,4 +324,73 @@ fn every_classification_renders_a_constant_message() {
         let e = ClassifiedError::classify("ctx", case);
         assert_eq!(e.to_string(), format!("ctx: {}", e.message()));
     }
+}
+
+/// Each way `zip321` refuses a payment, from a payment or a payment request, is classified, and
+/// no message names an amount or a payment's index.
+#[test]
+fn payment_refusals_are_classified() {
+    const OTHERWISE: &str = "the payment could not be constructed";
+    let cases = [
+        (
+            ClassifiedError::from_payment_error("t", &PaymentError::TransparentMemo, OTHERWISE),
+            ClassifiedError::from_zip321_error("t", &Zip321Error::TransparentMemo(0), OTHERWISE),
+            ErrorKind::TransparentMemo,
+        ),
+        (
+            ClassifiedError::from_payment_error(
+                "t",
+                &PaymentError::ZeroValuedTransparentOutput,
+                OTHERWISE,
+            ),
+            ClassifiedError::from_zip321_error(
+                "t",
+                &Zip321Error::ZeroValuedTransparentOutput(0),
+                OTHERWISE,
+            ),
+            ErrorKind::InvalidAmount,
+        ),
+        (
+            ClassifiedError::from_payment_error("t", &PaymentError::SproutAddress, OTHERWISE),
+            ClassifiedError::from_zip321_error("t", &Zip321Error::SproutRecipient(0), OTHERWISE),
+            ErrorKind::InvalidPaymentRequest,
+        ),
+    ];
+
+    for (from_payment, from_request, kind) in cases {
+        assert_eq!(from_payment.kind(), kind);
+        assert_eq!(from_request.kind(), kind);
+        assert_eq!(from_payment.message(), from_request.message());
+        assert!(!from_payment.message().contains('0'));
+    }
+    assert_eq!(
+        ClassifiedError::from_payment_error("t", &PaymentError::SproutAddress, OTHERWISE).message(),
+        OTHERWISE
+    );
+    assert_eq!(
+        ClassifiedError::from_payment_error(
+            "t",
+            &PaymentError::ZeroValuedTransparentOutput,
+            OTHERWISE
+        )
+        .message(),
+        ZERO_TRANSPARENT_OUTPUT_MESSAGE
+    );
+}
+
+/// A payment URI that pays zero to a transparent address is an invalid amount.
+#[test]
+fn a_zero_amount_payment_uri_to_a_transparent_address_is_an_invalid_amount() {
+    let address = zcash_keys::address::Address::Transparent(
+        transparent::address::TransparentAddress::PublicKeyHash([7; 20]),
+    )
+    .to_zcash_address(&zcash_protocol::consensus::MainNetwork)
+    .encode();
+    let uri = format!("zcash:{address}?amount=0");
+
+    let e = TransactionRequest::from_uri(&uri).expect_err("a zero transparent output is refused");
+
+    let classified =
+        ClassifiedError::from_zip321_error("t", &e, "the payment URI could not be parsed");
+    assert_eq!(classified.kind(), ErrorKind::InvalidAmount);
 }

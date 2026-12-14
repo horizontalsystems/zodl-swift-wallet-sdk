@@ -211,6 +211,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:)` and
+  `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:)` throw `ZcashError.rustProposalTransparentMemo`
+  for a memo to a recipient that is paid only through a transparent output: a transparent or TEX
+  address, or a unified address whose only receiver is post-quantum. They threw the call's own
+  `rustProposeTransfer` or `rustProposeTransferFromURI` case. A zero amount to such a recipient
+  now reports `RustErrorKind.invalidAmount` in the redacted report of that case, where it reported
+  `.invalidPaymentRequest`. No call-site change is needed unless you match those cases for these
+  failures: handle `rustProposalTransparentMemo` too.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused. Before NU8 a
   payment of more than zero zatoshis to it is refused as one to an address with no receiver the

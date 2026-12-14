@@ -449,8 +449,10 @@ enum ZcashErrorDefinition {
     // sourcery: code="ZRUST0174"
     case rustProposalTransactionTooLarge
     /// The recipient cannot receive a memo.
-    /// Raised while building a send-max proposal with a memo for a transparent or ZIP 320 (TEX)
-    /// recipient. Propose again without the memo.
+    /// Raised by every proposal call (a transfer, a payment URI and a send-max) with a memo for a
+    /// recipient that can be paid only through a transparent output: a transparent or ZIP 320 (TEX)
+    /// address, or a unified address whose only receiver is post-quantum. Propose again without the
+    /// memo.
     // sourcery: code="ZRUST0175"
     case rustProposalTransparentMemo
     /// The recipient address has no receiver this wallet can pay.
