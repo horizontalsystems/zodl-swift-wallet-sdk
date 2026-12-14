@@ -14,9 +14,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LedgerErrorKind` `3` (`AppTooOld`) before anything is sent. An app newer than 3.12.0 gets a
   session under 3.12.0's limits (`DeviceBounds::V3_12_0`), and signs a transaction with the NU8
   branch id and a memo the app has to hash.
-- `zcashlc_ledger_sign_session_new` reports `LimitViolation::HashedMemoUnsupported` as
-  `LedgerErrorKind` `8` (`TransactionNotSignable`), no longer as `3` (`AppTooOld`): every app from
-  the 3.12.0 floor reviews such a memo.
 - `zcashlc_ledger_sign_session_new` refuses, as `TransactionNotSignable`, a transaction whose Orchard
   outputs exceed its Orchard spends under NU6.3 or later.
 - `zcashlc_ledger_sign_session_new` refuses, as `LedgerErrorKind` `8` (`TransactionNotSignable`),

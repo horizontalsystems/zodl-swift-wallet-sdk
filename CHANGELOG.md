@@ -181,8 +181,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
   type stops compiling until the new cases are handled. See MIGRATING.md.
 - `Synchronizer.signPCZTWithLedger` throws `ZcashError.ledgerAppTooOld` only when updating the Zcash
-  app would clear every reason the transaction is refused. That now includes a memo an app before
-  3.9.4 would review as a wrong digest, which was `ledgerTransactionNotSignable`. A transaction also
+  app would clear every reason the transaction is refused. A transaction also
   refused for a reason a newer app keeps, such as a refused user address, throws that reason's error
   instead.
 - The `Synchronizer` protocol requirement is now
@@ -202,9 +201,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Zcash app newer than 3.12.0 is not refused: it is held to the limits of 3.12.0, and signs a
   transaction built after NU8. A memo with a line break or a non-ASCII character, such as an accented
   letter or an emoji, signs on it as on 3.12.0.
-- `Synchronizer.signPCZTWithLedger` reports a memo the connected app cannot review as
-  `ZcashError.ledgerTransactionNotSignable`, not as `ZcashError.ledgerAppTooOld`: no app from 3.12.0
-  refuses one, so updating the app cannot help.
 - `Synchronizer.signPCZTWithLedger` refuses a transaction with a zero-valued shielded output to
   another address, such as a 0 ZEC payment carrying a memo, with
   `ZcashError.ledgerTransactionNotSignable` before anything is sent: the Zcash app from 3.11.1 does
