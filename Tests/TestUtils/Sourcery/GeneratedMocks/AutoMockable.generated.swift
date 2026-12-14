@@ -5983,6 +5983,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
+    }
+
     // MARK: - getSingleUseTransparentAddress
 
     var getSingleUseTransparentAddressAccountUUIDThrowableError: Error?

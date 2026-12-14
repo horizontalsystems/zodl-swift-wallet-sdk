@@ -583,10 +583,9 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
     @_spi(QuantumSafe)
     public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
-        throw ZcashError.quantumSafeNotSupported
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
     }
 
     // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)

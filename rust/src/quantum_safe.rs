@@ -3,13 +3,18 @@
 //! The move is available for an account only when all three hold: the account is derived from the
 //! wallet's seed, the network upgrade that introduces post-quantum transparent addresses (NU8)
 //! is active, and the network is not mainnet. This module computes them from the wallet database
-//! and the network parameters; it neither derives the account's post-quantum address nor builds
-//! the move.
+//! and the network parameters, and [`provision_pq_receivers`] sets up an account's post-quantum
+//! receivers from its seed. Neither derives the account's post-quantum address nor builds the
+//! move.
 
 use std::fmt;
 
 use zcash_client_backend::data_api::{Account, AccountSource, WalletRead};
 use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
+
+mod receivers;
+
+pub(crate) use receivers::{ProvisionOutcome, ProvisionReceiversError, provision_pq_receivers};
 
 #[cfg(test)]
 mod tests;

@@ -46,6 +46,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.
+- `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)`
+  derives an account's post-quantum P2SH receivers from its seed, as ZIP 333 specifies, and stores in the
+  wallet those it lacks, in one write. A second call stores only what is missing, and nothing when nothing
+  is. It returns `true` on success, and `false` with the last error set otherwise; nothing is stored then.
+  The seed is checked against the account's seed fingerprint before anything is derived. It is never
+  logged and never appears in an error message. It never creates a wallet database. Its error report
+  carries kind `AccountNotFound` for an unknown account, and the new `ErrorKind` values
+  `25` (`QuantumSafeAccountNotSeedDerived`) for an account not derived from a seed,
+  `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including one of an invalid
+  length, and `27` (`QuantumSafeDerivationRefused`) when ZIP 333 refuses the derivation, as on mainnet
+  while its constants are provisional. Any other failure, such as a wallet that cannot be read or
+  receivers that cannot be stored, is `Unclassified` with a redacted message.
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
   `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
   minimum fee in zatoshis for a network and a target height, from librustzcash's

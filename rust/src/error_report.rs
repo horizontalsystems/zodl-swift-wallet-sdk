@@ -101,6 +101,15 @@ pub enum ErrorKind {
     /// The account reached its gap limit of single-use addresses: earlier ones must be paid and
     /// confirmed before another can be issued.
     GapLimitReached = 24,
+    /// The account is not derived from a seed (a Ledger, Keystone or view-only account), so no
+    /// seed can derive its post-quantum receivers.
+    QuantumSafeAccountNotSeedDerived = 25,
+    /// The seed given for an account's post-quantum receivers is not the one the account was
+    /// derived from. Nothing was derived.
+    QuantumSafeSeedMismatch = 26,
+    /// ZIP 333 refuses to derive the account's post-quantum keys, as on mainnet while its constants
+    /// are provisional.
+    QuantumSafeDerivationRefused = 27,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.

@@ -1831,6 +1831,27 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns.
+        let success = seed.withBytes { bytes in
+            zcashlc_provision_pq_receivers(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                bytes,
+                UInt(bytes.count)
+            )
+        }
+
+        guard success else {
+            throw quantumSafeReceiversError(
+                for: lastErrorReport(fallback: "`provisionQuantumSafeReceivers` failed with unknown error")
+            )
+        }
+    }
+
+    @DBActor
     func deleteAccount(_ accountUUID: AccountUUID) async throws {
         let success = zcashlc_delete_account(
             dbData.0,
@@ -3329,6 +3350,28 @@ nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashEr
 
     default:
         return ZcashError.rustGetSingleUseTransparentAddress(report.message)
+    }
+}
+
+/// Maps a failed `provisionQuantumSafeReceivers` to the `ZcashError` the wallet should act on: an unknown account, an
+/// account not derived from a seed, a seed that is not the account's and a derivation ZIP 333 refuses are each their own
+/// case, and anything else is `rustProvisionQuantumSafeReceivers` with the redacted message.
+nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound
+
+    case .quantumSafeAccountNotSeedDerived:
+        return ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount
+
+    case .quantumSafeSeedMismatch:
+        return ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch
+
+    case .quantumSafeDerivationRefused:
+        return ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused
+
+    default:
+        return ZcashError.rustProvisionQuantumSafeReceivers(report.message)
     }
 }
 

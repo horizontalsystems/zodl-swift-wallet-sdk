@@ -41,9 +41,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
   `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address and the move currently
-  report not supported, as do the move fee and the provisioning of post-quantum receivers, because
-  librustzcash cannot yet give an account's post-quantum address, price or build the move, or store
-  post-quantum receivers. Movable funds and the conditions work now:
+  report not supported, as does the move fee, because librustzcash cannot yet give an account's post-quantum
+  address, or price or build the move. Movable funds, the conditions and the provisioning of post-quantum
+  receivers work now:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`),
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
@@ -90,11 +90,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `quantumSafeMoveFee(accountUUID:sources:)` returns the fee `proposeQuantumSafeMove(accountUUID:sources:)`
     would charge for the same sources and amounts, as its coin selection would choose them, including
     amounts below that fee; the fee can differ between amounts from the same source.
-    `provisionQuantumSafeReceivers(accountUUID:seed:)` stores the account's post-quantum receivers from
-    its seed (`seed: WalletSeed`), which `quantumSafeAddress(accountUUID:)` then reads from the wallet. Both have
-    Closure and Combine variants and throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until librustzcash supports them.
-    The Closure form of `provisionQuantumSafeReceivers` is `completion: @escaping (Error?) -> Void`, and its Combine
-    form returns `CompletablePublisher<Error>`, as `start(retry:)` does.
+    It has Closure and Combine variants and throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until
+    librustzcash supports it.
+  - `provisionQuantumSafeReceivers(accountUUID:seed:)` derives the account's post-quantum receivers from its seed
+    (`seed: WalletSeed`), as ZIP 333 specifies, and stores those the wallet does not have yet;
+    `quantumSafeAddress(accountUUID:)` then reads them from the wallet. Call it before the first
+    `quantumSafeAddress(accountUUID:)`, and again whenever that call reports that the account's receivers are not
+    set up. A repeated call stores only what is missing, and nothing when nothing is. The seed must be the one the
+    account was derived from: it is checked against the account before anything is derived, and it is never logged
+    or put in an error. It throws `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for
+    an account the wallet does not know, `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an
+    account not derived from a seed (Ledger, Keystone, view-only), `rustProvisionQuantumSafeReceiversSeedMismatch`
+    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where ZIP 333
+    refuses the derivation, as on mainnet while its constants are provisional, and
+    `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), with a redacted message, when the wallet cannot be read
+    or the receivers cannot be stored. Nothing is stored when it throws. It has Closure and Combine variants: the
+    Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
+    `CompletablePublisher<Error>`, as `start(retry:)` does.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw
@@ -405,7 +417,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that labels any of these heights as NU7 must name the height, or the network upgrade, instead.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
   `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`), `rustQuantumSafeConditions`
-  (`ZRUST0181`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
+  (`ZRUST0181`), `quantumSafeNotSupported` (`ZQSAFE0001`), and the errors of
+  `provisionQuantumSafeReceivers(accountUUID:seed:)` (SPI group `QuantumSafe`):
+  `rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`),
+  `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`),
+  `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`),
+  `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) and
+  `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`). An exhaustive `switch` over either type
   stops compiling until they are handled. See `MIGRATING.md`.
 - `getSingleUseTransparentAddress(accountUUID:)` throws the new
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) when the account has
@@ -415,8 +433,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frees its place only once its payment has 100 confirmations. Tell the user to wait for earlier
   deposits to confirm, then try again. Every other failure still throws
   `rustGetSingleUseTransparentAddress(_:)`, whose payload is now the redacted message of the failure.
-- `RustErrorKind` gains `.gapLimitReached` (24). An exhaustive `switch` over it stops compiling until
-  the new case is handled; see `MIGRATING.md`.
+- `RustErrorKind` gains `.gapLimitReached` (24), `.quantumSafeAccountNotSeedDerived` (25),
+  `.quantumSafeSeedMismatch` (26) and `.quantumSafeDerivationRefused` (27). An exhaustive `switch` over it
+  stops compiling until the new cases are handled; see `MIGRATING.md`.
 
 ## Fixed
 

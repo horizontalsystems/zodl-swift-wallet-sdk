@@ -231,6 +231,16 @@ public enum ZcashErrorCode: String {
     case rustProposalUnsupportedAddress = "ZRUST0176"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
     case rustQuantumSafeConditions = "ZRUST0181"
+    /// The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers.
+    case rustProvisionQuantumSafeReceiversAccountNotFound = "ZRUST0182"
+    /// The account is not derived from a seed, so no seed can derive its post-quantum receivers.
+    case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
+    /// The seed is not the one the account was derived from.
+    case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
+    /// Post-quantum key derivation is refused for the account on this network.
+    case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
+    /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
+    case rustProvisionQuantumSafeReceivers = "ZRUST0186"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get

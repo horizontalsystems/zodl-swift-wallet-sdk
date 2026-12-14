@@ -742,6 +742,84 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
     unwrap_exc_or_null(res)
 }
 
+/// Sets up the account's post-quantum P2SH receivers from its seed, as specified in ZIP 333: derives
+/// each receiver the wallet lacks and stores it, so that the wallet can issue the account's
+/// post-quantum addresses. Call it before asking for the account's post-quantum address, and again
+/// whenever that call reports that the receivers are not set up. A second call stores only what is
+/// missing, and nothing when nothing is.
+///
+/// `seed` must be the seed the account was derived from; it is checked against the account before
+/// anything is derived, and it never enters an error message or a log line.
+///
+/// Returns `true` on success. Returns `false` on failure, with the error report's kind set to:
+/// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
+/// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] for an account not derived from a seed (a
+///   Ledger, Keystone or view-only account);
+/// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
+///   nothing was derived;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when ZIP 333 refuses the derivation, as on mainnet
+///   while its constants are provisional;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or the receivers cannot be stored.
+///
+/// The wallet database is never created by this call: a missing one is refused.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `seed` must be non-null and valid for reads for `seed_len` bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `seed` must not be mutated for the duration of the function call.
+/// - The total size `seed_len` must be no larger than `isize::MAX`. See the safety documentation
+///   of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    seed: *const u8,
+    seed_len: usize,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let seed = Secret::new((unsafe { slice::from_raw_parts(seed, seed_len) }).to_vec());
+        // `wallet_db` opens read-write, which creates a missing database file. Setup that was still
+        // waiting for the database when a wipe deleted it must not leave an empty one behind.
+        let db_path = Path::new(OsStr::from_bytes(unsafe {
+            slice::from_raw_parts(db_data, db_data_len)
+        }));
+        require_wallet_db(db_path, "provisioning post-quantum receivers")?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        match quantum_safe::provision_pq_receivers(&mut db_data, &network, account_uuid, seed)
+            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?
+        {
+            quantum_safe::ProvisionOutcome::NothingMissing => {
+                debug!("provision_pq_receivers: the wallet lacks no post-quantum receiver");
+            }
+            quantum_safe::ProvisionOutcome::Stored(stored) => {
+                debug!(
+                    "provision_pq_receivers: stored post-quantum receivers at key indices {}..={}",
+                    stored.indices().start().to_u32(),
+                    stored.indices().end().to_u32()
+                );
+            }
+        }
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
 /// Adds the next available account-level spend authority, given the current set of [ZIP 316]
 /// account identifiers known, to the wallet database.
 ///
