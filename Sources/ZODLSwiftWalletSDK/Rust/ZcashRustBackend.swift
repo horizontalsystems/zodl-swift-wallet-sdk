@@ -1908,8 +1908,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
 
         guard let singleUseTaddrPtr else {
-            throw ZcashError.rustGetSingleUseTransparentAddress(
-                lastErrorMessage(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
+            throw singleUseAddressError(
+                for: lastErrorReport(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
             )
         }
 
@@ -1919,6 +1919,28 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             address: String(cString: singleUseTaddrPtr.pointee.address),
             gapPosition: singleUseTaddrPtr.pointee.gap_position,
             gapLimit: singleUseTaddrPtr.pointee.gap_limit
+        )
+    }
+
+    @DBActor
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        let conditionsPtr = zcashlc_quantum_safe_conditions(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id
+        )
+
+        guard let conditionsPtr else {
+            throw ZcashError.rustQuantumSafeConditions(lastErrorMessage(fallback: "`quantumSafeConditions` failed with unknown error"))
+        }
+
+        defer { zcashlc_free_quantum_safe_conditions(conditionsPtr) }
+
+        return QuantumSafeConditions(
+            isSeedAccount: conditionsPtr.pointee.is_seed_account,
+            isUpgradeActive: conditionsPtr.pointee.is_upgrade_active,
+            isNetworkSupported: conditionsPtr.pointee.is_network_supported
         )
     }
 
@@ -3408,6 +3430,19 @@ nonisolated func proposalError(
 
     default:
         return wrap(report)
+    }
+}
+
+/// Maps a failed single-use address reservation to the `ZcashError` the wallet should act on: a
+/// reached gap limit is its own case, and anything else is `rustGetSingleUseTransparentAddress`
+/// with the redacted message.
+nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .gapLimitReached:
+        return ZcashError.rustGetSingleUseTransparentAddressGapLimitReached
+
+    default:
+        return ZcashError.rustGetSingleUseTransparentAddress(report.message)
     }
 }
 

@@ -598,14 +598,20 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
 
     @_spi(QuantumSafe)
     public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
-        .notSupported
+        // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
+        QuantumSafeGate.availability(
+            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID),
+            isMoveBuildable: QuantumSafeGate.isMoveBuildable
+        )
     }
 
+    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
         throw ZcashError.quantumSafeNotSupported
     }
 
+    // UPSTREAM(lrz): post-quantum balance apart from transparent (COR-3361)
     @_spi(QuantumSafe)
     public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
         throw ZcashError.quantumSafeNotSupported
@@ -613,9 +619,25 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
 
     @_spi(QuantumSafe)
     public func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
-        throw ZcashError.quantumSafeNotSupported
+        // A failed read, such as an account the wallet does not know, propagates: this call throws, and
+        // reporting it as "not supported" would hide the failure behind the answer for an account, network
+        // or chain state in which no move can happen.
+        let conditions = try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+        guard conditions.allHold else {
+            throw ZcashError.quantumSafeNotSupported
+        }
+        let balances = try await getAccountsBalances()
+        // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
+        // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
+        // the balance, which the stale-tip mask zeroes, because this read is not masked.
+        let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
+        // UPSTREAM(lrz): the fee of a move for a selection, without a proposal (COR-3362 item 4)
+        // Nothing is left out here: a source whose move would deliver no more than the smallest output
+        // needs the fee of that move, which librustzcash cannot give without building the proposal.
+        return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
     }
 
+    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
@@ -624,6 +646,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
+    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,

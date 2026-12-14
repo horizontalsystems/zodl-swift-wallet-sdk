@@ -6060,6 +6060,30 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         await fixWitnessesClosure!()
     }
 
+    // MARK: - quantumSafeConditions
+
+    var quantumSafeConditionsAccountUUIDThrowableError: Error?
+    var quantumSafeConditionsAccountUUIDCallsCount = 0
+    var quantumSafeConditionsAccountUUIDCalled: Bool {
+        return quantumSafeConditionsAccountUUIDCallsCount > 0
+    }
+    var quantumSafeConditionsAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeConditionsAccountUUIDReturnValue: QuantumSafeConditions!
+    var quantumSafeConditionsAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeConditions)?
+
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        if let error = quantumSafeConditionsAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeConditionsAccountUUIDCallsCount += 1
+        quantumSafeConditionsAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeConditionsAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeConditionsAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - getSingleUseTransparentAddress
 
     var getSingleUseTransparentAddressAccountUUIDThrowableError: Error?

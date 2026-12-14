@@ -28,8 +28,8 @@ sapling = { package = "sapling-crypto", version = "=0.10.0-pre.0", default-featu
 # The scalar types in the Sapling prover traits, named by `rust/src/sapling_prover.rs`.
 bls12_381 = "0.9"
 jubjub = "0.11"
-transparent = { package = "zcash_transparent", version = "=0.13.0-pre.0", default-features = false }
-zcash_address = { version = "=0.15.0-pre.0" }
+transparent = { package = "zcash_transparent", version = "=0.13.0-pre.1", default-features = false }
+zcash_address = { version = "=0.15.0-pre.1" }
 zcash_client_backend = { version = "0.25", features = [
   "lightwalletd-tonic-tls-webpki-roots",
   "orchard",
@@ -40,7 +40,7 @@ zcash_client_backend = { version = "0.25", features = [
 ] }
 zcash_client_sqlite = { version = "0.23", features = ["orchard", "transparent-inputs", "unstable", "serde"] }
 zcash_note_encryption = "0.5.1"
-zcash_primitives = "=0.32.0-pre.0"
+zcash_primitives = "=0.32.0-pre.1"
 zcash_proofs = "=0.32.0-pre.0"
 zcash_protocol = { version = "=0.12.0-pre.1", features = ["local-consensus"] }
 zcash_pool_migration = { version = "0.2", features = ["wallet"] }
@@ -68,14 +68,10 @@ ur-registry = { git = "https://github.com/KeystoneHQ/keystone-sdk-rust", rev = "
 #
 # The sans-I/O APDU engine for the Ledger Zcash app: pairing commands, BLE framing and the PCZT
 # signing session. Default features only (`std`); the USB HID and speculos transports stay off,
-# since the platform layer moves the bytes. Pinned by commit to the public zodl-inc/pczt-ledger
-# repository: Zcash app 3.12.0 (the 3.11.x output extensions plus the NU8 consensus branch id) is
-# not in a published release yet, and this revision is built against the librustzcash revision
-# pinned in `[patch.crates-io]` below, so the Ledger engine shares its librustzcash types.
-# `e451875` is on the side branch `feature/firmware-3.12.0-lrz-5cb957b` (`74bed96` plus the
-# zero-valued output refusal, built against librustzcash `5cb957bc`); move to the merged head of
-# zodl-inc/pczt-ledger#34 once the patch is on librustzcash `e7a3eb01`.
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "e45187510257eac541ad538fa102476c4391ef2b" }
+# since the platform layer moves the bytes. Published from the public zodl-inc/pczt-ledger
+# repository; `[patch.crates-io]` below replaces the release with a revision that knows Zcash app
+# 3.12.0.
+pczt_ledger = "=0.1.0-pre.0"
 
 # Payment URI parsing (Bitcoin/Litecoin, EIP-681, Solana Pay).
 # TODO: temporary git-rev pin -- switch to a published crates.io release once payment_uri ships
@@ -153,7 +149,7 @@ zcash_voting = { version = "5.3.0", default-features = false, features = ["lrz"]
 zeroize = "1"
 
 # Used by the pool-migration engine as well as by voting.
-zcash_keys = { version = "=0.18.0-pre.0", features = ["orchard"] }
+zcash_keys = { version = "=0.18.0-pre.1", features = ["orchard"] }
 incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
@@ -285,48 +281,55 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Unreleased librustzcash: the crates come from zcash/librustzcash `main` at 5cb957bc rather than
+# Unreleased librustzcash: the crates come from zcash/librustzcash `main` at e7a3eb01 rather than
 # a release, because none of the following is released yet: the Arti 0.44 move (#3507), the Arti
 # that zodl-slipstream uses (Arti 0.43's guard sampler returns no guards while the Tor consensus
 # omits its bandwidth-weights line, so Tor never builds a circuit); NU8, with its rules that move no
 # value into the Sapling pool (ZIP 219); the post-quantum P2SH receivers in unified addresses
 # (ZIP 273); the orchard 0.17.0-pre.0 and sapling-crypto 0.10.0-pre.0 generation that
 # zodl-slipstream and pczt_ledger are built against; and the `SpendPolicy` API the pool-selection
-# proposals use. Every librustzcash crate in the graph is pinned to the same revision, because they
+# proposals use. That revision also carries the fallible PCZT role constructors, the
+# `TransactionExpiry` argument of ephemeral-address reservation and the post-quantum receiver
+# rules in proposals and PCZTs. Every librustzcash crate in the graph is pinned to the same revision, because they
 # depend on each other by path. Remove this section once a librustzcash release carries all of
 # these.
-equihash = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-pczt = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_client_sqlite = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
-zip321 = { git = "https://github.com/zcash/librustzcash", rev = "5cb957bc6fef32b598d94a0736d990c6788935c6" }
+equihash = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+f4jumble = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+pczt = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_client_sqlite = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_pool_migration = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
+zip321 = { git = "https://github.com/zcash/librustzcash", rev = "e7a3eb012edcce3368ea7e6970ae9751a641ec44" }
 
-# Slipstream names the librustzcash types in its API, so it has to be built against the same
-# librustzcash revision as everything above; the crates.io release (zodl-slipstream 0.8.0) is not.
-# The revision below is the head of slipstream-internal's `feature/nu8` branch. Remove it with the
-# librustzcash pins, once a release builds against a librustzcash release. The Ledger engine, which
-# has the same need, is a git dependency above.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "a50e29b937a3a64b708bbd2fd148cca49f02fc51" }
+# Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
+# built against the same librustzcash revision as everything above; the crates.io releases
+# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The Slipstream revision is the head of
+# slipstream-internal's `feature/nu8` branch, built against librustzcash e7a3eb01. The Ledger
+# revision is the head of zodl-inc/pczt-ledger#34, not merged yet: pczt-ledger's `feature/nu8`
+# plus Zcash app 3.12.0 support and the refusal of a zero-valued output the app does not show,
+# built against the same librustzcash revision. Move it to the merged commit once #34 lands. Remove
+# these with the librustzcash pins, once releases of both build against a librustzcash release.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "288a2d2ee96d2fa7a256ea9e328f2b36f2d5ed94" }
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "e23057d34e29bbb02d44c9ac2d143086f066e2cb" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
 # releases (zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
 # zakura-wallet-lib 0.1.0-rc9.6) take the stable librustzcash generation, orchard 0.16 among
 # it, which cannot share a build with the pins above. These revisions move their `lrz` backend
-# to this generation with no version change. Remove them with the librustzcash pins, once
+# to this generation with no version change; they are the heads of open pull requests, so move
+# them to the merged revisions once those land. Remove them with the librustzcash pins, once
 # releases of the voting stack build against a librustzcash release.
-zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "8bc941e43d65bb2bdc9e3f836200d1e36a4f9ca1" }
-voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "60cafc3137db6a2fa527aa1e491cdc27c37ac15d" }
-voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "60cafc3137db6a2fa527aa1e491cdc27c37ac15d" }
-zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "0d3b0c4544ccf7b05cdd0ead48082b490e88ab6f" }
+zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "bee69b7ab7ab4a55934fe7c965363b58c2f14341" }
+voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "37095fe6cbddab8c852fba11551e635c4eeab21e" }
+voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "37095fe6cbddab8c852fba11551e635c4eeab21e" }
+zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "6db36418d1043cfac1538d7675647ca29099df55" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

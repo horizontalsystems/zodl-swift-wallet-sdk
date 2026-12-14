@@ -22,11 +22,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
   and before `OutputNotReviewable`, so an unreviewable output beside it never turns it into
   `AppTooOld` or `OutputNotReviewable`.
-- The `pczt_ledger` engine is pinned to `e451875`, on the side branch
-  `feature/firmware-3.12.0-lrz-5cb957b`: `74bed96`, which knows Zcash app 3.12.0, plus the
-  zero-valued output refusal, built against this library's librustzcash `5cb957bc`. The pin moves to
-  the merged head of zodl-inc/pczt-ledger#34 once this library is on librustzcash `e7a3eb01`.
-
+- The `pczt_ledger` engine is pinned to `e23057d`, the head of zodl-inc/pczt-ledger#34, which is not
+  merged yet: pczt-ledger's `feature/nu8` plus Zcash app 3.12.0 support and the zero-valued output
+  refusal, built against librustzcash `e7a3eb01`. The pin moves to the merged commit once #34 lands.
+- A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
+  is proposed as a version 7 transaction once NU8 is active, where it was refused, by
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools`,
+  `zcashlc_propose_transfer_from_uri`, `zcashlc_propose_transparent_transfer`,
+  `zcashlc_propose_send_max_transfer` with `orchard_only` false, and
+  `zcashlc_propose_send_max_from_pools`. Before NU8 each of them fails for such an address with
+  kind `NoSupportedReceivers`, as for any unified address with no receiver the wallet can pay;
+  `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` failed with kind
+  `NoteSelectionFailed`. Once NU8 is active, each fails with kind `InvalidAmount` for an amount
+  below the smallest a post-quantum output may carry.
+  `zcashlc_create_pczt_from_proposal` fails with kind `NoSupportedReceivers` for a proposal that
+  pays such an address, since a PCZT cannot carry the output; every other failure keeps its
+  message and has no kind.
 - `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
   through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
   `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and
@@ -38,9 +49,21 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
   first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
   current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+- The `FfiLedgerError` of a Ledger signing session (`zcashlc_ledger_take_last_error`) has kind
+  `InvalidInput` and the message "the PCZT is invalid" when the PCZT fails validation while the
+  session plans, shapes or applies it. It had kind `TransactionNotSignable` or `MalformedReply`.
 
 ### Added
 
+- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
+  conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
+  (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
+  wallet has no such account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and
+  is never active for a wallet that has not scanned. Free the result with
+  `zcashlc_free_quantum_safe_conditions`.
+- `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
+  the account reached its gap limit of single-use addresses. The call returns null as before; other
+  failures keep their kind. An unknown kind value still reads as `Unclassified`.
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
   `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
   minimum fee in zatoshis for a network and a target height, from librustzcash's
@@ -1277,10 +1300,21 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `5cb957bc` (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash `main` at `e7a3eb01` (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
   `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
   0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision. The header is unchanged.
+  Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs two
+  new schema upgrades the first time.
+- A PCZT that decodes but fails validation (for example, two transparent inputs spending one outpoint)
+  is refused when it is read. `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
+  `zcashlc_extract_and_store_from_pczt`, `zcashlc_pczt_txid`,
+  `zcashlc_migration_keystone_build_sign_batch_qr_parts` and
+  `zcashlc_migration_keystone_apply_batch_signatures` fail with an error message that says the PCZT
+  is invalid, the message they give for bytes they cannot read, and
+  `zcashlc_pczt_requires_sapling_proofs` returns `false`, as it does for such bytes.
+  `zcashlc_ledger_sign_session_new` fails with kind `InvalidInput` and the message "the PCZT is
+  invalid"; bytes that do not decode as a PCZT still fail it with "the PCZT could not be parsed".
 - Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
   3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
   it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold
@@ -1336,8 +1370,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_propose_transparent_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
   zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
   `0x04`) as a zero-valued transparent output, with kind `InvalidPaymentRequest`, where they failed
-  with kind `NoteSelectionFailed`. A payment of any other amount through these functions still
-  fails with kind `NoteSelectionFailed`.
+  with kind `NoteSelectionFailed`. A payment of any other amount through these functions fails
+  with kind `NoSupportedReceivers` before NU8, where it failed with kind `NoteSelectionFailed`, and
+  is proposed as a version 7 transaction once NU8 is active.
 - From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
   `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
   than its Sapling spends (ZIP 219). Testnet activates NU8 at height 4,726,000, so this applies on

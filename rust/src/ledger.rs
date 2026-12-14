@@ -43,6 +43,7 @@ use ffi_helpers::panic::catch_panic;
 use pczt::{Pczt, roles::updater::Updater};
 use pczt_ledger::{
     apdu::{Deadline, StatusWord},
+    apply::ApplyError,
     framing::{self, BleFrameSize, Deframer, FramingError},
     limits::{DeviceBounds, DeviceCaps, LimitViolation, MIN_VERSION_NU8},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
@@ -51,7 +52,7 @@ use pczt_ledger::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
         Stage, UserAction,
     },
-    shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, TRANSPARENT_INTERNAL_SCOPE},
+    shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, ShapeError, TRANSPARENT_INTERNAL_SCOPE},
     viewing::{AccountViewingKeys, OtherAccount, TransparentAccountKey},
 };
 use tracing::debug;
@@ -298,11 +299,30 @@ fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
     }
 }
 
+/// The message for a PCZT that librustzcash's validation refuses.
+const INVALID_PCZT: &str = "the PCZT is invalid";
+
+/// The message for bytes that do not decode as a PCZT at all.
+const UNPARSED_PCZT: &str = "the PCZT could not be parsed";
+
 /// Classifies a signing-session failure. `is_restartable` is the session's own verdict.
 fn session_error(e: &SessionError, is_restartable: bool) -> LedgerError {
     use LedgerErrorKind::*;
     let error = match e {
-        SessionError::Parse(_) => LedgerError::invalid_input("the PCZT could not be parsed"),
+        SessionError::Parse(_) => LedgerError::invalid_input(UNPARSED_PCZT),
+        // The PCZT itself is what librustzcash refuses, so no other verdict applies. The crate's
+        // rendering is not used: the PCZT's contents are not for an error message.
+        SessionError::Validation(violations)
+            if violations
+                .iter()
+                .any(|v| matches!(v, LedgerViolation::Plan(PlanError::InvalidPczt(_)))) =>
+        {
+            LedgerError::invalid_input(INVALID_PCZT)
+        }
+        SessionError::Shape(ShapeError::InvalidPczt(_))
+        | SessionError::Apply(ApplyError::InvalidPczt(_)) => {
+            LedgerError::invalid_input(INVALID_PCZT)
+        }
         SessionError::Validation(violations) => {
             LedgerError::new(validation_kind(violations), e.to_string())
         }
@@ -1429,7 +1449,10 @@ fn stamp_transparent_input_derivations(
     }
 
     let mut bare = BTreeSet::new();
+    // The crate's rendering is not used, as in `session_error`: the PCZT's contents are not for an
+    // error message.
     let updater = Updater::new(pczt)
+        .map_err(|_| LedgerError::invalid_input(INVALID_PCZT))?
         .update_transparent_with(|updater| {
             for (index, input) in updater.bundle().inputs().iter().enumerate() {
                 if input.bip32_derivation().is_empty() {
@@ -1687,8 +1710,13 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             other_accounts(account_uuid, zip32_account, &siblings, &sibling_lookup)?;
 
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
-        let pczt = Pczt::parse(pczt_bytes)
-            .map_err(|_| LedgerError::invalid_input("the PCZT could not be parsed"))?;
+        // A PCZT that decodes but fails librustzcash's validation is invalid; any other failure
+        // means the bytes are not a PCZT this build can read. Neither message renders the error,
+        // as in `session_error`.
+        let pczt = Pczt::parse(pczt_bytes).map_err(|e| match e {
+            pczt::ParseError::InvalidPczt(_) => LedgerError::invalid_input(INVALID_PCZT),
+            _ => LedgerError::invalid_input(UNPARSED_PCZT),
+        })?;
 
         let inputs = SessionInputs {
             network,

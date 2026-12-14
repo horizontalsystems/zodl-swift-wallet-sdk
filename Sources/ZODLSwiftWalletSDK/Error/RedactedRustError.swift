@@ -14,6 +14,8 @@ public enum RustErrorKind: UInt32, Equatable {
     case unclassified = 0
     case scanRequired = 1
     case insufficientFunds = 2
+    /// The requested amount is negative or out of the representable range, or is below the
+    /// smallest amount a post-quantum output may carry.
     case invalidAmount = 3
     case invalidRecipient = 4
     case invalidMemo = 5
@@ -37,6 +39,8 @@ public enum RustErrorKind: UInt32, Equatable {
     case anchorNotFound = 21
     case transactionTooLarge = 22
     case transparentMemo = 23
+    /// The account reached its gap limit of single-use addresses.
+    case gapLimitReached = 24
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

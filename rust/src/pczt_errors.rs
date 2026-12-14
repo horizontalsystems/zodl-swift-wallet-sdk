@@ -1,0 +1,95 @@
+//! Typed errors for the FFI entry points that take or create a PCZT.
+
+use std::fmt;
+
+use pczt::ValidationError;
+use tracing::debug;
+use zcash_client_backend::data_api::error::{Error as WalletError, PcztError};
+
+use crate::error_report::ClassifiedError;
+
+#[cfg(test)]
+mod tests;
+
+/// The `context` a classified PCZT creation failure is reported under.
+const CREATE_PCZT_CONTEXT: &str = "create_pczt_from_proposal";
+
+/// A PCZT that librustzcash refused when a role took it, because it is not internally
+/// consistent (two inputs that spend the same coin, for example).
+#[derive(Debug)]
+pub(crate) struct InvalidPcztError(ValidationError);
+
+impl From<ValidationError> for InvalidPcztError {
+    fn from(error: ValidationError) -> Self {
+        InvalidPcztError(error)
+    }
+}
+
+impl fmt::Display for InvalidPcztError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the PCZT is invalid: {:?}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidPcztError {}
+
+/// Why `zcashlc_create_pczt_from_proposal` could not create a PCZT from a proposal.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum PcztCreationError<E> {
+    /// The proposal pays a post-quantum receiver, which a PCZT cannot carry yet. It is
+    /// classified, because a wallet can act on it: pay without a PCZT, or not at all.
+    PqReceiverNotSupported(ClassifiedError),
+    /// Any other failure of `create_pczt_from_proposal`.
+    Wallet(E),
+}
+
+impl<E> PcztCreationError<E>
+where
+    E: fmt::Debug + fmt::Display + Send + Sync + 'static,
+{
+    /// The error `zcashlc_create_pczt_from_proposal` reports: the post-quantum refusal as its
+    /// [`ClassifiedError`], and every other failure unclassified, with its message.
+    pub(crate) fn into_ffi_error(self) -> anyhow::Error {
+        match self {
+            PcztCreationError::PqReceiverNotSupported(classified) => {
+                anyhow::Error::from(classified)
+            }
+            other => anyhow::Error::from(other),
+        }
+    }
+}
+
+impl<E: fmt::Display> fmt::Display for PcztCreationError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PcztCreationError::PqReceiverNotSupported(classified) => write!(f, "{classified}"),
+            PcztCreationError::Wallet(e) => {
+                write!(f, "Error creating PCZT from single-step proposal: {e}")
+            }
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for PcztCreationError<E> {}
+
+/// The [`PcztCreationError`] for `e`, which `create_pczt_from_proposal` returned.
+///
+/// Only the refusal of a payment to a post-quantum receiver is classified. Every other failure
+/// keeps its message.
+pub(crate) fn pczt_creation_error<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
+    e: WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,
+) -> PcztCreationError<WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>>
+where
+    WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>: fmt::Display,
+{
+    // UPSTREAM(lrz): PCZT support for post-quantum receivers
+    if matches!(e, WalletError::Pczt(PcztError::PqReceiverNotSupported)) {
+        debug!("{CREATE_PCZT_CONTEXT} failed: {e}");
+        return PcztCreationError::PqReceiverNotSupported(ClassifiedError::classify(
+            CREATE_PCZT_CONTEXT,
+            &e,
+        ));
+    }
+    PcztCreationError::Wallet(e)
+}

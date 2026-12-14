@@ -607,6 +607,10 @@ protocol ZcashRustBackendWelding {
     /// This function is supposed to be called occasionaly. It's handled by the SDK Synchronizer and called only once per version.
     func fixWitnesses() async
 
+    /// The conditions for Move to Quantum Safe to be available for the account.
+    /// Throws when the wallet has no such account or cannot be read.
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
+
     /// Get an ephemeral single use transparent address
     func getSingleUseTransparentAddress(accountUUID: AccountUUID) async throws -> SingleUseTransparentAddress
 

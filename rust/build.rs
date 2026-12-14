@@ -31,6 +31,7 @@ fn main() {
         .with_crate(crate_dir)
         .with_language(cbindgen::Language::C)
         .rename_item("Account", "FfiAccount")
+        .rename_item("QuantumSafeConditions", "FfiQuantumSafeConditions")
         .rename_item("Uuid", "FfiUuid")
         .rename_item("Accounts", "FfiAccounts")
         .rename_item("BinaryKey", "FFIBinaryKey")
