@@ -1280,15 +1280,16 @@ public enum ZcashError: Equatable, Error {
     /// reconnecting would only displace whichever connection replaced this one in turn.
     /// ZLEDG0024
     case ledgerTransportReplaced
-    /// An output records an address as the one the user entered, and that address is not a Zcash address on the
+    /// An output's recorded user address does not contain the receiver it pays.
+    /// The output records an address as the one the user entered, and that address is not a Zcash address on the
     /// transaction's network or does not contain the receiver the output pays. Nothing was sent to the device.
     /// Not restartable: the transaction itself must be rebuilt.
     /// - `reason` names the output and the rule; it carries no address.
     /// ZLEDG0025
     case ledgerUserAddressRefused(_ reason: String)
-    /// An output of the transaction cannot be reviewed on the connected Zcash app version, for example one that pays
-    /// another account of the device in a way only a newer app can show. Nothing was sent to the device. Updating the
-    /// Zcash app on the device may let the transaction be signed.
+    /// An output of the transaction cannot be reviewed on the connected Zcash app version.
+    /// For example, an output that pays another account of the device in a way only a newer app can show. Nothing was
+    /// sent to the device. Updating the Zcash app on the device may let the transaction be signed.
     /// - `reason` names the output and the rule; it carries no address, key or amount.
     /// ZLEDG0026
     case ledgerOutputNotReviewable(_ reason: String)
@@ -1639,8 +1640,8 @@ public enum ZcashError: Equatable, Error {
         case .ledgerAppNotInstalled: return "The Zcash app is not installed on the Ledger."
         case .ledgerAppOpenRejected: return "The user declined opening the Zcash app."
         case .ledgerTransportReplaced: return "A later connection to the same Ledger device replaced this one before it was done being used."
-        case .ledgerUserAddressRefused: return "An output records an address as the one the user entered, and that address is not a Zcash address on the"
-        case .ledgerOutputNotReviewable: return "An output of the transaction cannot be reviewed on the connected Zcash app version, for example one that pays"
+        case .ledgerUserAddressRefused: return "An output's recorded user address does not contain the receiver it pays."
+        case .ledgerOutputNotReviewable: return "An output of the transaction cannot be reviewed on the connected Zcash app version."
         }
     }
 
