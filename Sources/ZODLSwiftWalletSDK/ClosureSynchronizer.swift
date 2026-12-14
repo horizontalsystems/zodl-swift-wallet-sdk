@@ -230,56 +230,33 @@ public protocol ClosureSynchronizer {
     )
     // swiftlint:enable function_parameter_count
 
-    // swiftlint:disable function_parameter_count
-
-    /// Closure counterpart of `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`.
-    @_spi(QuantumSafe)
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    )
-
-    /// Closure counterpart of `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`.
-    @_spi(QuantumSafe)
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    )
-    // swiftlint:enable function_parameter_count
-
-    /// Closure counterpart of `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`.
-    @_spi(QuantumSafe)
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    )
-
     /// Closure counterpart of `Synchronizer.quantumSafeAvailability(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeConditions(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void)
 
     /// Closure counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void)
 
-    /// Closure counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void)
-
     /// Closure counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeMoveFee(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    )
+
+    /// Closure counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void)
 
     /// Closure counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)

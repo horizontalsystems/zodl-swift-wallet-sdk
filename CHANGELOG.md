@@ -8,9 +8,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- `WalletSeed` is a wallet seed held in memory the SDK wipes when it is released, and redacted in
+  `description`, `debugDescription`, `dump` and reflection. Build it with `WalletSeed(bytes:)`, which
+  copies the bytes and does not wipe them, so your own array stays in memory until you overwrite it.
+  `provisionQuantumSafeReceivers(accountUUID:seed:)` (SPI group `QuantumSafe`) takes it.
 - `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) is the error of reading the Quantum Safe conditions
-  from the wallet. `quantumSafeMovableFunds(accountUUID:)` throws it for an account the wallet does not
-  know, or when the wallet cannot be read. `quantumSafeAvailability(accountUUID:)` never throws it: in
+  from the wallet. `quantumSafeMovableFunds(accountUUID:)` and `quantumSafeConditions(accountUUID:)`
+  throw it for an account the wallet does not know, or when the wallet cannot be read. `quantumSafeAvailability(accountUUID:)` never throws it: in
   the same cases it reports `.notSupported`.
 - `Zip317.marginalFee(networkType:targetHeight:)` and `Zip317.minimumFee(networkType:targetHeight:)`
   return the ZIP 317 marginal and minimum fee for a transaction expected to be mined at
@@ -27,36 +31,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
   by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
   branch ID of NU8.
-- Proposals from chosen pools (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
-  `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`:
-  - `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`) names a shielded pool to spend from.
-  - `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` proposes as
-    `proposeTransfer(accountUUID:recipient:amount:memo:)` does, spending notes only from the chosen
-    pools and never transparent funds.
-  - `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` proposes as
-    `proposeSendMax(accountUUID:recipient:memo:mode:)` does, spending every spendable note of the
-    chosen pools and none of the others.
-  - `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` proposes a transfer that spends
-    only the account's transparent funds: any non-coinbase output of any of its transparent
-    receivers, never shielded notes. Change is shielded. Privacy: the transaction publishes the
-    transparent inputs it spends, and spending the outputs of more than one of the account's
-    transparent receivers links those receivers to each other on-chain; tell the user before they
-    confirm. There is no send-max over transparent funds.
-
-  A payment the chosen funds cannot cover throws `rustProposalInsufficientFunds` (`ZRUST0154`), even
-  when the account's other funds could cover it. An empty pool set throws the new
-  `ZcashError.synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) before the wallet is read. Failures
-  without their own case surface as the new `ZcashError.rustProposeTransferFromPools` (`ZRUST0177`),
-  `rustProposeSendMaxFromPools` (`ZRUST0178`) and `rustProposeTransparentTransfer` (`ZRUST0179`),
-  each carrying a `RedactedRustError`. A conformer that does not implement these members inherits
-  defaults that throw instead of proposing.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address, the post-quantum
-  balance and the move currently report not supported, because librustzcash cannot yet give an account's
-  post-quantum address or post-quantum balance, or build the move. Movable funds works now:
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, the address and the move currently
+  report not supported, as do the move fee and the provisioning of post-quantum receivers, because
+  librustzcash cannot yet give an account's post-quantum address, price or build the move, or store
+  post-quantum receivers. Movable funds and the conditions work now:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
+    `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`),
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
     `QuantumSafeMovableFunds`.
@@ -75,12 +57,37 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     account not derived from the wallet's seed (Ledger, Keystone, view-only) and mainnet, which do not
     change, and before NU8, which passes; until the wallet knows the chain tip, for example before its
     first sync, every account counts as before NU8. A failure to read the wallet is thrown as it is.
-    Once librustzcash can price a move, a source too small to deliver anything after the network fee
-    will be left out.
-  - `quantumSafeAddress(accountUUID:)`, `quantumSafeBalance(accountUUID:)` (a `PoolBalance`),
-    `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)`
-    (returning the same `AsyncThrowingStream` of `TransactionSubmitResult` as
-    `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+    Every source with a non-zero spendable value is listed, including one too small to deliver anything after the network fee; a caller
+    that wants to leave such sources out applies its own threshold, using
+    `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
+  - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
+    post-quantum transparent balance, from the same snapshot as the other pools. It is always zero
+    until librustzcash reports post-quantum balances, is never part of `AccountBalance.unshielded`, and
+    shielding never spends it. A Quantum Safe move counts in it as `valuePendingSpendability` from the
+    moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
+    has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
+    for the shielded pools.
+  - `quantumSafeConditions(accountUUID:)` returns the type `QuantumSafeConditions` (`isSeedAccount`,
+    `isUpgradeActive`, `isNetworkSupported` and `allHold`), the three conditions behind availability as the
+    wallet reports them. They are read from the wallet, and availability can stay `.notSupported` while they
+    all hold, because it also needs librustzcash to build the move. It throws for an account the wallet does not know
+    and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
+    conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`). `QuantumSafeConditions` has a public
+    initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
+  - `quantumSafeAddress(accountUUID:)` returns the account's most recently issued post-quantum address,
+    and issues the first when none is issued yet. It needs `provisionQuantumSafeReceivers(accountUUID:seed:)`
+    to have stored the account's post-quantum receivers first. It, `proposeQuantumSafeMove(accountUUID:sources:)`
+    and `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of
+    `TransactionSubmitResult` as `createProposedTransactions`) throw `ZcashError.quantumSafeNotSupported`
+    (`ZQSAFE0001`).
+  - `quantumSafeMoveFee(accountUUID:sources:)` returns the fee `proposeQuantumSafeMove(accountUUID:sources:)`
+    would charge for the same sources and amounts, as its coin selection would choose them, including
+    amounts below that fee; the fee can differ between amounts from the same source.
+    `provisionQuantumSafeReceivers(accountUUID:seed:)` stores the account's post-quantum receivers from
+    its seed (`seed: WalletSeed`), which `quantumSafeAddress(accountUUID:)` then reads from the wallet. Both have
+    Closure and Combine variants and throw `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until librustzcash supports them.
+    The Closure form of `provisionQuantumSafeReceivers` is `completion: @escaping (Error?) -> Void`, and its Combine
+    form returns `CompletablePublisher<Error>`, as `start(retry:)` does.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw
@@ -92,14 +99,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and where change goes are decided by librustzcash's coin selection, and
     `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
     asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
-    reported only by `quantumSafeBalance(accountUUID:)`, never in `AccountBalance.unshielded`, and
+    reported only by `AccountBalance.quantumSafeBalance`, never in `AccountBalance.unshielded`, and
     shielding never spends them.
-- `Proposal.stepDetails` (SPI group `QuantumSafe`): per-transaction `ProposalStepDetails` with the
-  wallet funds each step spends by pool (transparent, Sapling, Orchard, Ironwood), the amount it
-  pays, its fee and its change (ephemeral change included). Inputs that re-spend an earlier step's
-  output or change have no pool entry. The payment amount is derived from the balance identity
-  (inputs minus fee minus change), with an input re-spending an earlier step's payment valued at
-  that payment's amount in the earlier step's ZIP 321 request.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
   sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a
@@ -180,21 +181,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is proposed as a version 7 transaction once NU8 is active, where it was refused. Before NU8 a
   payment of more than zero zatoshis to it is refused as one to an address with no receiver the
   wallet can pay: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
-  variant throw `ZcashError.rustProposeTransfer`,
-  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
-  `ZcashError.rustProposeTransferFromPools`,
-  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
-  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  variant throw `ZcashError.rustProposeTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and its `sizeBound:` variant throw `ZcashError.rustProposeTransferFromURI`, each with
   `RedactedRustError.kind` `.noSupportedReceivers`. `proposeTransfer` and
   `proposefulfillingPaymentURI` reported `.noteSelectionFailed`, so a `catch` that matched it for
   such an address must match `.noSupportedReceivers` instead.
-  `proposeSendMax(accountUUID:recipient:memo:mode:)`, its `sizeBound:` variant and
-  `proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` throw
+  `proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant throw
   `ZcashError.rustProposalUnsupportedAddress` before NU8, as before; that case carries no kind.
   Once NU8 is active, an amount below the smallest a post-quantum output may carry fails with
   kind `.invalidAmount`, in the same cases as above and in `ZcashError.rustProposeSendMaxTransfer`
-  or `ZcashError.rustProposeSendMaxFromPools` for a send-max. Creating a PCZT (Keystone, Ledger)
+  for a send-max. Creating a PCZT (Keystone, Ledger)
   for such a payment still fails with `ZcashError.rustCreatePCZTFromProposal`, now with a redacted
   message; that case carries the message only, not a kind.
 - `Synchronizer.proveMigrationTransactions(accountUUID:_:maxProofs:)` no longer throws
@@ -205,9 +201,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` throws
   `ZcashError.rustShieldFunds` when there are funds to shield while the scan is behind the chain tip, and
   goes ahead once the scan catches up. A call with nothing to shield still returns `nil`.
-- `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the proposals from chosen
-  pools and the draft Quantum Safe API as `@_spi(QuantumSafe)` requirements with default
-  implementations. A type that conforms to one of these protocols in a file that imports the SDK
+- `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer` gain the draft Quantum Safe API as
+  `@_spi(QuantumSafe)` requirements with default implementations. A type that conforms to one of these protocols in a file that imports the SDK
   without `@_spi(QuantumSafe)` stops compiling ("does not conform to protocol"), because the
   defaults are not visible there; import the SDK with `@_spi(QuantumSafe)` in that file. See
   `MIGRATING.md`.
@@ -331,11 +326,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transparent-only, as a P2PKH address does. A payment of zero zatoshis to it is refused before any
   note is selected, with kind `.invalidPaymentRequest` where it failed with kind
   `.noteSelectionFailed`: `proposeTransfer(accountUUID:recipient:amount:memo:)` and its `sizeBound:`
-  variant throw `ZcashError.rustProposeTransfer`,
-  `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)` throws
-  `ZcashError.rustProposeTransferFromPools`,
-  `proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` throws
-  `ZcashError.rustProposeTransparentTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
+  variant throw `ZcashError.rustProposeTransfer`, and `proposefulfillingPaymentURI(_:accountUUID:)`
   and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)` throw
   `ZcashError.rustProposeTransferFromURI`. A payment of any other amount through these methods
   fails with kind `.noSupportedReceivers` before NU8, where it failed with kind
@@ -382,10 +373,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applies there. An app that labels any of these heights as NU7 must name the height, or the network
   upgrade, instead.
 - `ZcashError` and `ZcashErrorCode` have new cases `rustZip317Fee` (`ZRUST0164`),
-  `rustProposeTransferFromPools` (`ZRUST0177`), `rustProposeSendMaxFromPools` (`ZRUST0178`),
-  `rustProposeTransparentTransfer` (`ZRUST0179`), `rustGetSingleUseTransparentAddressGapLimitReached`
-  (`ZRUST0180`), `rustQuantumSafeConditions` (`ZRUST0181`), `synchronizerNoShieldedPoolSelected`
-  (`ZSYNCO0011`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
+  `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`), `rustQuantumSafeConditions`
+  (`ZRUST0181`) and `quantumSafeNotSupported` (`ZQSAFE0001`); an exhaustive `switch` over either type
   stops compiling until they are handled. See `MIGRATING.md`.
 - `getSingleUseTransparentAddress(accountUUID:)` throws the new
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) when the account has

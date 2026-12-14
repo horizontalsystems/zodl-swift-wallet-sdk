@@ -286,7 +286,7 @@ impl ClassifiedError {
 
     /// Classifies a failure from proposing a payment with the wallet's input selector,
     /// `GreedyInputSelector`, which every payment the wallet proposes uses: a transfer, a payment
-    /// URI, a transfer from chosen pools or from transparent funds, and the user's send-max.
+    /// URI and the user's send-max.
     ///
     /// On top of [`Self::classify_proposing`], it reports a recipient the selector finds no
     /// receiver to pay as [`ErrorKind::NoSupportedReceivers`], as when upstream reports it itself.

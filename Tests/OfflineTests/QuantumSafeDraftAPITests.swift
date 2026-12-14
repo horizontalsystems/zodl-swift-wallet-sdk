@@ -10,10 +10,11 @@ import XCTest
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 /// The draft Quantum Safe API reports not supported until librustzcash can give the account's
-/// post-quantum address, its post-quantum balance and the move: availability is `.notSupported` and
-/// the address, balance, propose and submit calls throw `ZcashError.quantumSafeNotSupported`. Movable
-/// funds is real and is covered by `QuantumSafeMovableFundsTests`. Checked on both shipped synchronizers, on the closure and
-/// Combine adapters over a real synchronizer, and on the protocol defaults.
+/// post-quantum address and the move: availability is `.notSupported` and the address, move fee,
+/// receiver provisioning, propose and submit calls throw `ZcashError.quantumSafeNotSupported`.
+/// Movable funds is real and is covered by `QuantumSafeMovableFundsTests`. Checked on both shipped
+/// synchronizers, on the closure and Combine adapters over a real synchronizer, and on the protocol
+/// defaults.
 final class QuantumSafeDraftAPITests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
     private let sources: Set<QuantumSafeMoveSource> = [
@@ -101,10 +102,18 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         }
         assertFailure(address)
 
-        let balance = await withCheckedContinuation { continuation in
-            synchronizer.quantumSafeBalance(accountUUID: accountUUID) { continuation.resume(returning: $0) }
+        let fee = await withCheckedContinuation { continuation in
+            synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]) { continuation.resume(returning: $0) }
         }
-        assertFailure(balance)
+        assertFailure(fee)
+
+        let provisioning = await withCheckedContinuation { continuation in
+            synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: WalletSeed(bytes: Array(repeating: 0, count: 32))) {
+                continuation.resume(returning: $0)
+            }
+        }
+        XCTAssertNotNil(provisioning)
+        XCTAssertEqual(provisioning as? ZcashError, .quantumSafeNotSupported)
 
         let move = await withCheckedContinuation { continuation in
             synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources) { continuation.resume(returning: $0) }
@@ -133,9 +142,13 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
             await gate.wait()
             return try await underlying.quantumSafeAddress(accountUUID: uuid)
         }
-        mock.quantumSafeBalanceAccountUUIDClosure = { uuid in
+        mock.quantumSafeMoveFeeAccountUUIDSourcesClosure = { uuid, sources in
             await gate.wait()
-            return try await underlying.quantumSafeBalance(accountUUID: uuid)
+            return try await underlying.quantumSafeMoveFee(accountUUID: uuid, sources: sources)
+        }
+        mock.provisionQuantumSafeReceiversAccountUUIDSeedClosure = { uuid, seed in
+            await gate.wait()
+            try await underlying.provisionQuantumSafeReceivers(accountUUID: uuid, seed: seed)
         }
         mock.proposeQuantumSafeMoveAccountUUIDSourcesClosure = { uuid, sources in
             await gate.wait()
@@ -149,8 +162,8 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
         let availability = expectation(description: "availability")
         let availabilities = OSAllocatedUnfairLock(initialState: [QuantumSafeAvailability]())
-        let failures = expectation(description: "the other four calls fail")
-        failures.expectedFulfillmentCount = 4
+        let failures = expectation(description: "the other five calls fail")
+        failures.expectedFulfillmentCount = 5
         let errors = OSAllocatedUnfairLock(uncheckedState: [Error]())
         var cancellables: [AnyCancellable] = []
 
@@ -172,7 +185,8 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
             )
         }
         record(synchronizer.quantumSafeAddress(accountUUID: accountUUID))
-        record(synchronizer.quantumSafeBalance(accountUUID: accountUUID))
+        record(synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]))
+        record(synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: WalletSeed(bytes: Array(repeating: 0, count: 32))))
         record(synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources))
         record(synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey))
 
@@ -182,7 +196,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
         XCTAssertEqual(availabilities.withLock { $0 }, [.notSupported])
         let received = errors.withLockUnchecked { $0 }
-        XCTAssertEqual(received.count, 4)
+        XCTAssertEqual(received.count, 5)
         XCTAssertTrue(received.allSatisfy { ($0 as? ZcashError) == .quantumSafeNotSupported })
     }
 
@@ -194,6 +208,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let synchronizer = SynchronizerUsingDefaults()
         await assertReportsNotSupported(synchronizer)
         await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
+        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeConditions(accountUUID: self.accountUUID) }
     }
 
     // MARK: - Helpers
@@ -203,7 +218,12 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         XCTAssertEqual(availability, .notSupported)
 
         await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeAddress(accountUUID: self.accountUUID) }
-        await assertThrowsNotSupported { _ = try await synchronizer.quantumSafeBalance(accountUUID: self.accountUUID) }
+        await assertThrowsNotSupported {
+            _ = try await synchronizer.quantumSafeMoveFee(accountUUID: self.accountUUID, sources: [.transparent])
+        }
+        await assertThrowsNotSupported {
+            try await synchronizer.provisionQuantumSafeReceivers(accountUUID: self.accountUUID, seed: WalletSeed(bytes: Array(repeating: 0, count: 32)))
+        }
         await assertThrowsNotSupported {
             _ = try await synchronizer.proposeQuantumSafeMove(accountUUID: self.accountUUID, sources: self.sources)
         }

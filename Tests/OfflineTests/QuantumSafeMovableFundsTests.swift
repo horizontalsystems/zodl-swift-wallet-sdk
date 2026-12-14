@@ -4,6 +4,7 @@
 //
 
 import XCTest
+import libzcashlc
 @testable import TestUtils
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
@@ -124,6 +125,47 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
             QuantumSafeMovableFunds.spendable(in: masked, transparent: Zatoshi(verifiedTransparent)),
             QuantumSafeMovableFunds(shieldedPools: [:], transparent: nil)
         )
+    }
+
+    /// The stale-tip mask treats the Quantum Safe balance like every shielded pool: the spendable value
+    /// moves into `valuePendingSpendability`, so the account's total does not change.
+    func testTheStaleTipMaskHidesTheQuantumSafeSpendableValue() {
+        let quantumSafe = PoolBalance(
+            spendableValue: Zatoshi(5_000),
+            changePendingConfirmation: Zatoshi(7),
+            valuePendingSpendability: Zatoshi(11),
+            lockedValue: Zatoshi(13)
+        )
+        let unmasked = AccountBalance(
+            saplingBalance: .zero,
+            orchardBalance: .zero,
+            quantumSafeBalance: quantumSafe,
+            unshielded: .zero
+        )
+        let masked = walletSummary([accountUUID: unmasked]).withSpendableMasked().accountBalances[accountUUID]?.quantumSafeBalance
+        XCTAssertEqual(masked?.spendableValue, .zero)
+        XCTAssertEqual(masked?.changePendingConfirmation, Zatoshi(7))
+        XCTAssertEqual(masked?.valuePendingSpendability, Zatoshi(5_011))
+        XCTAssertEqual(masked?.lockedValue, Zatoshi(13))
+        XCTAssertEqual(masked?.total(), quantumSafe.total())
+    }
+
+    /// librustzcash reports no post-quantum balance yet, so a balance read from the wallet has none.
+    func testAnAccountBalanceFromTheWalletHasNoQuantumSafeBalanceYet() {
+        let pool = FfiBalance(
+            spendable_value: 1,
+            change_pending_confirmation: 2,
+            value_pending_spendability: 3,
+            locked_value: 4
+        )
+        let ffi = FfiAccountBalance(
+            account_uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+            sapling_balance: pool,
+            orchard_balance: pool,
+            ironwood_balance: pool,
+            unshielded: 9
+        )
+        XCTAssertEqual(ffi.toAccountBalance().quantumSafeBalance, PoolBalance.zero)
     }
 
     func testTheTransparentValueNeverExceedsTheBalancesTransparentTotal() {

@@ -331,97 +331,6 @@ public protocol Synchronizer: AnyObject {
         sizeBound: TransactionSizeBound
     ) async throws -> Proposal
 
-    /// Creates a proposal for transferring funds to the given recipient that spends notes only from
-    /// the shielded pools in `pools`, and never transparent funds.
-    ///
-    /// A payment the chosen pools cannot cover throws `ZcashError.rustProposalInsufficientFunds`
-    /// (`ZRUST0154`), even when the account's other pools could cover it; its `available` is what the
-    /// chosen pools can spend. An empty `pools` throws `ZcashError.synchronizerNoShieldedPoolSelected`
-    /// (`ZSYNCO0011`) before the wallet is read. A wallet still catching up throws
-    /// `ZcashError.rustProposalScanRequired` (`ZRUST0153`), a proposal too large for a block
-    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), and anything else the rust layer
-    /// returns surfaces as `ZcashError.rustProposeTransferFromPools` (`ZRUST0177`).
-    ///
-    /// - Parameter accountUUID: the account from which to transfer funds.
-    /// - Parameter recipient: the recipient's address.
-    /// - Parameter amount: the amount to send in Zatoshi.
-    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
-    /// - Parameter pools: the shielded pools whose notes the proposal may spend; at least one.
-    ///
-    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
-    /// propose from pools the caller did not choose.
-    @_spi(QuantumSafe)
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal
-
-    /// Creates a proposal that spends every spendable note of the shielded pools in `pools`, and none
-    /// of the others, to a single recipient.
-    ///
-    /// This is `proposeSendMax(accountUUID:recipient:memo:mode:)` over the chosen pools: `mode`
-    /// applies to their balance alone, and transparent funds are never selected. There is no
-    /// send-max over transparent funds. An empty `pools` throws
-    /// `ZcashError.synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`) before the wallet is read.
-    /// Otherwise it throws as `proposeSendMax(accountUUID:recipient:memo:mode:)` does, except that
-    /// anything without its own case surfaces as `ZcashError.rustProposeSendMaxFromPools`
-    /// (`ZRUST0178`).
-    ///
-    /// - Parameter accountUUID: the account from which to spend funds.
-    /// - Parameter recipient: the recipient's address.
-    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
-    /// - Parameter mode: how much of the chosen pools' balance the proposal should target spending. See `MaxSpendMode`.
-    /// - Parameter pools: the shielded pools whose notes the proposal spends; at least one.
-    ///
-    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
-    /// propose from pools the caller did not choose.
-    @_spi(QuantumSafe)
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal
-
-    /// Creates a proposal for transferring funds to the given recipient that spends only the
-    /// account's transparent funds, never its shielded notes.
-    ///
-    /// Any non-coinbase output received by any of the account's transparent receivers may be spent;
-    /// change goes to the account's shielded pool.
-    ///
-    /// Privacy: the transaction publishes every transparent input it spends, so the addresses and
-    /// amounts spent are visible on-chain, and spending the outputs of more than one of the account's
-    /// transparent receivers links those receivers to each other on-chain. Show this before the user
-    /// confirms.
-    ///
-    /// A payment the transparent funds cannot cover throws `ZcashError.rustProposalInsufficientFunds`
-    /// (`ZRUST0154`), even when shielded notes could cover it. A wallet still catching up throws
-    /// `ZcashError.rustProposalScanRequired` (`ZRUST0153`), a proposal too large for a block
-    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), and anything else the rust layer
-    /// returns surfaces as `ZcashError.rustProposeTransparentTransfer` (`ZRUST0179`).
-    ///
-    /// - Parameter accountUUID: the account from which to transfer funds.
-    /// - Parameter recipient: the recipient's address.
-    /// - Parameter amount: the amount to send in Zatoshi.
-    /// - Parameter memo: an optional memo to include as part of the proposal's transactions. Use `nil` when sending to transparent receivers otherwise the function will throw an error.
-    ///
-    /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
-    /// `ZcashError.synchronizerNotPrepared`. A conformer that does not override this throws rather than
-    /// propose from funds the caller did not choose.
-    @_spi(QuantumSafe)
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) async throws -> Proposal
-
     /// Reports whether the account can hold funds under the post-quantum protections.
     ///
     /// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is
@@ -436,7 +345,27 @@ public protocol Synchronizer: AnyObject {
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
-    /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
+    /// Returns the three conditions Move to Quantum Safe needs for an account, as the wallet reports them:
+    /// the account is derived from the wallet's seed, NU8 is active at the block after the chain tip, and
+    /// the network is not mainnet.
+    ///
+    /// The conditions are real and do not depend on librustzcash being able to build the move.
+    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to give
+    /// the account's post-quantum address and build the move, so it can stay `.notSupported` while every
+    /// condition here holds.
+    ///
+    /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
+    /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.
+    ///
+    /// - Parameter accountUUID: the account to ask about.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
+
+    /// Returns the account's most recently issued post-quantum transparent address, where a Quantum Safe
+    /// move delivers its funds, and issues the first one when none is issued yet.
+    ///
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` must have stored the account's post-quantum
+    /// receivers first: this call reads them from the wallet and cannot derive them.
     ///
     /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
     /// librustzcash cannot yet give the account's post-quantum address from the wallet.
@@ -444,23 +373,6 @@ public protocol Synchronizer: AnyObject {
     /// - Parameter accountUUID: the account whose address to return.
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
-
-    /// Returns the account's post-quantum transparent balance.
-    ///
-    /// These funds are reported only here: `AccountBalance.unshielded` never includes them, and
-    /// shielding never spends them. A Quantum Safe move counts in this balance, as
-    /// `valuePendingSpendability` until it is confirmed, from the moment
-    /// `submitQuantumSafeMove(_:spendingKey:)` returns, whatever its submission stream later reports.
-    /// A move that expires unmined leaves this balance, and its value returns to the pools it came
-    /// from. The moved value therefore never leaves the account's total, provided this balance is
-    /// read after the `SynchronizerState` whose `accountsBalances` it is added to.
-    ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet report the post-quantum balance apart from the transparent one.
-    ///
-    /// - Parameter accountUUID: the account whose balance to return.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance
 
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
@@ -481,13 +393,55 @@ public protocol Synchronizer: AnyObject {
     /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
     /// not know, is thrown as it is rather than reported as not supported.
     ///
-    /// Currently every source is listed, including one so small that moving it on its own would deliver
-    /// nothing after the network fee. Once librustzcash can price a move for a selection without a
-    /// proposal, such sources will be left out.
+    /// Every source with a non-zero spendable value is listed, including one so small that moving it on its own would deliver nothing after
+    /// the network fee. A caller that wants to leave such sources out applies its own threshold, using
+    /// `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
     ///
     /// - Parameter accountUUID: the account whose movable funds to return.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds
+
+    /// Returns the network fee that `proposeQuantumSafeMove(accountUUID:sources:)` would charge for the same
+    /// `sources`, without building a proposal.
+    ///
+    /// The fee depends on what librustzcash's coin selection would spend for these sources: how many notes
+    /// and transparent coins, and whether and where the move leaves change. It can therefore differ between
+    /// amounts from the same pool. `.max` and `.transparent` price moving all of that source, while
+    /// `.amount(_:)` prices only the notes that amount needs, plus change. Price exactly the sources you
+    /// will show or propose, and again when the amounts change.
+    ///
+    /// Unlike `proposeQuantumSafeMove(accountUUID:sources:)`, this answers even for amounts below the fee,
+    /// so it can tell whether a source is worth moving, for example by comparing a pool's spendable value
+    /// with the fee of `.shielded(pool, .max)`.
+    ///
+    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
+    /// librustzcash cannot yet price a move for chosen sources.
+    ///
+    /// - Parameter accountUUID: the account whose funds would move.
+    /// - Parameter sources: where the move would take funds from.
+    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi
+
+    /// Stores the account's post-quantum receivers in the wallet.
+    ///
+    /// Only the holder of the seed can derive these receivers: none can be derived from public data, so
+    /// the wallet cannot make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards.
+    /// The seed must be the one the account was derived from. It is used for the derivation only and is
+    /// never logged. Calling this again is harmless: it stores only the receivers the wallet does not have
+    /// yet.
+    ///
+    /// This is a stand-in today. It currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), because librustzcash cannot
+    /// yet store post-quantum receivers.
+    ///
+    /// - Parameter accountUUID: the account to provision.
+    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receivers and is not kept.
+    // UPSTREAM(lrz): store post-quantum receivers (zcash/librustzcash#3586, COR-3356)
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
     /// Proposes moving funds from the chosen `sources` to the account's post-quantum transparent address.
     ///
@@ -577,6 +531,8 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    // UPSTREAM(lrz): spend post-quantum transparent coins (COR-3360)
+    // Signing them will need post-quantum keys derived from the seed (ZIP 333), which a `UnifiedSpendingKey` does not carry.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
@@ -2699,41 +2655,6 @@ public extension Synchronizer {
     }
 }
 
-// Defaults so adding the proposals from chosen pools to the protocol leaves a conformer that
-// imports the SDK with `@_spi(QuantumSafe)` compiling. Each refuses rather than propose from funds
-// the caller did not choose.
-@_spi(QuantumSafe)
-public extension Synchronizer {
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)")
-    }
-
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)")
-    }
-
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) async throws -> Proposal {
-        throw PoolSelectionUnimplemented(member: "Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)")
-    }
-}
-
 // Defaults so adding the Quantum Safe API to the protocol leaves a conformer that imports the SDK
 // with `@_spi(QuantumSafe)` compiling. A conformer that does not override them reports that
 // Quantum Safe is not supported.
@@ -2743,15 +2664,26 @@ public extension Synchronizer {
         .notSupported
     }
 
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
+    func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
         throw ZcashError.quantumSafeNotSupported
     }
 
@@ -2895,79 +2827,6 @@ public extension ClosureSynchronizer {
     }
 }
 
-// Defaults so adding the proposals from chosen pools to the protocol leaves a conformer that
-// imports the SDK with `@_spi(QuantumSafe)` compiling. Each refuses rather than propose from funds
-// the caller did not choose.
-@_spi(QuantumSafe)
-public extension ClosureSynchronizer {
-    // swiftlint:disable:next function_parameter_count
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeTransfer(...fromShieldedPools:completion:)")))
-    }
-
-    // swiftlint:disable:next function_parameter_count
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeSendMax(...fromShieldedPools:completion:)")))
-    }
-
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        completion(.failure(PoolSelectionUnimplemented(member: "ClosureSynchronizer.proposeTransparentTransfer(...completion:)")))
-    }
-}
-
-// See the `ClosureSynchronizer` defaults above.
-@_spi(QuantumSafe)
-public extension CombineSynchronizer {
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) -> SinglePublisher<Proposal, Error> {
-        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeTransfer(...fromShieldedPools:)")).eraseToAnyPublisher()
-    }
-
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) -> SinglePublisher<Proposal, Error> {
-        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeSendMax(...fromShieldedPools:)")).eraseToAnyPublisher()
-    }
-
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) -> SinglePublisher<Proposal, Error> {
-        Fail(error: PoolSelectionUnimplemented(member: "CombineSynchronizer.proposeTransparentTransfer(...)")).eraseToAnyPublisher()
-    }
-}
-
 // See the `Synchronizer` defaults above.
 @_spi(QuantumSafe)
 public extension ClosureSynchronizer {
@@ -2975,16 +2834,28 @@ public extension ClosureSynchronizer {
         completion(.notSupported)
     }
 
-    func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
+    func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void) {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
 
-    func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void) {
+    func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
         completion(.failure(ZcashError.quantumSafeNotSupported))
     }
 
     func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
         completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    ) {
+        completion(.failure(ZcashError.quantumSafeNotSupported))
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void) {
+        completion(ZcashError.quantumSafeNotSupported)
     }
 
     func proposeQuantumSafeMove(
@@ -3011,15 +2882,26 @@ public extension CombineSynchronizer {
         Just(QuantumSafeAvailability.notSupported).eraseToAnyPublisher()
     }
 
+    func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 
-    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error> {
+    func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 
-    func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error> {
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<Zatoshi, Error> {
+        Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
+    }
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error> {
         Fail(error: ZcashError.quantumSafeNotSupported).eraseToAnyPublisher()
     }
 

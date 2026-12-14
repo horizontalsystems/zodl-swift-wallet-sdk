@@ -10,11 +10,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
-  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools`,
-  `zcashlc_propose_transfer_from_uri`, `zcashlc_propose_transparent_transfer`,
-  `zcashlc_propose_send_max_transfer` with `orchard_only` false, and
-  `zcashlc_propose_send_max_from_pools`. Before NU8 each of them fails for such an address with
-  kind `NoSupportedReceivers`, as for any unified address with no receiver the wallet can pay;
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and
+  `zcashlc_propose_send_max_transfer` with `orchard_only` false. Before NU8 each of them fails for
+  such an address with kind `NoSupportedReceivers`, as for any unified address with no receiver the wallet can pay;
   `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` failed with kind
   `NoteSelectionFailed`. Once NU8 is active, each fails with kind `InvalidAmount` for an amount
   below the smallest a post-quantum output may carry.
@@ -58,27 +56,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   zatoshis before the ZIP 2009 fee reduction and 53,000 from it. A shielded destination or shielded
   change costs more. It returns `-1` with the last error set for an unknown or unregistered
   network.
-- Proposals from chosen pools, each returning the encoded proposal as `zcashlc_propose_transfer` does
-  (free it with `zcashlc_free_boxed_slice`), or null with a last error:
-  - `zcashlc_propose_transfer_from_pools(db_data, db_data_len, account_uuid_bytes, to, value, memo,
-    network_id, confirmations_policy, uint32_t pools, size_bound)` proposes as `zcashlc_propose_transfer`
-    does, spending notes only from the shielded pools `pools` chooses and never transparent funds.
-  - `zcashlc_propose_send_max_from_pools(db_data, db_data_len, network_id, account_uuid_bytes, to, memo,
-    mode, confirmations_policy, uint32_t pools, size_bound)` proposes as `zcashlc_propose_send_max_transfer`
-    with `orchard_only` false does, spending every spendable note of the chosen pools and none of the
-    others.
-  - `zcashlc_propose_transparent_transfer(db_data, db_data_len, account_uuid_bytes, to, value, memo,
-    network_id, confirmations_policy, size_bound)` proposes as `zcashlc_propose_transfer` does, spending
-    only non-coinbase transparent outputs received by any of the account's transparent receivers, never
-    shielded notes; change is shielded. Spending the outputs of more than one receiver links those
-    receivers on-chain.
-
-  `pools` is a bit set: Sapling `1 << 0`, Orchard `1 << 1`, Ironwood `1 << 2`. A payment the chosen
-  funds cannot cover fails as `InsufficientFunds`, even when the account's other funds could cover it.
-  `pools` of `0` fails with the message `no shielded pool selected`, and any other bit with
-  `unknown pool`, both with kind `NoteSelectionFailed` and before the wallet is read. There is no
-  transparent send-max.
-
 - `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
   `Accept` value of a gateway (the version 2 envelope's for a network that requires it).
 - `zcashlc_ohttp_configure_envelope_v2` (`FfiOhttpEnvelopeV2Config`: `signing_pubkey_v2_ed25519`,
@@ -1321,14 +1298,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return `false`; `zcashlc_get_typecodes_for_unified_address_receivers`,
   `zcashlc_get_transparent_receiver_for_unified_address`,
   `zcashlc_get_sapling_receiver_for_unified_address`, `zcashlc_derive_address_from_ufvk` and
-  `zcashlc_import_account_ufvk` fail; `zcashlc_propose_transfer`,
-  `zcashlc_propose_transfer_from_pools` and `zcashlc_propose_transparent_transfer` fail with kind
+  `zcashlc_import_account_ufvk` fail; `zcashlc_propose_transfer` fails with kind
   `InvalidRecipient`, and `zcashlc_propose_transfer_from_uri` with kind `InvalidPaymentRequest`.
   `zcashlc_init_data_database` returns `-1`, with a last error that names the account, when it
   migrates a database written by an earlier release that holds an account imported with a UFVK
   that holds a `0x04` item.
-- `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_pools`,
-  `zcashlc_propose_transparent_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
+- `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
   zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
   `0x04`) as a zero-valued transparent output, with kind `InvalidPaymentRequest`, where they failed
   with kind `NoteSelectionFailed`. A payment of any other amount through these functions fails

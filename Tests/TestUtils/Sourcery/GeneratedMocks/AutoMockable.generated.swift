@@ -1921,78 +1921,6 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
-    // MARK: - proposeTransfer
-
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsThrowableError: Error?
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsCallsCount = 0
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsCalled: Bool {
-        return proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsCallsCount > 0
-    }
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsReceivedArguments: (accountUUID: AccountUUID, recipient: Recipient, amount: Zatoshi, memo: Memo?, pools: Set<ShieldedPool>)?
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsReturnValue: Proposal!
-    var proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsClosure: ((AccountUUID, Recipient, Zatoshi, Memo?, Set<ShieldedPool>) async throws -> Proposal)?
-
-    func proposeTransfer(accountUUID: AccountUUID, recipient: Recipient, amount: Zatoshi, memo: Memo?, fromShieldedPools pools: Set<ShieldedPool>) async throws -> Proposal {
-        if let error = proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsThrowableError {
-            throw error
-        }
-        proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsCallsCount += 1
-        proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsReceivedArguments = (accountUUID: accountUUID, recipient: recipient, amount: amount, memo: memo, pools: pools)
-        if let closure = proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsClosure {
-            return try await closure(accountUUID, recipient, amount, memo, pools)
-        } else {
-            return proposeTransferAccountUUIDRecipientAmountMemoFromShieldedPoolsReturnValue
-        }
-    }
-
-    // MARK: - proposeSendMax
-
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsThrowableError: Error?
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsCallsCount = 0
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsCalled: Bool {
-        return proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsCallsCount > 0
-    }
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsReceivedArguments: (accountUUID: AccountUUID, recipient: Recipient, memo: Memo?, mode: MaxSpendMode, pools: Set<ShieldedPool>)?
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsReturnValue: Proposal!
-    var proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsClosure: ((AccountUUID, Recipient, Memo?, MaxSpendMode, Set<ShieldedPool>) async throws -> Proposal)?
-
-    func proposeSendMax(accountUUID: AccountUUID, recipient: Recipient, memo: Memo?, mode: MaxSpendMode, fromShieldedPools pools: Set<ShieldedPool>) async throws -> Proposal {
-        if let error = proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsThrowableError {
-            throw error
-        }
-        proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsCallsCount += 1
-        proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsReceivedArguments = (accountUUID: accountUUID, recipient: recipient, memo: memo, mode: mode, pools: pools)
-        if let closure = proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsClosure {
-            return try await closure(accountUUID, recipient, memo, mode, pools)
-        } else {
-            return proposeSendMaxAccountUUIDRecipientMemoModeFromShieldedPoolsReturnValue
-        }
-    }
-
-    // MARK: - proposeTransparentTransfer
-
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoThrowableError: Error?
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoCallsCount = 0
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoCalled: Bool {
-        return proposeTransparentTransferAccountUUIDRecipientAmountMemoCallsCount > 0
-    }
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoReceivedArguments: (accountUUID: AccountUUID, recipient: Recipient, amount: Zatoshi, memo: Memo?)?
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoReturnValue: Proposal!
-    var proposeTransparentTransferAccountUUIDRecipientAmountMemoClosure: ((AccountUUID, Recipient, Zatoshi, Memo?) async throws -> Proposal)?
-
-    func proposeTransparentTransfer(accountUUID: AccountUUID, recipient: Recipient, amount: Zatoshi, memo: Memo?) async throws -> Proposal {
-        if let error = proposeTransparentTransferAccountUUIDRecipientAmountMemoThrowableError {
-            throw error
-        }
-        proposeTransparentTransferAccountUUIDRecipientAmountMemoCallsCount += 1
-        proposeTransparentTransferAccountUUIDRecipientAmountMemoReceivedArguments = (accountUUID: accountUUID, recipient: recipient, amount: amount, memo: memo)
-        if let closure = proposeTransparentTransferAccountUUIDRecipientAmountMemoClosure {
-            return try await closure(accountUUID, recipient, amount, memo)
-        } else {
-            return proposeTransparentTransferAccountUUIDRecipientAmountMemoReturnValue
-        }
-    }
-
     // MARK: - quantumSafeAvailability
 
     var quantumSafeAvailabilityAccountUUIDCallsCount = 0
@@ -2010,6 +1938,30 @@ class SynchronizerMock: Synchronizer {
             return await closure(accountUUID)
         } else {
             return quantumSafeAvailabilityAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeConditions
+
+    var quantumSafeConditionsAccountUUIDThrowableError: Error?
+    var quantumSafeConditionsAccountUUIDCallsCount = 0
+    var quantumSafeConditionsAccountUUIDCalled: Bool {
+        return quantumSafeConditionsAccountUUIDCallsCount > 0
+    }
+    var quantumSafeConditionsAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeConditionsAccountUUIDReturnValue: QuantumSafeConditions!
+    var quantumSafeConditionsAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeConditions)?
+
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        if let error = quantumSafeConditionsAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeConditionsAccountUUIDCallsCount += 1
+        quantumSafeConditionsAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeConditionsAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeConditionsAccountUUIDReturnValue
         }
     }
 
@@ -2037,30 +1989,6 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
-    // MARK: - quantumSafeBalance
-
-    var quantumSafeBalanceAccountUUIDThrowableError: Error?
-    var quantumSafeBalanceAccountUUIDCallsCount = 0
-    var quantumSafeBalanceAccountUUIDCalled: Bool {
-        return quantumSafeBalanceAccountUUIDCallsCount > 0
-    }
-    var quantumSafeBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
-    var quantumSafeBalanceAccountUUIDReturnValue: PoolBalance!
-    var quantumSafeBalanceAccountUUIDClosure: ((AccountUUID) async throws -> PoolBalance)?
-
-    func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        if let error = quantumSafeBalanceAccountUUIDThrowableError {
-            throw error
-        }
-        quantumSafeBalanceAccountUUIDCallsCount += 1
-        quantumSafeBalanceAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = quantumSafeBalanceAccountUUIDClosure {
-            return try await closure(accountUUID)
-        } else {
-            return quantumSafeBalanceAccountUUIDReturnValue
-        }
-    }
-
     // MARK: - quantumSafeMovableFunds
 
     var quantumSafeMovableFundsAccountUUIDThrowableError: Error?
@@ -2083,6 +2011,49 @@ class SynchronizerMock: Synchronizer {
         } else {
             return quantumSafeMovableFundsAccountUUIDReturnValue
         }
+    }
+
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
     }
 
     // MARK: - proposeQuantumSafeMove
@@ -5550,78 +5521,6 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
             return try await closure(accountUUID, address, memo, mode, sizeBound)
         } else {
             return proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundReturnValue
-        }
-    }
-
-    // MARK: - proposeTransferFromPools
-
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundThrowableError: Error?
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundCallsCount = 0
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundCalled: Bool {
-        return proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundCallsCount > 0
-    }
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundReceivedArguments: (accountUUID: AccountUUID, address: String, value: Int64, memo: MemoBytes?, pools: UInt32, sizeBound: TransactionSizeBound)?
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundReturnValue: FfiProposal!
-    var proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundClosure: ((AccountUUID, String, Int64, MemoBytes?, UInt32, TransactionSizeBound) async throws -> FfiProposal)?
-
-    func proposeTransferFromPools(accountUUID: AccountUUID, to address: String, value: Int64, memo: MemoBytes?, pools: UInt32, sizeBound: TransactionSizeBound) async throws -> FfiProposal {
-        if let error = proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundThrowableError {
-            throw error
-        }
-        proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundCallsCount += 1
-        proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundReceivedArguments = (accountUUID: accountUUID, address: address, value: value, memo: memo, pools: pools, sizeBound: sizeBound)
-        if let closure = proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundClosure {
-            return try await closure(accountUUID, address, value, memo, pools, sizeBound)
-        } else {
-            return proposeTransferFromPoolsAccountUUIDToValueMemoPoolsSizeBoundReturnValue
-        }
-    }
-
-    // MARK: - proposeSendMaxFromPools
-
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundThrowableError: Error?
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundCallsCount = 0
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundCalled: Bool {
-        return proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundCallsCount > 0
-    }
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundReceivedArguments: (accountUUID: AccountUUID, address: String, memo: MemoBytes?, mode: MaxSpendMode, pools: UInt32, sizeBound: TransactionSizeBound)?
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundReturnValue: FfiProposal!
-    var proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundClosure: ((AccountUUID, String, MemoBytes?, MaxSpendMode, UInt32, TransactionSizeBound) async throws -> FfiProposal)?
-
-    func proposeSendMaxFromPools(accountUUID: AccountUUID, to address: String, memo: MemoBytes?, mode: MaxSpendMode, pools: UInt32, sizeBound: TransactionSizeBound) async throws -> FfiProposal {
-        if let error = proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundThrowableError {
-            throw error
-        }
-        proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundCallsCount += 1
-        proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundReceivedArguments = (accountUUID: accountUUID, address: address, memo: memo, mode: mode, pools: pools, sizeBound: sizeBound)
-        if let closure = proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundClosure {
-            return try await closure(accountUUID, address, memo, mode, pools, sizeBound)
-        } else {
-            return proposeSendMaxFromPoolsAccountUUIDToMemoModePoolsSizeBoundReturnValue
-        }
-    }
-
-    // MARK: - proposeTransparentTransfer
-
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundThrowableError: Error?
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundCallsCount = 0
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundCalled: Bool {
-        return proposeTransparentTransferAccountUUIDToValueMemoSizeBoundCallsCount > 0
-    }
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundReceivedArguments: (accountUUID: AccountUUID, address: String, value: Int64, memo: MemoBytes?, sizeBound: TransactionSizeBound)?
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundReturnValue: FfiProposal!
-    var proposeTransparentTransferAccountUUIDToValueMemoSizeBoundClosure: ((AccountUUID, String, Int64, MemoBytes?, TransactionSizeBound) async throws -> FfiProposal)?
-
-    func proposeTransparentTransfer(accountUUID: AccountUUID, to address: String, value: Int64, memo: MemoBytes?, sizeBound: TransactionSizeBound) async throws -> FfiProposal {
-        if let error = proposeTransparentTransferAccountUUIDToValueMemoSizeBoundThrowableError {
-            throw error
-        }
-        proposeTransparentTransferAccountUUIDToValueMemoSizeBoundCallsCount += 1
-        proposeTransparentTransferAccountUUIDToValueMemoSizeBoundReceivedArguments = (accountUUID: accountUUID, address: address, value: value, memo: memo, sizeBound: sizeBound)
-        if let closure = proposeTransparentTransferAccountUUIDToValueMemoSizeBoundClosure {
-            return try await closure(accountUUID, address, value, memo, sizeBound)
-        } else {
-            return proposeTransparentTransferAccountUUIDToValueMemoSizeBoundReturnValue
         }
     }
 

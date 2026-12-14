@@ -48,8 +48,17 @@ public struct AccountBalance: Equatable {
     /// Orchard receiver. Non-zero only on NU6.3-active networks served by an Ironwood-aware
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
+    /// The account's post-quantum transparent balance.
+    ///
+    /// These funds are never part of `unshielded`, and neither shielding nor any proposal spends them
+    /// yet. A Quantum Safe move counts here as `valuePendingSpendability` from the moment
+    /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
+    /// the moved value never leaves the account's total. It comes from the same snapshot as the other
+    /// pools. Currently always zero: librustzcash cannot yet report post-quantum balances.
+    @_spi(QuantumSafe)
+    public let quantumSafeBalance: PoolBalance
     /// The account's transparent balance. It never includes post-quantum transparent funds, which
-    /// `Synchronizer.quantumSafeBalance(accountUUID:)` reports.
+    /// `quantumSafeBalance` reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.
@@ -62,6 +71,7 @@ public struct AccountBalance: Equatable {
         saplingBalance: .zero,
         orchardBalance: .zero,
         ironwoodBalance: .zero,
+        quantumSafeBalance: .zero,
         unshielded: .zero,
         awaitingResolution: .zero
     )
@@ -70,12 +80,14 @@ public struct AccountBalance: Equatable {
         saplingBalance: PoolBalance,
         orchardBalance: PoolBalance,
         ironwoodBalance: PoolBalance = .zero,
+        quantumSafeBalance: PoolBalance = .zero,
         unshielded: Zatoshi,
         awaitingResolution: Zatoshi = .zero
     ) {
         self.saplingBalance = saplingBalance
         self.orchardBalance = orchardBalance
         self.ironwoodBalance = ironwoodBalance
+        self.quantumSafeBalance = quantumSafeBalance
         self.unshielded = unshielded
         self.awaitingResolution = awaitingResolution
     }

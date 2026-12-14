@@ -64,49 +64,6 @@ protocol TransactionEncoder {
         sizeBound: TransactionSizeBound
     ) async throws -> Proposal
 
-    // Disabled around the declarations rather than on the line before each: a `disable:next`
-    // between a doc comment and its symbol detaches the two.
-    // swiftlint:disable function_parameter_count
-
-    /// Creates a proposal as `proposeTransfer` does, spending notes only from `pools`, and never
-    /// transparent funds.
-    ///
-    /// - Throws: `ZcashError.synchronizerNoShieldedPoolSelected` when `pools` is empty, before the
-    ///   rust layer is reached.
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: String,
-        amount: Zatoshi,
-        memoBytes: MemoBytes?,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        sizeBound: TransactionSizeBound
-    ) async throws -> Proposal
-
-    /// Creates a send-max proposal as `proposeSendMax` does, spending every spendable note of
-    /// `pools` and none of the others.
-    ///
-    /// - Throws: `ZcashError.synchronizerNoShieldedPoolSelected` when `pools` is empty, before the
-    ///   rust layer is reached.
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: String,
-        memoBytes: MemoBytes?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        sizeBound: TransactionSizeBound
-    ) async throws -> Proposal
-    // swiftlint:enable function_parameter_count
-
-    /// Creates a proposal as `proposeTransfer` does, spending only the account's transparent funds,
-    /// never shielded notes.
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: String,
-        amount: Zatoshi,
-        memoBytes: MemoBytes?,
-        sizeBound: TransactionSizeBound
-    ) async throws -> Proposal
-
     /// Proposes migrating the account's entire Orchard balance into the Ironwood pool.
     func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal
 
