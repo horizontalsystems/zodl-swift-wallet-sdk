@@ -26,6 +26,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transaction that pays a Sapling address from funds outside the Sapling pool fails while the
   transaction is created, before anything is broadcast.
 
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3617500.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3677500.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4680000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4740000.json
+````
+
 # 8.2.0 - 2026-11-27
 
 ## Added
