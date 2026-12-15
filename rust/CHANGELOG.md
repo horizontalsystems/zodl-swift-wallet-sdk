@@ -8,6 +8,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
+  between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
+  reads the struct must be rebuilt against the new header, and code that builds it must add the
+  field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
+  post-quantum coins there, all of their value as `value_pending_spendability`, and leave them out
+  of `unshielded`, which now counts legacy transparent outputs, except that a post-quantum coin
+  worth no more than the fee needed to spend it can still be counted in `unshielded` until
+  librustzcash reports post-quantum balances itself. While
+  `zcashlc_slipstream_wallet_summary` serves the restore balance, `quantum_safe_balance` is zero, as
+  `unshielded` is: the restore net already counts the post-quantum coins.
 - `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only. It no
   longer includes post-quantum coins, and `zcashlc_propose_shielding` never selects a post-quantum
   receiver as a source.

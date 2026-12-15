@@ -48,17 +48,23 @@ public struct AccountBalance: Equatable {
     /// Orchard receiver. Non-zero only on NU6.3-active networks served by an Ironwood-aware
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
-    /// The account's post-quantum transparent balance.
+    /// The account's post-quantum transparent balance: the value of the post-quantum coins the wallet
+    /// holds for the account.
     ///
-    /// These funds are never part of `unshielded`, and neither shielding nor any proposal spends them
-    /// yet. A Quantum Safe move counts here as `valuePendingSpendability` from the moment
+    /// The SDK cannot spend these coins yet, so all of their value is `valuePendingSpendability` and the
+    /// other fields are zero. They are not part of `unshielded`, except that a post-quantum coin worth
+    /// no more than the fee needed to spend it can still be counted there until librustzcash reports
+    /// post-quantum balances itself. Neither shielding nor any proposal spends them. A Quantum Safe
+    /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
     /// the moved value never leaves the account's total. It comes from the same snapshot as the other
-    /// pools. Currently always zero: librustzcash cannot yet report post-quantum balances.
+    /// pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's whole
+    /// balance in one shielded pool, post-quantum coins included, and this balance is zero.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
-    /// The account's transparent balance. It never includes post-quantum transparent funds, which
-    /// `quantumSafeBalance` reports.
+    /// The account's transparent balance. It leaves out post-quantum transparent funds, which
+    /// `quantumSafeBalance` reports, except that a post-quantum coin worth no more than the fee needed
+    /// to spend it can still be counted here until librustzcash reports post-quantum balances itself.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.

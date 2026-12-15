@@ -322,7 +322,6 @@ impl PqFixture {
             account,
             &PQ_SEED,
         );
-        let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
         let ok = unsafe {
             zcashlc_update_chain_tip(
                 path.as_ptr(),
@@ -334,37 +333,13 @@ impl PqFixture {
         assert!(ok, "chain tip update");
         let mined = zcash_protocol::consensus::BlockHeight::from_u32(CHAIN_TIP as u32 - 50);
         if with_legacy {
-            let db = WalletDb::for_path(&path, network, SystemClock, system_rng()).expect("open");
-            let receivers = db
-                .get_transparent_receivers(account, true, false)
-                .expect("receivers");
-            let TransparentAddress::PublicKeyHash(hash) = *receivers
-                .keys()
-                .find_map(|receiver| receiver.legacy())
-                .expect("a legacy transparent receiver")
-            else {
-                panic!("the account's receiver is pay-to-public-key-hash");
-            };
-            // OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG.
-            let mut script = vec![0x76, 0xa9, 0x14];
-            script.extend_from_slice(&hash);
-            script.extend_from_slice(&[0x88, 0xac]);
-            let txid = [7u8; 32];
-            let ok = unsafe {
-                zcashlc_put_utxo(
-                    path.as_ptr(),
-                    path.len(),
-                    txid.as_ptr(),
-                    txid.len(),
-                    0,
-                    script.as_ptr(),
-                    script.len(),
-                    LEGACY_VALUE,
-                    CHAIN_TIP - 50,
-                    crate::NETWORK_ID_TESTNET,
-                )
-            };
-            assert!(ok, "put utxo");
+            crate::test_support::store_legacy_utxo(
+                &path,
+                crate::NETWORK_ID_TESTNET,
+                account,
+                zcash_protocol::value::Zatoshis::from_nonnegative_i64(LEGACY_VALUE).expect("value"),
+                mined,
+            );
         }
         if with_pq {
             crate::test_support::store_pq_coin(
