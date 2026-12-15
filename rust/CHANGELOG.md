@@ -642,7 +642,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   library knows NU8 (mainnet activation 3,685,000). The `zcashlc_set_custom_network` signature is
   unchanged: a custom network never activates NU8, so its consensus branch stays NU7's however far its
   chain goes.
-
+- The migration heights carry the activation height of the next gated network upgrade, which between
+  NU7 and NU8 is NU8's: 3,685,000 on mainnet and 4,726,000 on testnet, where they carried NU7's.
+  This changes the values of `FfiMigrationAvailability.activation_height`,
+  `FfiMigrationAdvanceStep.network_upgrade_height` and `FfiMigrationRestartOutcome.replan_after_height`,
+  and the height after the colon of `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>`. Once the
+  gate is open, `activation_height` reports the last gated activation, and with
+  `upgrade_gate_bypass` the first. No struct layout or signature changes. A scheduled run that is
+  already committed keeps broadcasting what it has built, but rebuilding an expired transaction,
+  and replanning after a restart, wait until NU8 activates; immediate migration continues.
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for

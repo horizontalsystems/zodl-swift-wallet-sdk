@@ -278,8 +278,10 @@ zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "39f3
 zip321 = { git = "https://github.com/zcash/librustzcash", rev = "39f34953b88c54302d71ee3a1aae5140a28f3bdd" }
 
 # The forks below carry the NU8 branch id for the pczt_ledger and the voting crates. Each is a patch
-# of the crates.io crate (the version requirements stay as declared), and every crate a repository
-# provides is pinned to the same revision so the lockfile holds exactly one copy of it.
+# of the crates.io crate (the version requirements stay as declared, except that pczt_ledger's
+# requirement moves to the fork's 0.1.0-pre.1), and every crate a repository provides is pinned to
+# the same revision so the lockfile holds exactly one copy of it. Remove these patches when the
+# forks' changes are published and the requirements move to those releases.
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "2bc63c2ed35acf46c1cb16383f995b7ea49521dc" }
 zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "6f3490075166e8e768e61e0e1e010983560949ba" }
 voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "107893858cf489e0ff5a3790434142710be915c3" }

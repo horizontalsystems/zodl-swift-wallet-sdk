@@ -142,7 +142,7 @@ pub(super) fn voting_network(network_id: u32) -> anyhow::Result<voting::Network>
 /// voting note version through `params`, while the crate validates a supplied
 /// delegation snapshot branch against the schedule for `network`.
 ///
-/// Snapshot branches may be NU6.3 or NU7, while TX1 keeps its fixed NU6.3
+/// Snapshot branches may be NU6.3, NU7 or NU8, while TX1 keeps its fixed NU6.3
 /// signing profile. Both schedules must still agree on the snapshot branch:
 /// a custom activation schedule must not silently select notes under a
 /// different branch from the voting crate's round validation. This guard

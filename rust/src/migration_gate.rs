@@ -190,11 +190,12 @@ pub(crate) enum UpgradeVerdict {
 /// row that slept through two upgrades is judged against the later one, which is the cautious wait.
 /// From that activation on, a row is stale when it is unmined, its PCZT parses, and the branch it
 /// is built for is not the one the next block is under. A row whose PCZT does not parse has no
-/// readable branch, so it is skipped, No stale row leaves the run [`Clear`](UpgradeVerdict::Clear), and a stale row that
-/// was never sent (`AwaitingSignature` or `Signed`) ends it at once. A stale `Proved` or
-/// `Broadcast` row may already have been sent, and mined before the activation without the
-/// wallet's scan having seen the block yet, so it ends the run only once the scan has reached the
-/// block before the activation: until then the answer is [`UpgradeVerdict::AwaitScan`].
+/// readable branch, so it is skipped. No stale row leaves the run
+/// [`Clear`](UpgradeVerdict::Clear), and a stale row that was never sent (`AwaitingSignature` or
+/// `Signed`) ends it at once. A stale `Proved` or `Broadcast` row may already have been sent, and
+/// mined before the activation without the wallet's scan having seen the block yet, so it ends the
+/// run only once the scan has reached the block before the activation: until then the answer is
+/// [`UpgradeVerdict::AwaitScan`].
 pub(crate) fn upgrade_verdict<'a, P: Parameters>(
     params: &P,
     rows: impl IntoIterator<Item = (MigrationTxState, &'a [u8])>,
