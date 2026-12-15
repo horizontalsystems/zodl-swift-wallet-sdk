@@ -58,7 +58,10 @@ use pczt_ledger::{
 use tracing::debug;
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
-use zcash_client_backend::data_api::{Account as _, WalletRead, wallet::SignerView};
+use zcash_client_backend::{
+    address::TransparentReceiver,
+    data_api::{Account as _, WalletRead, wallet::SignerView},
+};
 use zcash_client_sqlite::AccountUuid;
 use zcash_keys::keys::{
     UnifiedFullViewingKey,
@@ -1730,7 +1733,10 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
         };
         let lookup = |address: &TransparentAddress| {
             db_data
-                .get_transparent_address_metadata(account_uuid, address)
+                .get_transparent_address_metadata(
+                    account_uuid,
+                    &TransparentReceiver::from(*address),
+                )
                 .map(|metadata| metadata.and_then(|m| Some((m.scope()?, m.address_index()?))))
                 .map_err(|_| {
                     LedgerError::internal("the wallet database could not look up an address")

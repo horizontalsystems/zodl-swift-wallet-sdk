@@ -309,6 +309,15 @@ impl VotingSession {
         route: SdkRoute,
         epoch: u64,
     ) -> anyhow::Result<Self> {
+        // The voting crate installs ring as the process-wide rustls provider before its first
+        // TLS connection when none is installed: the engine's goes first (`ohttp_engine`).
+        crate::ohttp_engine::install_tls_provider();
+        // Its OHTTP requests go through the engine: version 2 networks through the library's
+        // verifier (as at a sync start).
+        crate::ohttp_pq::hand_off_to_engine(
+            crate::ohttp_engine::engine(),
+            crate::ohttp_pq::HandOff::AcceptedOnly,
+        )?;
         let database = store.scoped()?;
         // See the `_root` field's own doc comment: this keeps the handle's
         // registry entry alive for as long as this session runs, even if the
@@ -1325,12 +1334,15 @@ mod tests {
         let _custom_network = crate::lock_custom_network();
 
         // Modified mainnet: mainnet's own heights, except that this deployment
-        // has activated neither NU6.3 nor NU7 yet. Mainnet is on NU7 well below the
-        // synthetic snapshot, so the two schedules disagree there.
-        assert!(crate::zcashlc_set_custom_network(
-            1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
-            3_364_600, 10_000_000, -1, -1,
-        ));
+        // has activated none of NU6.3, NU7 and NU8 yet. Mainnet is on NU8 well
+        // below the synthetic snapshot, so the two schedules disagree there.
+        assert_eq!(
+            crate::zcashlc_set_custom_network(
+                1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
+                3_364_600, 10_000_000, -1, -1,
+            ),
+            crate::CUSTOM_NETWORK_REGISTERED
+        );
 
         let store = open_memory_store(crate::NETWORK_ID_REGTEST, "w");
         let (_dir, wallet_path, account_uuid) =
@@ -1359,7 +1371,7 @@ mod tests {
         let view: zcash_voting::VotingErrorView =
             serde_json::from_str(&err.to_string()).expect("typed JSON error");
         assert!(
-            view.message.contains("Nu6_2") && view.message.contains("Nu7"),
+            view.message.contains("Nu6_2") && view.message.contains("Nu8"),
             "the refusal must name both branches: {}",
             view.message
         );

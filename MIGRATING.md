@@ -2,16 +2,13 @@
 
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
-The three protocols gain `proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`,
-`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)` and
-`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)` (with a completion or a publisher on
-the closure and Combine protocols) as requirements in the SPI group `QuantumSafe`, and so do the
-draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
-`quantumSafeBalance(accountUUID:)`, `quantumSafeMovableFunds(accountUUID:)`,
-`proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (again with a
-completion or a publisher on the closure and Combine protocols). Their default implementations, which
-throw or report not supported, are in that group too, so a conformer declared in a file that imports
-the SDK plainly no longer conforms.
+The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`,
+`quantumSafeConditions(accountUUID:)`, `quantumSafeAddress(accountUUID:)`,
+`quantumSafeMovableFunds(accountUUID:)`, `quantumSafeMoveFee(accountUUID:sources:)`,
+`provisionQuantumSafeReceivers(accountUUID:seed:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+`submitQuantumSafeMove(_:spendingKey:)` (again with a completion or a publisher on the closure and
+Combine protocols). Their default implementations, which throw or report not supported, are in that
+group too, so a conformer declared in a file that imports the SDK plainly no longer conforms.
 
 Before:
 
@@ -35,16 +32,21 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain eight cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain fifteen cases, listed in the next section,
 and stop compiling until those cases are handled.
 
-## `ZcashError` gained cases — ZIP 317 fees, single-use addresses, proposals from chosen pools and the draft Quantum Safe API
+## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have eight new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have fifteen new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
-Public API throws two of them:
+Public API throws three of them:
 
+- `customNetworkActivationOrder` (`ZINIT0007`): `prepare` of `SDKSynchronizer` and
+  `SlipstreamSynchronizer`, and each throwing method of `OrchardMigration` built for that network, throw
+  it when the Rust core refuses a custom network whose activation heights go backwards, an upgrade's
+  height below an earlier upgrade's. Its message names no heights. See
+  [Custom network heights activate in order](#custom-network-heights-activate-in-order).
 - `rustZip317Fee` (`ZRUST0164`): `Zip317.marginalFee(networkType:targetHeight:)` and
   `Zip317.minimumFee(networkType:targetHeight:)` throw it when `targetHeight` is negative or above
   `UInt32.max`, or when the Rust layer does not know the network, for example `.regtest` before its
@@ -56,35 +58,59 @@ Public API throws two of them:
   payload. Tell the user to wait for earlier deposits to confirm, then try again: a paid address
   frees its place once its payment has 100 confirmations.
 
-Only `@_spi(QuantumSafe)` members throw the other six:
+Only `@_spi(QuantumSafe)` members throw the other twelve:
 
-- `rustProposeTransferFromPools` (`ZRUST0177`): `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
-  failed in the rust layer with an error that has no case of its own.
-- `rustProposeSendMaxFromPools` (`ZRUST0178`): `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`
-  failed in the rust layer with an error that has no case of its own.
-- `rustProposeTransparentTransfer` (`ZRUST0179`): `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
-  failed in the rust layer with an error that has no case of its own.
-- `synchronizerNoShieldedPoolSelected` (`ZSYNCO0011`): either `fromShieldedPools` proposal was given an
-  empty set of pools. It throws before the wallet is read.
-- `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` throws it when
-  the wallet cannot read the account's Quantum Safe conditions, for example for an account it does
-  not know.
-- `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeAddress(accountUUID:)`,
-  `quantumSafeBalance(accountUUID:)`, `proposeQuantumSafeMove(accountUUID:sources:)` and
-  `submitQuantumSafeMove(_:spendingKey:)` throw it for every account, because the librustzcash
-  revision the SDK builds against cannot yet give an account's post-quantum address or balance, or
-  build the move. `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for
-  an account not derived from the wallet's seed and on mainnet, which do not change, and before NU8 is
-  active, including before the wallet knows the chain tip, which passes. Otherwise it returns the
-  account's movable funds. `quantumSafeAvailability(accountUUID:)` throws neither case: it reports
-  `.notSupported`.
+- `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` and
+  `quantumSafeConditions(accountUUID:)` throw it when the wallet cannot read the account's Quantum
+  Safe conditions, for example for an account it does not know.
+- `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeMoveFee(accountUUID:sources:)`,
+  `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` throw it for
+  every account, because the librustzcash revision the SDK builds against cannot yet price or build the
+  move. The protocol defaults of `quantumSafeConditions(accountUUID:)`,
+  `provisionQuantumSafeReceivers(accountUUID:seed:)` and `quantumSafeAddress(accountUUID:)` throw it too,
+  although the SDK's synchronizers read the conditions, store the receivers and return the address.
+  `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for an account not
+  derived from the wallet's seed and on mainnet, which do not change, and before NU8 is active,
+  including before the wallet knows the chain tip, which passes.
+  Otherwise it returns the account's movable funds. `quantumSafeAvailability(accountUUID:)` throws
+  neither case: it reports `.notSupported`.
+- `provisionQuantumSafeReceivers(accountUUID:seed:)` throws the next five, none of which carries the
+  seed or any part of it:
+  - `rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for an account the wallet does not
+    know.
+  - `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an account not derived from a
+    seed (Ledger, Keystone, view-only), which has no post-quantum receivers to set up.
+  - `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when the seed is not the one the
+    account was derived from. Nothing is derived or stored: ask for the account's own seed and try again.
+  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses to derive the
+    account's post-quantum keys.
+  - `rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
+    read or the receivers cannot be stored.
+- `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
+  once it is issued, whether or not it has been paid. The wallet does not yet detect payments to this address:
+  they do not appear in balances or history and cannot be spent until a later SDK version. This holds on
+  mainnet too, where the address is now issued: gate its display on `quantumSafeAvailability(accountUUID:)`,
+  which stays `.notSupported` there. It throws the last five, none of which carries the address or the account:
+  - `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know.
+  - `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as
+    before its first sync. Sync, then try again.
+  - `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum receivers
+    are not set up. Call `provisionQuantumSafeReceivers(accountUUID:seed:)` with the account's seed, then try
+    again.
+  - `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) when every post-quantum receiver of the account's issue
+    window is already used, so the wallet has none left to issue. This can happen only before the account's
+    address is issued; once one is issued, every call returns that same address.
+  - `rustQuantumSafeAddress` (`ZRUST0191`), with a redacted message, when the wallet cannot be read or
+    written.
 
-The payloads of `rustZip317Fee`, `rustProposeTransferFromPools`, `rustProposeSendMaxFromPools` and
-`rustProposeTransparentTransfer` describe the failure and never contain a key or a seed.
+The payload of `rustZip317Fee` describes the failure and never contains a key or a seed.
 Cases the rust layer reports itself keep their own codes: an insufficient balance is still
 `rustProposalInsufficientFunds`, and a wallet still catching up is still `rustProposalScanRequired`.
 
 ```swift
+case .customNetworkActivationOrder:
+    // The custom network's activation heights go backwards: fix them to match the node's.
+    break
 case .rustZip317Fee:
     // The fee could not be computed for this network and height: report it.
     break
@@ -94,26 +120,58 @@ case .rustGetSingleUseTransparentAddressGapLimitReached:
 case .rustQuantumSafeConditions:
     // The wallet could not be read for this account: report it.
     break
-case .synchronizerNoShieldedPoolSelected:
-    // The caller chose no pool: ask the user to choose at least one.
-    break
-case .rustProposeTransferFromPools, .rustProposeSendMaxFromPools, .rustProposeTransparentTransfer:
-    // The proposal could not be built: say so, and offer another attempt.
-    break
 case .quantumSafeNotSupported:
     // Quantum Safe is not available in this SDK yet: keep the feature hidden.
     break
+case .rustProvisionQuantumSafeReceiversSeedMismatch:
+    // Not this account's seed: ask for the right one and try again.
+    break
+case .rustProvisionQuantumSafeReceiversAccountNotFound,
+     .rustProvisionQuantumSafeReceiversNotSeedAccount,
+     .rustProvisionQuantumSafeReceiversDerivationRefused:
+    // This account cannot have post-quantum receivers here: keep the feature hidden for it.
+    break
+case .rustProvisionQuantumSafeReceivers:
+    // The wallet could not be read or written: report it.
+    break
+case .rustQuantumSafeAddressReceiversNotProvisioned:
+    // Set up the account's post-quantum receivers from its seed, then ask again.
+    break
+case .rustQuantumSafeAddressScanRequired:
+    // Not now: sync, then ask again.
+    break
+case .rustQuantumSafeAddressWindowFull:
+    // The account has no post-quantum receiver left to issue: show no address.
+    break
+case .rustQuantumSafeAddressAccountNotFound, .rustQuantumSafeAddress:
+    // The account is unknown or the wallet could not be read or written: report it.
+    break
 ```
 
-## `RustErrorKind` gained a case — `gapLimitReached`
+## `RustErrorKind` gained cases — `gapLimitReached` and the post-quantum receiver and address refusals
 
-`RustErrorKind`, the type of `RedactedRustError.kind`, has a new case, `gapLimitReached` (24): the
-account has reached its gap limit of single-use transparent addresses. The SDK does not hand it out
-in a `RedactedRustError` today: `getSingleUseTransparentAddress(accountUUID:)` throws
-`ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) for it instead.
+`RustErrorKind`, the type of `RedactedRustError.kind`, has six new cases:
 
-An exhaustive `switch` over `RustErrorKind` stops compiling until the new case is handled. Treat it as
-"wait for earlier deposits to confirm, then try again", not as a bad request.
+- `gapLimitReached` (24): the account has reached its gap limit of single-use transparent addresses.
+  `getSingleUseTransparentAddress(accountUUID:)` throws
+  `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) for it.
+- `quantumSafeAccountNotSeedDerived` (25), `quantumSafeSeedMismatch` (26) and
+  `quantumSafeDerivationRefused` (27): `provisionQuantumSafeReceivers(accountUUID:seed:)` refused the
+  account, the seed or the derivation. It throws `rustProvisionQuantumSafeReceiversNotSeedAccount`
+  (`ZRUST0183`), `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) and
+  `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) for them.
+- `quantumSafeReceiversNotProvisioned` (28) and `quantumSafeAddressWindowFull` (29):
+  `quantumSafeAddress(accountUUID:)` found no stored post-quantum receiver of the account left to issue, or
+  every one of its issue window already used. It throws `rustQuantumSafeAddressReceiversNotProvisioned`
+  (`ZRUST0189`) and `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) for them.
+
+The SDK does not hand any of them out in a `RedactedRustError` today. An exhaustive `switch` over
+`RustErrorKind` stops compiling until the new cases are handled. Treat `gapLimitReached` as "wait for
+earlier deposits to confirm, then try again", `quantumSafeReceiversNotProvisioned` as "set up the account's
+post-quantum receivers first",
+`quantumSafeAddressWindowFull` as "no post-quantum address to show", `quantumSafeSeedMismatch` as "ask for
+the account's own seed and try again", and the other two as "this account cannot have post-quantum receivers
+here", not as a bad request.
 
 ```swift
 // Before: exhaustive over the cases the last release had.
@@ -123,12 +181,21 @@ case .proposalInvalid:
 // ... the rest of RustErrorKind's cases
 }
 
-// After: the new case is "wait, then try again".
+// After: the new cases are "wait, then try again", "set up first", "no address to show", "ask for the
+// account's own seed" and "no post-quantum receivers here".
 switch error.kind {
 case .proposalInvalid:
     showAsBadRequest(error.message)
 case .gapLimitReached:
     waitForEarlierDepositsThenRetry()
+case .quantumSafeReceiversNotProvisioned:
+    setUpQuantumSafeReceiversThenRetry()
+case .quantumSafeAddressWindowFull:
+    showNoQuantumSafeAddress()
+case .quantumSafeSeedMismatch:
+    askForTheAccountsOwnSeedThenRetry()
+case .quantumSafeAccountNotSeedDerived, .quantumSafeDerivationRefused:
+    hideQuantumSafeForThisAccount()
 // ... the rest of RustErrorKind's cases
 }
 ```
@@ -214,19 +281,17 @@ twice, fails its first open: `prepare(with:walletBirthday:name:keySource:)` thro
 
 A unified address whose only receiver is post-quantum transparent (typecode `0x04`) counts as
 transparent-only. Through `proposeTransfer(accountUUID:recipient:amount:memo:)` and the other
-methods named below, a payment of zero zatoshis to it fails with kind `.invalidPaymentRequest`,
-before any note is selected, and before NU8 a payment of any other amount fails with kind
-`.noSupportedReceivers`, as one to any address with no receiver the wallet can pay. Both failed
-with kind `.noteSelectionFailed`. Once NU8 is active, a payment of any other amount is proposed as
+methods named below, a payment of zero zatoshis to it fails with kind `.invalidAmount`, before any
+note is selected, and before NU8 a payment of any other amount, with no memo, fails with kind
+`.noSupportedReceivers`, as one to any address with no receiver the wallet can pay. Both used to
+fail with kind `.noteSelectionFailed`. Once NU8 is active, a payment of any other amount is proposed as
 a version 7 transaction, and an amount below the smallest a post-quantum output may carry fails
 with kind `.invalidAmount`.
 
 `proposeSendMax(accountUUID:recipient:memo:mode:)` and its `sizeBound:` variant still throw
-`ZcashError.rustProposalUnsupportedAddress` for such an address before NU8, as before, and so does
-`proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`. Once NU8 is active they
-propose a version 7 transaction, and a balance below the smallest a post-quantum output may carry
-fails with kind `.invalidAmount` in `ZcashError.rustProposeSendMaxTransfer` (or
-`ZcashError.rustProposeSendMaxFromPools`).
+`ZcashError.rustProposalUnsupportedAddress` for such an address before NU8, as before. Once NU8 is
+active they propose a version 7 transaction, and a balance below the smallest a post-quantum output
+may carry fails with kind `.invalidAmount` in `ZcashError.rustProposeSendMaxTransfer`.
 
 Before:
 
@@ -255,29 +320,65 @@ do {
     )
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .noSupportedReceivers {
     showRecipientNotSupported()
-} catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidPaymentRequest {
-    showZeroAmountNotAllowed()
 } catch ZcashError.rustProposeTransfer(let report) where report.kind == .invalidAmount {
-    showAmountTooSmallForRecipient()
+    // A zero amount, and from NU8 an amount below the smallest a post-quantum output may carry.
+    showAmountNotAllowedForRecipient()
+} catch ZcashError.rustProposalTransparentMemo {
+    showMemoNotAllowedForRecipient()
 }
 ```
 
 `proposeTransfer(accountUUID:recipient:amount:memo:sizeBound:)` (`ZcashError.rustProposeTransfer`),
-`proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`
-(`ZcashError.rustProposeTransferFromPools`),
-`proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`
-(`ZcashError.rustProposeTransparentTransfer`), and `proposefulfillingPaymentURI(_:accountUUID:)`
-and `proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
+`proposefulfillingPaymentURI(_:accountUUID:)` and
+`proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`
 (`ZcashError.rustProposeTransferFromURI`) change the same way.
+
+## A memo to a recipient paid only through a transparent output fails with `rustProposalTransparentMemo`
+
+A memo can ride only in a shielded output. Where the recipient is paid only through a transparent
+output, the call now throws `ZcashError.rustProposalTransparentMemo`:
+
+| Call | Transparent or TEX address | Post-quantum-only unified address |
+|---|---|---|
+| `proposeTransfer(...)` and `proposeSendMax(...)`, every `sizeBound:` variant, on `SDKSynchronizer` and `SlipstreamSynchronizer` | `ZcashError.synchronizerSendMemoToTransparentAddress`, as before | `ZcashError.rustProposalTransparentMemo` |
+| `proposefulfillingPaymentURI(...)` | `ZcashError.rustProposalTransparentMemo` | `ZcashError.rustProposalTransparentMemo` |
+
+For a payment URI to a transparent or TEX address the call threw
+`ZcashError.rustProposeTransferFromURI` with kind `.invalidPaymentRequest`. For a transfer to a
+post-quantum-only address it threw `ZcashError.rustProposeTransfer` or
+`ZcashError.rustProposeSendMaxTransfer`.
+
+Before:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposefulfillingPaymentURI(uri, accountUUID: account)
+} catch ZcashError.rustProposeTransferFromURI(let report) where report.kind == .invalidPaymentRequest {
+    showMemoNotAllowedForRecipient()
+}
+```
+
+After:
+
+```swift
+do {
+    let proposal = try await synchronizer.proposefulfillingPaymentURI(uri, accountUUID: account)
+} catch ZcashError.rustProposalTransparentMemo {
+    showMemoNotAllowedForRecipient()
+}
+```
+
+Keep matching `ZcashError.synchronizerSendMemoToTransparentAddress` for a transfer to a transparent
+or TEX address, and add `ZcashError.rustProposalTransparentMemo` for a post-quantum-only one.
 
 ## From NU8, no transaction moves value into the Sapling pool
 
 From NU8 activation (ZIP 219), creating a transaction whose Sapling outputs are worth more than its
 Sapling spends fails, although the proposal for it succeeds: for example, a payment to a Sapling
-address funded from Orchard or transparent funds. Testnet activates NU8 at height 4,726,000, so a
-transaction built there for a block at or above that height is affected. Mainnet has no NU8
-activation height in this release. A network from `ZcashNetworkBuilder.regtest(activationHeights:)`
-or `ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
+address funded from Orchard or transparent funds. Mainnet activates NU8 at height 3,685,000 and
+testnet at 4,726,000, so a transaction built there for a block at or above that height is affected.
+A network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+`ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
 `NetworkActivationHeights.nu8` is set.
 
 Before:
@@ -313,8 +414,8 @@ do {
 
 The migration pauses new scheduled work before NU7 and judges a run that an upgrade stranded. It now
 does the same at NU8, and at any later upgrade that librustzcash gives an activation height. On
-testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. Mainnet has no NU8 height in this release,
-so its answers do not change.
+testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. On mainnet, NU7 activates at 3,543,405
+and NU8 at 3,685,000.
 
 `migrationAvailability()` on testnet, by the wallet's next block:
 
@@ -324,21 +425,31 @@ so its answers do not change.
 | 4,465,026 to 4,725,999 | `.available`, `activationHeight` 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,726,000 |
 | 4,726,000 and above | `.available`, `activationHeight` 4,465,026 | `.available`, `activationHeight` 4,726,000 |
 
+`migrationAvailability()` on mainnet, by the wallet's next block:
+
+| Next block | Before | Now |
+|---|---|---|
+| Below 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,543,405 | the same |
+| 3,543,405 to 3,684,999 | `.available`, `activationHeight` 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,685,000 |
+| 3,685,000 and above | `.available`, `activationHeight` 3,543,405 | `.available`, `activationHeight` 3,685,000 |
+
 The calls that plan, build, sign, store or rebuild a scheduled run throw
-`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window. The immediate lane
-is never paused.
+`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window on testnet, and
+`ZcashError.migrationPausedUntilNetworkUpgrade(3_685_000)` on mainnet. The immediate lane is never
+paused, and proving and broadcasting a run already signed go on.
 
 A run already in flight is paused in the same window. A rebuild or a re-plan gets
-`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight: 4_726_000)`, which past NU7
-used to be open. `restartCurrentMigrationStep` answers
-`.cancelledUntilNetworkUpgrade(activationHeight: 4_726_000)`.
+`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight:)` with NU8's height, which past
+NU7 used to be open. `restartCurrentMigrationStep` answers
+`.cancelledUntilNetworkUpgrade(activationHeight:)` with NU8's height.
 
 A run with a transaction still unmined when NU8 activates is stranded by NU8:
 
-- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight: 4_465_026)`
-  at once, NU7's height.
-- Now: it answers `.interruptedByNetworkUpgrade(activationHeight: 4_726_000)`. When the transaction
-  may already have been sent, it answers `.reevaluate` until the wallet has scanned block 4,725,999.
+- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight:)` at once,
+  with NU7's height.
+- Now: it answers `.interruptedByNetworkUpgrade(activationHeight:)` with NU8's height. When the
+  transaction may already have been sent, it answers `.reevaluate` until the wallet has scanned the
+  block before NU8 (4,725,999 on testnet, 3,684,999 on mainnet).
 
 No code edit is needed. An app that shows these heights must show the returned height, or say "the
 network upgrade", and not name NU7.
@@ -412,6 +523,42 @@ default:
 }
 ```
 
+## Custom network heights activate in order
+
+Network upgrades activate in order on a network from `ZcashNetworkBuilder.regtest(activationHeights:)`
+or `ZcashNetworkBuilder.custom(base:activationHeights:)`. A `nil` height in
+`NetworkActivationHeights` meant that the upgrade never activates. Now it means the upgrade has no
+height of its own: it activates together with the next upgrade that has a height, and never when no
+later upgrade has one. Sapling follows the same rule: with `sapling` `nil` it activates with the next
+upgrade that has a height, and the network starts at that height, where it started at 1. Heights
+that go backwards, an upgrade's height below an earlier upgrade's, are not registered, and a network
+registered earlier in the process stays in effect: `prepare` of `SDKSynchronizer` and
+`SlipstreamSynchronizer` and the throwing methods of `OrchardMigration` throw
+`ZcashError.customNetworkActivationOrder`.
+
+Before:
+
+```swift
+// NU7 never activated, while NU8 activated at 1,000.
+let heights = NetworkActivationHeights(
+    overwinter: 1, sapling: 1, blossom: 1, heartwood: 1, canopy: 1,
+    nu5: 1, nu6: 1, nu6_1: 1, nu6_2: 1, nu6_3: 1, nu8: 1_000
+)
+```
+
+After:
+
+```swift
+// NU7 activates with NU8 at 1,000. Give NU7 a height to activate it earlier: no network activates
+// NU8 without NU7.
+let heights = NetworkActivationHeights(
+    overwinter: 1, sapling: 1, blossom: 1, heartwood: 1, canopy: 1,
+    nu5: 1, nu6: 1, nu6_1: 1, nu6_2: 1, nu6_3: 1, nu7: 1_000, nu8: 1_000
+)
+```
+
+Mirror the `nuparams` of the node you connect to, which activates its upgrades in the same order.
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now
@@ -423,6 +570,84 @@ For generic macOS or iOS Simulator destinations, add `ARCHS=arm64` to `xcodebuil
 build and archive commands. An Apple Silicon host alone may still request x86_64 for a
 generic destination. Keep `-skipMacroValidation` and an explicit `-derivedDataPath`
 outside the Xcode app's DerivedData directory on these commands.
+
+## TLS: the process-wide rustls provider offers the post-quantum key exchange
+
+The SDK now installs the Slipstream engine's rustls crypto provider (aws-lc-rs, X25519MLKEM768 offered first)
+as the process-wide default when the Rust layer initializes, and again before it creates a Tor client or opens a
+voting session, so that whichever starts first, the default is the same. Before, the Tor client installed ring.
+Nothing to change for most apps:
+
+- An app that installs a rustls provider of its own (from another Rust library in the same process) before the
+  SDK initializes keeps it; the engine's OHTTP and lightwalletd connections still offer X25519MLKEM768, since the
+  engine passes its provider to them explicitly. The TLS clients that use the default (Arti's TLS to Tor relays,
+  `zcash_client_backend`'s Tor HTTP client) follow that provider.
+- Arti's ClientHello to Tor relays now carries an X25519MLKEM768 key share, so it differs from the one the SDK sent
+  before.
+- With two rustls providers linked, rustls no longer picks a default by itself: Rust code in the same process that
+  builds a TLS client from the default before the SDK initializes panics. Initialize the SDK first.
+- Each XCFramework slice grows (about 1.5 MB or more): aws-lc is linked next to ring, which the Tor support of
+  `zcash_client_backend` still needs.
+- A build of the XCFramework outside the SDK's scripts must keep `IPHONEOS_DEPLOYMENT_TARGET` set for the iOS
+  slices (16.0). Without it aws-lc is compiled for another minimum and the link fails with an undefined
+  `___chkstk_darwin`.
+
+## OHTTP version 2 envelope in the sync engine
+
+The version 2 settings of `OHTTPConfiguration` now reach the Slipstream engine too, which reads the version 2
+envelope through the SDK's own verifier of the network (one verification budget and one anti-rollback state per
+network for both).
+
+- Call `OHTTPEndpoints.configure(_:)` before the first sync. The engine gets the settings once `configure(_:)`
+  accepted the whole configuration (and again before each sync start or voting session). A sync session that is
+  running when the settings change keeps the ones it started with; the next session uses the new ones.
+- The engine keeps the verifier it got for the process. Once `configure(_:)` accepted a network's version 2
+  keys, it refuses any configuration with other post-quantum settings for that network (other keys, floor, minimum
+  generation or state directory) or without them, `nil` included (OHTTP off), with
+  `ZcashError.ohttpConfigurationInvalid` naming `signing_pubkey_v2_ed25519`, and the configuration in force stays.
+  Turn version 2 off, or change its keys, by shipping a release with the new settings (the change applies after a
+  restart); a planned key rotation uses the successor pair (`signingPublicKeyV2Ed25519Next` /
+  `signingPublicKeyPQNext`), carried ahead of time. An app that reconfigures from a remote configuration while
+  running gets the whole new configuration refused when a post-quantum value of such a network differs (relay or
+  gateway changes included): keep the configuration in force and apply the new one at the next launch. The relay
+  weights key (`relayWeightsPublicKeyPQ`) may change. Tests that turn
+  version 2 on cannot turn it off again in the same process.
+- `clearSenderPool()` also empties the engine's pool; a sync that is running refills it as it seals, so clear it
+  after the sync stopped when the app goes to the background.
+- `ZcashError` and `ZcashErrorCode` have two new cases. An exhaustive `switch` over either stops compiling until
+  they are handled:
+  - `rustSlipstreamOhttpEnvelopeStateFailed(_:)` (`ZRUST0192`): the sync failed because the network's version 2
+    anti-rollback state cannot be read, or its storage fails. Its `OHTTPEnvelopeV2StateStatus` says what the check found.
+  - `rustOhttpEnvelopeV2StateReset(_:)` (`ZRUST0193`): `OHTTPEndpoints.resetEnvelopeV2State(for:)` removed
+    nothing (or, after removing the state, the engine refused the verifier again: the message says which).
+
+The status is read from the shared state when the sync fails, so the attribution is by the state, not by the
+engine's error: any failed pass while the state fails is reported as the state's failure. A write failure only the
+engine met is reported as `rustSlipstreamSyncFailed`.
+
+A state that cannot be read (damaged) or that holds the other network's state (a misplaced file, which the reset
+does not touch) blocks every key fetch of the network, the SDK's and
+the engine's, until the app repairs it. A state whose storage fails (protected data before the first unlock, a full
+disk) repairs itself once the storage works again.
+
+```swift
+case .rustSlipstreamOhttpEnvelopeStateFailed(let status):
+    if status.isRepairedByReset {
+        // The stored state cannot be read (damaged, or written by a newer release before a downgrade). Removing it
+        // is the app's decision, never automatic: until the next envelope is accepted, only the release's floors and
+        // keys protect against an older envelope. Offer it (a user action, or a support flow), and only then call
+        // `try OHTTPEndpoints.resetEnvelopeV2State(for: network)` and restart the sync (the running session keeps
+        // its failure).
+    } else if status == .otherNetwork {
+        // The network's state file (`ohttp-anti-rollback-<network>.bin` in `envelopeV2StateDirectory`) holds the other
+        // network's state: a file copied or moved there. The reset does not touch it; find out how it got there.
+    } else {
+        // The storage fails (for example before the first unlock): retry later.
+    }
+case .rustOhttpEnvelopeV2StateReset:
+    // Nothing was removed: the state reads again, holds the other network's state, or its storage fails.
+    break
+```
 
 ## OHTTP configuration at runtime
 
@@ -1703,10 +1928,12 @@ same height.
 Voting accepts Ironwood notes at NU6.3, NU7 and NU8 snapshots. Testnet activates NU8 at height
 4,726,000 and the voting schedule agrees, so a testnet round whose snapshot is at or above it opens.
 A custom or regtest network is refused at a snapshot where its consensus branch differs from the
-one its base network's voting schedule selects. The mainnet and regtest schedules have no NU8
-height, so a network based on either that sets `NetworkActivationHeights.nu8` is refused at a
-snapshot at or above that height. A testnet-based network with NU8 at 4,726,000 agrees and is
-accepted. The TX1 PCZT signing profile remains V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
+one its base network's voting schedule selects. Mainnet activates NU8 at 3,685,000 and its voting
+schedule agrees, so a mainnet round whose snapshot is at or above it opens. The regtest schedule
+has no NU8 height, so a regtest-based network that sets `NetworkActivationHeights.nu8` is refused at
+a snapshot at or above that height. A mainnet-based network with NU8 at 3,685,000, or a
+testnet-based one with NU8 at 4,726,000, agrees and is accepted.
+The TX1 PCZT signing profile remains V6/NU6.3. The supplied snapshot branch is checked against the voting base identity's schedule, so a
 custom registered schedule must select the same branch as that identity at the round's snapshot.
 Standard mainnet and testnet schedules align with their own voting identities.
 `makeVotingRoundSession(backend:inputs:binding:route:isCustomServer:epoch:)` compares them and refuses, naming both
@@ -2674,8 +2901,10 @@ Custom networks let the SDK talk to a custom-parameter chain (for example a modi
 Ironwood testing backend) whose network upgrades activate at arbitrary heights:
 
 - `ZcashNetworkBuilder.regtest(activationHeights:)` builds a regtest-identity network with the given
-  `NetworkActivationHeights` (a `nil` height means "not activated"; the heights are not validated —
-  mirror the `nuparams` of the node/`lightwalletd` you connect to).
+  `NetworkActivationHeights`. Network upgrades activate in order: a `nil` height means the upgrade
+  has no height of its own and activates together with the next upgrade that has one, or not at all
+  when no later upgrade has one. Heights that go backwards, an upgrade below an earlier one, are not
+  registered, and `prepare` throws `ZcashError.customNetworkActivationOrder`. Mirror the `nuparams` of the node/`lightwalletd` you connect to.
 - `ZcashNetworkBuilder.custom(base:activationHeights:)` combines a chosen base identity (address
   encoding + expected `chainName`, e.g. `.mainnet` for a modified-mainnet backend) with custom
   heights. On-disk databases still use the `regtest`-slot name prefix, so a custom network never

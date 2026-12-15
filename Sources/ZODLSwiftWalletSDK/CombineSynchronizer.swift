@@ -211,50 +211,32 @@ public protocol CombineSynchronizer {
         sizeBound: TransactionSizeBound
     ) -> SinglePublisher<Proposal, Error>
 
-    /// Combine counterpart of `Synchronizer.proposeTransfer(accountUUID:recipient:amount:memo:fromShieldedPools:)`.
-    @_spi(QuantumSafe)
-    func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) -> SinglePublisher<Proposal, Error>
-
-    /// Combine counterpart of `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:fromShieldedPools:)`.
-    @_spi(QuantumSafe)
-    func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) -> SinglePublisher<Proposal, Error>
-
-    /// Combine counterpart of `Synchronizer.proposeTransparentTransfer(accountUUID:recipient:amount:memo:)`.
-    @_spi(QuantumSafe)
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) -> SinglePublisher<Proposal, Error>
-
     /// Combine counterpart of `Synchronizer.quantumSafeAvailability(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeConditions(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error>
 
     /// Combine counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error>
 
-    /// Combine counterpart of `Synchronizer.quantumSafeBalance(accountUUID:)`.
-    @_spi(QuantumSafe)
-    func quantumSafeBalance(accountUUID: AccountUUID) -> SinglePublisher<PoolBalance, Error>
-
     /// Combine counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
     @_spi(QuantumSafe)
     func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error>
+
+    /// Combine counterpart of `Synchronizer.quantumSafeMoveFee(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<Zatoshi, Error>
+
+    /// Combine counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error>
 
     /// Combine counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
     @_spi(QuantumSafe)

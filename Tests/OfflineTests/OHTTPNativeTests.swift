@@ -273,6 +273,34 @@ final class OHTTPNativeTests: XCTestCase {
         XCTAssertEqual(OHTTPNative.gatewayHost(for: .testnet), OHTTPTestSupport.testnetHost)
     }
 
+    func testTheVersion2StateStatusFollowsTheCoreCodes() {
+        let expected: [(Int32, OHTTPEnvelopeV2StateStatus)] = [
+            (0, .off), (1, .readable), (2, .unreadable), (3, .otherNetwork), (4, .storageFailing), (-1, .unknown), (5, .unknown)
+        ]
+        for (code, status) in expected {
+            XCTAssertEqual(OHTTPEnvelopeV2StateStatus(code: code), status)
+        }
+        XCTAssertEqual(
+            [OHTTPEnvelopeV2StateStatus.unreadable, .otherNetwork, .storageFailing].map(\.isFailing),
+            [true, true, true]
+        )
+        XCTAssertEqual([OHTTPEnvelopeV2StateStatus.off, .readable, .unknown].map(\.isFailing), [false, false, false])
+        XCTAssertEqual(
+            [OHTTPEnvelopeV2StateStatus.unreadable, .otherNetwork, .storageFailing].map(\.isRepairedByReset),
+            [true, false, false]
+        )
+    }
+
+    func testWithoutTheVersion2EnvelopeTheStateIsOffAndNotReset() {
+        // The example configuration has no version 2 keys. (A test never turns them on: the engine of the test process
+        // would keep them for good.)
+        XCTAssertEqual(OHTTPEndpoints.envelopeV2StateStatus(for: .testnet), .off)
+        XCTAssertEqual(OHTTPEndpoints.envelopeV2StateStatus(for: .mainnet), .off)
+        XCTAssertThrowsError(try OHTTPEndpoints.resetEnvelopeV2State(for: .testnet)) { error in
+            XCTAssertEqual((error as? ZcashError)?.code, .rustOhttpEnvelopeV2StateReset)
+        }
+    }
+
     func testEveryRelayIsPermittedWithoutVersion2RelayWeights() {
         XCTAssertTrue(OHTTPNative.relayPermitted(OHTTPTestSupport.exampleTestnet.relayURL, for: OHTTPTestSupport.testnetHost))
         XCTAssertTrue(OHTTPNative.relayPermitted("https://other.example/relay", for: "not-a-gateway.example"))

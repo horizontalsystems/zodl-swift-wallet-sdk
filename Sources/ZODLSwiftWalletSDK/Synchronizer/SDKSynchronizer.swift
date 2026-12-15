@@ -196,6 +196,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             throw error
         }
 
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
+
         let initResult = try await self.initializer.initialize(
             with: seed,
             walletBirthday: walletBirthday,
@@ -533,70 +538,6 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        try throwIfUnprepared()
-
-        try recipient.ensureMemoIsAllowed(memo)
-
-        return try await transactionEncoder.proposeTransfer(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            amount: amount,
-            memoBytes: memo?.asMemoBytes(),
-            fromShieldedPools: pools,
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
-    public func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        try throwIfUnprepared()
-
-        try recipient.ensureMemoIsAllowed(memo)
-
-        return try await transactionEncoder.proposeSendMax(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            memoBytes: memo?.asMemoBytes(),
-            mode: mode,
-            fromShieldedPools: pools,
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
-    public func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) async throws -> Proposal {
-        try throwIfUnprepared()
-
-        try recipient.ensureMemoIsAllowed(memo)
-
-        return try await transactionEncoder.proposeTransparentTransfer(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            amount: amount,
-            memoBytes: memo?.asMemoBytes(),
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
     public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
         // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
         QuantumSafeGate.availability(
@@ -605,16 +546,14 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
-    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
-        throw ZcashError.quantumSafeNotSupported
+    public func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
     }
 
-    // UPSTREAM(lrz): post-quantum balance apart from transparent (COR-3361)
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        throw ZcashError.quantumSafeNotSupported
+    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
     }
 
     @_spi(QuantumSafe)
@@ -631,13 +570,24 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
         // the balance, which the stale-tip mask zeroes, because this read is not masked.
         let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
-        // UPSTREAM(lrz): the fee of a move for a selection, without a proposal (COR-3362 item 4)
-        // Nothing is left out here: a source whose move would deliver no more than the smallest output
-        // needs the fee of that move, which librustzcash cannot give without building the proposal.
         return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+    }
+
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
@@ -646,7 +596,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,

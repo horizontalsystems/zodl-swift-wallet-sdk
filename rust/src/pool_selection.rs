@@ -1,14 +1,9 @@
-//! Proposals that spend only from the pools the caller chooses.
+//! Transfer proposals under a [`SpendPolicy`].
 //!
-//! A transfer is proposed by [`propose_transfer`] under a [`SpendPolicy`], which names the pools
-//! its inputs may come from. The FFI's ordinary transfers (`zcashlc_propose_transfer` and
+//! A transfer is proposed by [`propose_transfer`] under a [`SpendPolicy`], which names the funds
+//! its inputs may come from. The FFI's transfers (`zcashlc_propose_transfer` and
 //! `zcashlc_propose_transfer_from_uri`) pass [`SpendPolicy::default`]: every shielded pool and no
-//! transparent funds. `zcashlc_propose_transfer_from_pools` passes the shielded pools the caller
-//! chose, as a bit set [`shielded_pools`] decodes, and `zcashlc_propose_transparent_transfer`
-//! passes [`transparent_spend_policy`]: transparent funds only. A send-max over chosen pools is
-//! the user's send-max, [`send_max::propose`](crate::send_max::propose), over those pools.
-//!
-//! There is no transparent send-max: upstream's send-max selects shielded notes only.
+//! transparent funds.
 //!
 //! The decoders here turn the FFI's arguments into domain values, with the classified errors the
 //! wallet reports for a malformed argument. None of their messages carries the argument.
@@ -20,16 +15,13 @@ use zcash_address::ZcashAddress;
 use zcash_client_backend::{
     data_api::{
         InputSource, MaxSpendMode, WalletRead, WalletWrite,
-        wallet::{
-            ConfirmationsPolicy,
-            input_selection::{SpendPolicy, TransparentSpendPolicy},
-        },
+        wallet::{ConfirmationsPolicy, input_selection::SpendPolicy},
     },
     fees::{SplitPolicy, StandardFeeRule},
     proposal::Proposal,
     zip321::{Payment, TransactionRequest},
 };
-use zcash_protocol::{ShieldedPool, consensus::Parameters, memo::MemoBytes, value::Zatoshis};
+use zcash_protocol::{consensus::Parameters, memo::MemoBytes, value::Zatoshis};
 
 use crate::error_report::{ClassifiedError, ErrorKind};
 use crate::ffi;
@@ -38,81 +30,8 @@ use crate::size_bound::{self, TransactionSizeBound};
 #[cfg(test)]
 mod tests;
 
-/// The bit that selects the Sapling pool in the FFI's pool bit set.
-pub(crate) const SAPLING: u32 = 1 << 0;
-
-/// The bit that selects the Orchard pool in the FFI's pool bit set.
-pub(crate) const ORCHARD: u32 = 1 << 1;
-
-/// The bit that selects the Ironwood pool in the FFI's pool bit set.
-pub(crate) const IRONWOOD: u32 = 1 << 2;
-
-/// Every bit the FFI's pool bit set may carry.
-const KNOWN_POOLS: u32 = SAPLING | ORCHARD | IRONWOOD;
-
-/// Every pool set the FFI's bit set can name, indexed by its bits, in [`ShieldedPool`] order.
-///
-/// A table rather than a set built per call so that a choice is `'static`, as
-/// [`send_max::SendMaxRequest`](crate::send_max::SendMaxRequest) holds its pools. Index 0, the
-/// empty set, is never returned: [`shielded_pools`] refuses it.
-const POOL_SETS: [&[ShieldedPool]; 8] = [
-    &[],
-    &[ShieldedPool::Sapling],
-    &[ShieldedPool::Orchard],
-    &[ShieldedPool::Sapling, ShieldedPool::Orchard],
-    &[ShieldedPool::Ironwood],
-    &[ShieldedPool::Sapling, ShieldedPool::Ironwood],
-    &[ShieldedPool::Orchard, ShieldedPool::Ironwood],
-    &[
-        ShieldedPool::Sapling,
-        ShieldedPool::Orchard,
-        ShieldedPool::Ironwood,
-    ],
-];
-
 /// A transfer proposal over a wallet whose received notes are identified by `NoteRef`.
 pub(crate) type TransferProposal<NoteRef> = Proposal<StandardFeeRule, NoteRef>;
-
-/// Decodes the FFI's pool bit set ([`SAPLING`], [`ORCHARD`], [`IRONWOOD`]) into the shielded
-/// pools it chooses.
-///
-/// Refuses a set that chooses no pool, which could only ever propose nothing, and a set with a
-/// bit this build does not know, rather than ignoring the bit and spending from fewer pools than
-/// the caller asked for.
-pub(crate) fn shielded_pools(
-    bits: u32,
-    context: &'static str,
-) -> Result<&'static [ShieldedPool], ClassifiedError> {
-    let unknown_pool =
-        || ClassifiedError::new(context, ErrorKind::NoteSelectionFailed, "unknown pool");
-    if bits == 0 {
-        return Err(ClassifiedError::new(
-            context,
-            ErrorKind::NoteSelectionFailed,
-            "no shielded pool selected",
-        ));
-    }
-    if bits & !KNOWN_POOLS != 0 {
-        return Err(unknown_pool());
-    }
-    usize::try_from(bits)
-        .ok()
-        .and_then(|index| POOL_SETS.get(index))
-        .copied()
-        .ok_or_else(unknown_pool)
-}
-
-/// The policy that spends notes from `pools` and no transparent funds.
-pub(crate) fn shielded_spend_policy(pools: &[ShieldedPool]) -> SpendPolicy {
-    SpendPolicy::shielded_pools(pools.iter().copied())
-}
-
-/// The policy that spends transparent funds only: non-coinbase outputs received by any of the
-/// account's transparent receivers, as many as the payment needs. Spending outputs of more than
-/// one receiver links those receivers on-chain.
-pub(crate) fn transparent_spend_policy() -> SpendPolicy {
-    SpendPolicy::shielded_pools([]).with_transparent(TransparentSpendPolicy::any_account_addr())
-}
 
 /// Decodes a recipient address.
 pub(crate) fn recipient(to: &str, context: &'static str) -> Result<ZcashAddress, ClassifiedError> {
@@ -179,17 +98,13 @@ pub(crate) unsafe fn payment_request(
 
     let payment = Payment::new(to, Some(value), memo, None, None, vec![]).map_err(|e| {
         debug!("{context}: payment could not be constructed: {e}");
-        ClassifiedError::new(
-            context,
-            ErrorKind::InvalidPaymentRequest,
-            "the payment could not be constructed",
-        )
+        ClassifiedError::from_payment_error(context, &e, "the payment could not be constructed")
     })?;
     TransactionRequest::new(vec![payment]).map_err(|e| {
         debug!("{context}: transaction request could not be constructed: {e:?}");
-        ClassifiedError::new(
+        ClassifiedError::from_zip321_error(
             context,
-            ErrorKind::InvalidPaymentRequest,
+            &e,
             "the transaction request could not be constructed",
         )
     })

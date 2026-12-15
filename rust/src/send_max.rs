@@ -122,7 +122,7 @@ where
     // notes would pass review and fail only once its transaction is built. This mirrors
     // `propose_transfer`'s check, and can be removed once librustzcash gates send-max itself
     // (upstream fix in progress for zcash/librustzcash#2952).
-    proposal.check_transaction_size().map_err(|e| {
+    proposal.check_transaction_size(params).map_err(|e| {
         debug!("{context} failed: {e}");
         ClassifiedError::classify_proposal(context, &e)
     })?;

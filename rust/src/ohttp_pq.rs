@@ -932,6 +932,32 @@ struct EnvelopeV2Slot {
     values: EnvelopeV2Values,
     verifier: Arc<EnvelopeV2Verifier>,
     state_failure: Arc<StateFailure>,
+    /// How far these settings got towards the engine.
+    stage: SlotStage,
+}
+
+/// How far a network's version 2 settings got towards the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotStage {
+    /// Installed in this library; the app's whole configuration is not accepted yet, so the
+    /// engine may not get the verifier (the settings may still be taken back).
+    Pending,
+    /// The app's whole configuration was accepted ([`HandOff::Commit`]); the engine does not have
+    /// the verifier yet.
+    Accepted,
+    /// The engine has the verifier.
+    Handed,
+}
+
+/// What a [`hand_off_to_engine`] may hand over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandOff {
+    /// The app's whole configuration was accepted (`zcashlc_ohttp_envelope_v2_hand_off`): the
+    /// settings in force become accepted, then the engine gets every verifier it lacks.
+    Commit,
+    /// Before an engine use (a sync start, the anchor lookup, a voting session): only settings
+    /// accepted earlier, so that settings the app is still configuring never reach the engine.
+    AcceptedOnly,
 }
 
 /// The networks that require the version 2 envelope.
@@ -984,6 +1010,13 @@ fn verifier_of(
 /// state in the same directory.
 /// The state directory is made through `files` and the relay weights state opened through it,
 /// never here.
+///
+/// The Slipstream engine gets each new verifier as it is once the app's whole configuration is
+/// accepted ([`hand_off_to_engine`]): one
+/// verifier, one verification budget and one anti-rollback state per network for both layers.
+/// Once the engine has a network's verifier, any other post-quantum settings for that network
+/// (other keys, floors or state directory, or none) are refused (`signing_pubkey_v2_ed25519`)
+/// until the app restarts; a planned rotation uses the successor pair (`*_next`).
 pub(crate) fn configure_envelope_v2(
     files: &dyn crate::ohttp_state_files::StateFiles,
     state_dir: Option<&Path>,
@@ -1041,15 +1074,22 @@ pub(crate) fn configure_envelope_v2(
             let Some(values) = values.filter(|v| !v.keys.is_empty()) else {
                 continue;
             };
-            let same = current[slot(network)]
-                .as_ref()
-                .filter(|s| s.dir == dir && s.values == *values);
+            // The verifier is built from the keys, the floors and the directory: a change of the
+            // relay weights key alone keeps it (that key reaches the configuration through
+            // `ohttp_weights_v2::set_settings`).
+            let same = current[slot(network)].as_ref().filter(|s| {
+                s.dir == dir
+                    && s.values.keys == values.keys
+                    && s.values.min_signing_generation == values.min_signing_generation
+                    && s.values.pq_floor == values.pq_floor
+            });
             next[slot(network)] = Some(match same {
                 Some(s) => EnvelopeV2Slot {
                     dir: s.dir.clone(),
-                    values: s.values.clone(),
+                    values: values.clone(),
                     verifier: Arc::clone(&s.verifier),
                     state_failure: Arc::clone(&s.state_failure),
+                    stage: s.stage,
                 },
                 None => {
                     files.prepare_directory(dir).map_err(|_| Error::Setup {
@@ -1061,9 +1101,57 @@ pub(crate) fn configure_envelope_v2(
                         values: values.clone(),
                         verifier: Arc::new(verifier_of(network, dir, values)?),
                         state_failure: Arc::default(),
+                        stage: SlotStage::Pending,
                     }
                 }
             });
+        }
+    }
+    // The engine reads the same verifiers (`ohttp_engine`), handed to it by
+    // [`hand_off_to_engine`] once the app's whole configuration is accepted (never before). Each
+    // new one is checked here as the engine checks it, so that the hand-off cannot be refused
+    // later. Once the engine has a network's verifier, the network's post-quantum settings are
+    // fixed for the process (the engine has no way back, nor a way to swap the verifier of the
+    // clients it built).
+    let engine = crate::ohttp_engine::engine();
+    for network in [Network::Mainnet, Network::Testnet] {
+        let unchanged = match (&current[slot(network)], &next[slot(network)]) {
+            (Some(was), Some(is)) => Arc::ptr_eq(&was.verifier, &is.verifier),
+            _ => false,
+        };
+        if engine.is_installed(network) && !unchanged {
+            // The engine keeps the verifier it was handed for the process, and engine clients
+            // already built keep theirs: any other settings for the network (other keys, floors,
+            // state directory, or none) would split the layers. A planned key rotation uses the
+            // successor pair (`*_next`), which the settings in force already carry.
+            return Err(Error::Setup {
+                what: "version 2 settings (signing_pubkey_v2_ed25519, signing_pubkey_pq, their \
+                       successors, min_signing_generation, pq_floor, state directory)",
+                rule: "of a network the sync engine reads the version 2 envelope of may not change \
+                       until the app restarts",
+            });
+        }
+        match &next[slot(network)] {
+            None => {}
+            Some(is) => crate::ohttp_engine::check_hand_off(
+                network,
+                &is.verifier,
+                CompiledFloors::new(is.values.pq_floor, is.values.min_signing_generation),
+            )
+            .map_err(|e| Error::Setup {
+                what: "version 2 envelope verifier",
+                rule: match e {
+                    crate::ohttp_engine::HandOffError::OtherNetwork => {
+                        "must be of the network it is installed for"
+                    }
+                    crate::ohttp_engine::HandOffError::OtherFloors => {
+                        "must be built with the floors of its settings"
+                    }
+                    crate::ohttp_engine::HandOffError::Refused(_) => {
+                        "was refused by the sync engine"
+                    }
+                },
+            })?,
         }
     }
     // Committed from here on: a key verified under the settings before is not registered.
@@ -1087,6 +1175,56 @@ pub(crate) fn configure_envelope_v2(
     drop(current);
     crate::ohttp_weights_v2::set_settings(weights.0, weights.1);
     crate::ohttp_config::reapply(files);
+    Ok(())
+}
+
+/// Hands the verifier of each network with the version 2 envelope on that the engine does not
+/// have yet to `engine` (`envelope_v2::install_verifier`: the same verifier, its floors), for
+/// the settings the app's accepted configuration carries only ([`HandOff`]). Under the settings'
+/// write lock,
+/// as `configure_envelope_v2` and [`reset_envelope_v2_state`] are. Engine clients created
+/// afterwards read the version 2 envelope; a sync session already running keeps what it started
+/// with.
+pub(crate) fn hand_off_to_engine(
+    engine: &dyn crate::ohttp_engine::EngineEnvelopeV2,
+    what: HandOff,
+) -> Result<(), crate::ohttp_engine::HandOffError> {
+    let mut current = ENVELOPE_V2.write().unwrap_or_else(PoisonError::into_inner);
+    for network in [Network::Mainnet, Network::Testnet] {
+        let Some(slot) = current[slot(network)]
+            .as_mut()
+            .filter(|s| s.stage != SlotStage::Handed)
+        else {
+            continue;
+        };
+        if what == HandOff::Commit {
+            slot.stage = SlotStage::Accepted;
+        }
+        if slot.stage == SlotStage::Pending {
+            // Settings the app is still configuring: they reach the engine with the app's commit. An
+            // engine client created meanwhile is held to the network's floor (`ohttp_weights_v2`).
+            tracing::warn!(
+                network = network.as_str(),
+                "OHTTP version 2 settings not handed to the sync engine yet: the configuration is \
+                 being changed"
+            );
+            continue;
+        }
+        let floors = CompiledFloors::new(slot.values.pq_floor, slot.values.min_signing_generation);
+        engine
+            .install(network, Arc::clone(&slot.verifier), floors)
+            .inspect_err(|e| {
+                tracing::error!(network = network.as_str(), error = %e, "OHTTP version 2 hand-off");
+            })?;
+        slot.stage = SlotStage::Handed;
+        if crate::ohttp_engine::session_started() {
+            tracing::warn!(
+                network = network.as_str(),
+                "OHTTP version 2 settings handed to the sync engine after a sync session started: \
+                 a running session keeps its setup until it restarts"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1121,6 +1259,173 @@ pub(crate) fn envelope_v2(network: Network) -> Option<Arc<EnvelopeV2Verifier>> {
     ENVELOPE_V2.read().unwrap_or_else(PoisonError::into_inner)[slot(network)]
         .as_ref()
         .map(|s| Arc::clone(&s.verifier))
+}
+
+/// The code of [`StateStatus::Off`] (`zcashlc_ohttp_envelope_v2_state_status`).
+pub(crate) const ENVELOPE_V2_STATE_OFF: i32 = 0;
+/// The code of [`StateStatus::Readable`].
+pub(crate) const ENVELOPE_V2_STATE_READABLE: i32 = 1;
+/// The code of [`StateStatus::Unreadable`].
+pub(crate) const ENVELOPE_V2_STATE_UNREADABLE: i32 = 2;
+/// The code of [`StateStatus::OtherNetwork`].
+pub(crate) const ENVELOPE_V2_STATE_OTHER_NETWORK: i32 = 3;
+/// The code of [`StateStatus::StorageFailing`].
+pub(crate) const ENVELOPE_V2_STATE_STORAGE_FAILING: i32 = 4;
+/// The code of `zcashlc_ohttp_envelope_v2_state_status` when the check itself failed.
+pub(crate) const ENVELOPE_V2_STATE_INTERNAL_FAILURE: i32 = -1;
+
+/// What a check of a network's anti-rollback state finds ([`envelope_v2_state_status`]). The
+/// state is shared by this library and the engine (one verifier per network), so the check
+/// answers for both, whichever of them met the failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StateStatus {
+    /// The network does not read the version 2 envelope.
+    Off,
+    /// The state reads (or nothing is stored yet: the release's floors apply alone).
+    Readable,
+    /// The stored state is no state this release can read (damaged, truncated, an unknown
+    /// format). Repaired by [`reset_envelope_v2_state`].
+    Unreadable,
+    /// The file holds the state of the other network (a misplaced file). Not reset: the app has to
+    /// find out how it got there.
+    OtherNetwork,
+    /// The storage fails (the file cannot be opened or read). Not repaired by removing the file:
+    /// the storage has to work again (protected data before the first unlock, a full disk).
+    StorageFailing,
+}
+
+impl StateStatus {
+    /// The status code of the FFI (`zcashlc_ohttp_envelope_v2_state_status`).
+    pub(crate) fn code(self) -> i32 {
+        match self {
+            Self::Off => ENVELOPE_V2_STATE_OFF,
+            Self::Readable => ENVELOPE_V2_STATE_READABLE,
+            Self::Unreadable => ENVELOPE_V2_STATE_UNREADABLE,
+            Self::OtherNetwork => ENVELOPE_V2_STATE_OTHER_NETWORK,
+            Self::StorageFailing => ENVELOPE_V2_STATE_STORAGE_FAILING,
+        }
+    }
+
+    fn of(verifier: &EnvelopeV2Verifier) -> Self {
+        match verifier.rollback().state() {
+            Ok(_) => Self::Readable,
+            Err(RollbackError::UnreadableState) => Self::Unreadable,
+            Err(RollbackError::OtherNetwork) => Self::OtherNetwork,
+            Err(_) => Self::StorageFailing,
+        }
+    }
+}
+
+/// Reads `network`'s anti-rollback state and tells whether it can be used now (the file is shared
+/// with the engine; an unreadable state shows whichever layer met it). A state that reads
+/// but whose last write by this library failed (a full disk, a read-only file system) within the
+/// verification window, with no envelope accepted since, is [`StateStatus::StorageFailing`]. A write failure only the engine
+/// met is not seen here (the engine keeps its own record). Reads the state file; never on the
+/// main thread.
+pub(crate) fn envelope_v2_state_status(network: Network, now: u64) -> StateStatus {
+    let Some((verifier, failure)) = envelope_v2_with_state(network) else {
+        return StateStatus::Off;
+    };
+    match StateStatus::of(&verifier) {
+        StateStatus::Readable
+            if failure
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|(error, at)| {
+                    matches!(error, RollbackError::Storage(_) | RollbackError::Contended)
+                        && now.saturating_sub(*at) < ENVELOPE_V2_VERIFICATION_WINDOW.as_secs()
+                }) =>
+        {
+            StateStatus::StorageFailing
+        }
+        status => status,
+    }
+}
+
+/// Repairs `network`'s anti-rollback state when it cannot be read ([`StateStatus::Unreadable`];
+/// a file holding the other network's state is not touched: that is a misplaced file, not a
+/// damaged one): removes the network's state file, under the lock its writers
+/// take and only if it is still unreadable then. Until the next envelope is accepted the
+/// release's compiled floors apply alone (the protection the removed state gave against an older
+/// envelope is gone; the floors, the signing keys and the minimum signing generation still
+/// hold). Then the network forgets its key and its prepared contexts, the record of the failure
+/// is dropped, and the engine gets the verifier again, so that both layers fetch the envelope
+/// afresh at their next request. Refused, with nothing changed, for a network without the
+/// version 2 envelope, a state that reads and a storage that fails. Once the file is removed the
+/// reset completes: a failure to make the removal durable is logged (the state that may come back
+/// after a crash is the stricter one).
+pub(crate) fn reset_envelope_v2_state(
+    files: &dyn crate::ohttp_state_files::StateFiles,
+    engine: &dyn crate::ohttp_engine::EngineEnvelopeV2,
+    network: Network,
+) -> Result<(), Error> {
+    // The whole reset runs under the settings' write lock, as `configure_envelope_v2` does: no
+    // other settings can be committed, or handed to the engine, between the check of the verifier
+    // and the engine's installation of it. The lock order is the same as there (the settings,
+    // then the state file's lock, then the keys); the state's failure record is taken once the
+    // file's lock is released, as an acceptance takes them in the other order without the
+    // settings' lock.
+    let current = ENVELOPE_V2.write().unwrap_or_else(PoisonError::into_inner);
+    let slot = current[slot(network)].as_ref().ok_or(Error::Setup {
+        what: "anti-rollback state",
+        rule: "exists only for a network with the version 2 envelope on",
+    })?;
+    // Settings the app is still configuring (and may take back) are not the ones to repair.
+    if slot.stage == SlotStage::Pending {
+        return Err(Error::Setup {
+            what: "anti-rollback state",
+            rule: "is reset only under accepted settings: the configuration is being changed",
+        });
+    }
+    let unreadable = || StateStatus::of(&slot.verifier) == StateStatus::Unreadable;
+    let outcome = files
+        .reset_rollback_state(&rollback_state_path(&slot.dir, network), &unreadable)
+        .map_err(|_| Error::Setup {
+            what: "anti-rollback state",
+            rule: "could not be removed: the storage fails",
+        })?;
+    if outcome == crate::ohttp_state_files::ResetOutcome::Kept {
+        return Err(Error::Setup {
+            what: "anti-rollback state",
+            rule: "is reset only when it cannot be read: it reads, holds the other network's state, \
+                   or its storage fails",
+        });
+    }
+    tracing::warn!(
+        network = network.as_str(),
+        "OHTTP version 2 anti-rollback state removed by the app; the release's floors apply \
+         alone until the next envelope is accepted"
+    );
+    // From here on the state is gone: everything that follows runs whatever happens.
+    *slot
+        .state_failure
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    bump_config_epoch();
+    forget_key(network);
+    // The engine gets the verifier again (a new installation: its caches and its record of the
+    // failure go). One it does not have yet gets it at the next hand-off.
+    if slot.stage == SlotStage::Handed {
+        let floors = CompiledFloors::new(slot.values.pq_floor, slot.values.min_signing_generation);
+        engine
+            .install(network, Arc::clone(&slot.verifier), floors)
+            .map_err(|e| {
+                tracing::error!(
+                    network = network.as_str(),
+                    error = %e,
+                    "OHTTP version 2 hand-off after the reset"
+                );
+                Error::Setup {
+                    what: "version 2 envelope verifier",
+                    rule: "was refused by the sync engine after the state was removed",
+                }
+            })?;
+    }
+    drop(current);
+    Ok(())
 }
 
 fn envelope_v2_any() -> bool {

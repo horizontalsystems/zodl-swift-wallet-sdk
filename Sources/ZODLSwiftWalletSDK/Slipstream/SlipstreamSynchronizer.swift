@@ -535,6 +535,10 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         if let initialisationError = initializer.urlsParsingError {
             throw initialisationError
         }
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
         torTransition.invalidate()
         torIntendedRunning = nil
         // Provisioning owns a route before capture, but releases it before entering the lifecycle
@@ -1111,9 +1115,21 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             let fullyScannedHeight = summary?.fullyScannedHeight ?? latestState.fullyScannedHeight
             let balances = summary?.accountBalances ?? latestState.accountsBalances
 
+            // Read on every tick in the error state (a file of about a hundred bytes), so that each failed pass is
+            // attributed by the state as it is then, whatever happened between two ticks.
+            let envelopeState = snap.state == 2
+                ? OHTTPEndpoints.envelopeV2StateStatus(for: initializer.network.networkType)
+                : nil
             let newStatus: InternalSyncStatus = {
                 switch snap.state {
-                case 2: return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
+                case 2:
+                    // The engine reports every failed pass alike. A failing version 2 anti-rollback state is the one
+                    // the app can act on (it is shared with the SDK's own OHTTP requests), so it gets its own error.
+                    // The attribution is by the state's status, not by the engine's error (it reports none).
+                    if let envelopeState, envelopeState.isFailing {
+                        return .error(ZcashError.rustSlipstreamOhttpEnvelopeStateFailed(envelopeState))
+                    }
+                    return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
                 default: return .disconnected
                 }
             }()
@@ -2087,79 +2103,6 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
-        // touches the engine handle, so without this check an unprepared call would reach the rust
-        // backend instead of failing with the documented `synchronizerNotPrepared`.
-        guard latestState.internalSyncStatus.isPrepared else {
-            throw ZcashError.synchronizerNotPrepared
-        }
-        try recipient.ensureMemoIsAllowed(memo)
-        return try await transactionEncoder.proposeTransfer(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            amount: amount,
-            memoBytes: memo?.asMemoBytes(),
-            fromShieldedPools: pools,
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
-    public func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>
-    ) async throws -> Proposal {
-        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
-        // touches the engine handle, so without this check an unprepared call would reach the rust
-        // backend instead of failing with the documented `synchronizerNotPrepared`.
-        guard latestState.internalSyncStatus.isPrepared else {
-            throw ZcashError.synchronizerNotPrepared
-        }
-        try recipient.ensureMemoIsAllowed(memo)
-        return try await transactionEncoder.proposeSendMax(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            memoBytes: memo?.asMemoBytes(),
-            mode: mode,
-            fromShieldedPools: pools,
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
-    public func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?
-    ) async throws -> Proposal {
-        // Parity with `SDKSynchronizer`'s `throwIfUnprepared()`: the encoder path below never
-        // touches the engine handle, so without this check an unprepared call would reach the rust
-        // backend instead of failing with the documented `synchronizerNotPrepared`.
-        guard latestState.internalSyncStatus.isPrepared else {
-            throw ZcashError.synchronizerNotPrepared
-        }
-        try recipient.ensureMemoIsAllowed(memo)
-        return try await transactionEncoder.proposeTransparentTransfer(
-            accountUUID: accountUUID,
-            recipient: recipient.stringEncoded,
-            amount: amount,
-            memoBytes: memo?.asMemoBytes(),
-            sizeBound: .consensus
-        )
-    }
-
-    @_spi(QuantumSafe)
     public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
         // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
         QuantumSafeGate.availability(
@@ -2168,16 +2111,14 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
     @_spi(QuantumSafe)
-    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
-        throw ZcashError.quantumSafeNotSupported
+    public func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
     }
 
-    // UPSTREAM(lrz): post-quantum balance apart from transparent (COR-3361)
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID) async throws -> PoolBalance {
-        throw ZcashError.quantumSafeNotSupported
+    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
     }
 
     @_spi(QuantumSafe)
@@ -2194,13 +2135,24 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
         // the balance, which the stale-tip mask zeroes, because this read is not masked.
         let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
-        // UPSTREAM(lrz): the fee of a move for a selection, without a proposal (COR-3362 item 4)
-        // Nothing is left out here: a source whose move would deliver no more than the smallest output
-        // needs the fee of that move, which librustzcash cannot give without building the proposal.
         return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        throw ZcashError.quantumSafeNotSupported
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+    }
+
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
@@ -2209,7 +2161,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         throw ZcashError.quantumSafeNotSupported
     }
 
-    // UPSTREAM(lrz): account post-quantum address in the wallet (COR-3357)
+    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,

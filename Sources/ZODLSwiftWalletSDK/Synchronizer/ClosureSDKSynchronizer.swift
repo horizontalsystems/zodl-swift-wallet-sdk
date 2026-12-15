@@ -146,65 +146,17 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
         }
     }
 
-    // swiftlint:disable function_parameter_count
-    @_spi(QuantumSafe)
-    public func proposeTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.proposeTransfer(
-                accountUUID: accountUUID,
-                recipient: recipient,
-                amount: amount,
-                memo: memo,
-                fromShieldedPools: pools
-            )
-        }
-    }
-
-    @_spi(QuantumSafe)
-    public func proposeSendMax(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        memo: Memo?,
-        mode: MaxSpendMode,
-        fromShieldedPools pools: Set<ShieldedPool>,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.proposeSendMax(
-                accountUUID: accountUUID,
-                recipient: recipient,
-                memo: memo,
-                mode: mode,
-                fromShieldedPools: pools
-            )
-        }
-    }
-    // swiftlint:enable function_parameter_count
-
-    @_spi(QuantumSafe)
-    public func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        recipient: Recipient,
-        amount: Zatoshi,
-        memo: Memo?,
-        completion: @escaping (Result<Proposal, Error>) -> Void
-    ) {
-        AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.proposeTransparentTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: memo)
-        }
-    }
-
     @_spi(QuantumSafe)
     public func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void) {
         AsyncToClosureGateway.executeAction(completion) {
             await self.synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeConditions(accountUUID: accountUUID)
         }
     }
 
@@ -216,16 +168,27 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
     }
 
     @_spi(QuantumSafe)
-    public func quantumSafeBalance(accountUUID: AccountUUID, completion: @escaping (Result<PoolBalance, Error>) -> Void) {
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.quantumSafeBalance(accountUUID: accountUUID)
+            try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
         }
     }
 
     @_spi(QuantumSafe)
-    public func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    ) {
         AsyncToClosureGateway.executeThrowingAction(completion) {
-            try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+            try await self.synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
         }
     }
 

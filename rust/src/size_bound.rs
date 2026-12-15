@@ -184,7 +184,7 @@ impl TransactionSizeBound {
             return Ok(());
         }
         if let Some(limit) = self.max_bytes {
-            if let Some(estimated) = step_serialized_sizes(proposal)
+            if let Some(estimated) = step_serialized_sizes(proposal, params)
                 .into_iter()
                 .find(|size| *size > limit)
             {
@@ -548,19 +548,23 @@ fn orchard_style_actions<NoteRef>(
     counted.unwrap_or(spends + outputs)
 }
 
-/// The estimated serialized size of each transaction of `proposal`, in step order.
+/// The estimated serialized size of each transaction of `proposal`, in step order. `params` select
+/// the transaction version the estimate assumes when the proposal names none: the one for its
+/// target height.
 ///
 /// `zcash_client_backend` estimates each step (`Step::estimated_serialized_size`) but exposes only
 /// their sum (`Proposal::estimated_serialized_size`) in this release. A step's own estimate is
 /// therefore read as the difference between the sums of the proposals made of the steps up to it
-/// and up to the one before: every step's estimate depends only on itself and on the earlier
-/// steps whose outputs it spends, so each difference is exactly that step's estimate.
-pub(crate) fn step_serialized_sizes<FeeRuleT: Clone, NoteRef: Clone>(
+/// and up to the one before: every step's estimate depends only on itself, on the earlier steps
+/// whose outputs it spends and on the transaction version, which each prefix shares with the whole
+/// proposal, so each difference is exactly that step's estimate.
+pub(crate) fn step_serialized_sizes<P: Parameters, FeeRuleT: Clone, NoteRef: Clone>(
     proposal: &Proposal<FeeRuleT, NoteRef>,
+    params: &P,
 ) -> Vec<usize> {
     let steps = proposal.steps();
     if steps.len() == 1 {
-        return vec![proposal.estimated_serialized_size()];
+        return vec![proposal.estimated_serialized_size(params)];
     }
     let mut sizes = Vec::with_capacity(steps.len());
     let mut total_before = 0;
@@ -576,8 +580,11 @@ pub(crate) fn step_serialized_sizes<FeeRuleT: Clone, NoteRef: Clone>(
         // A prefix of a valid proposal is valid: dropping later steps removes no reference an
         // earlier step depends on. Fall back to the whole proposal's sum, which never under-counts.
         .map_or_else(
-            |_| proposal.estimated_serialized_size(),
-            |p| p.estimated_serialized_size(),
+            |_| proposal.estimated_serialized_size(params),
+            |p| {
+                p.with_proposed_version(proposal.proposed_version())
+                    .estimated_serialized_size(params)
+            },
         );
         sizes.push(total.saturating_sub(total_before));
         total_before = total;

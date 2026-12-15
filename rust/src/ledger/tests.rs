@@ -21,7 +21,10 @@ use zcash_primitives::transaction::{
     fees::zip317,
 };
 use zcash_protocol::{
-    consensus::BlockHeight, local_consensus::LocalNetwork, memo::MemoBytes, value::Zatoshis,
+    consensus::{BlockHeight, NetworkUpgrade},
+    local_consensus::LocalNetwork,
+    memo::MemoBytes,
+    value::Zatoshis,
 };
 
 use super::*;
@@ -649,32 +652,33 @@ fn the_device_address_refuses_keys_it_cannot_use() {
 /// A regtest network stopping at NU6.2, so the builder emits V5 transactions. Its coin type is
 /// testnet's, which is the Ledger network the sessions are built for.
 fn v5_network() -> LocalNetwork {
-    LocalNetwork {
-        overwinter: Some(BlockHeight::from_u32(1)),
-        sapling: Some(BlockHeight::from_u32(2)),
-        blossom: Some(BlockHeight::from_u32(3)),
-        heartwood: Some(BlockHeight::from_u32(4)),
-        canopy: Some(BlockHeight::from_u32(5)),
-        nu5: Some(BlockHeight::from_u32(6)),
-        nu6: Some(BlockHeight::from_u32(7)),
-        nu6_1: Some(BlockHeight::from_u32(8)),
-        nu6_2: Some(BlockHeight::from_u32(9)),
-        nu6_3: None,
-        nu7: None,
-        nu8: None,
-    }
+    LocalNetwork::new(&V5_STEPS).expect("the heights increase with the upgrades")
 }
+
+/// The upgrades of [`v5_network`], at increasing heights.
+const V5_STEPS: [(NetworkUpgrade, BlockHeight); 9] = [
+    (NetworkUpgrade::Overwinter, BlockHeight::from_u32(1)),
+    (NetworkUpgrade::Sapling, BlockHeight::from_u32(2)),
+    (NetworkUpgrade::Blossom, BlockHeight::from_u32(3)),
+    (NetworkUpgrade::Heartwood, BlockHeight::from_u32(4)),
+    (NetworkUpgrade::Canopy, BlockHeight::from_u32(5)),
+    (NetworkUpgrade::Nu5, BlockHeight::from_u32(6)),
+    (NetworkUpgrade::Nu6, BlockHeight::from_u32(7)),
+    (NetworkUpgrade::Nu6_1, BlockHeight::from_u32(8)),
+    (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(9)),
+];
 
 /// A regtest network with every upgrade through NU8 active, so the builder emits V6 transactions
 /// that carry the NU8 consensus branch id (`0x42E13092`). Its coin type is testnet's, as for
 /// [`v5_network`].
 fn nu8_network() -> LocalNetwork {
-    LocalNetwork {
-        nu6_3: Some(BlockHeight::from_u32(10)),
-        nu7: Some(BlockHeight::from_u32(11)),
-        nu8: Some(BlockHeight::from_u32(12)),
-        ..v5_network()
-    }
+    let mut steps = V5_STEPS.to_vec();
+    steps.extend([
+        (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(10)),
+        (NetworkUpgrade::Nu7, BlockHeight::from_u32(11)),
+        (NetworkUpgrade::Nu8, BlockHeight::from_u32(12)),
+    ]);
+    LocalNetwork::new(&steps).expect("the heights increase with the upgrades")
 }
 
 const TARGET_HEIGHT: u32 = 10_000_000;

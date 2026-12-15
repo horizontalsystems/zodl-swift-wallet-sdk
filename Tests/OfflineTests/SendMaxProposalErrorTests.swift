@@ -40,6 +40,16 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(sendMaxProposalError(for: report(.transactionTooLarge)), .rustProposalTransactionTooLarge)
     }
 
+    func testTransparentMemoMapsToDedicatedCaseForEveryProposalCall() {
+        let memo = report(.transparentMemo)
+
+        XCTAssertEqual(
+            proposalError(for: memo, wrap: ZcashError.rustProposeTransfer),
+            .rustProposalTransparentMemo
+        )
+        XCTAssertEqual(pcztProposalError(for: memo), .rustProposalTransparentMemo)
+    }
+
     func testSendMaxTransparentMemo() {
         XCTAssertEqual(sendMaxProposalError(for: report(.transparentMemo)), .rustProposalTransparentMemo)
     }
@@ -81,13 +91,11 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(proposalError(for: failure) { .rustCreateToAddress($0) }, .rustCreateToAddress(failure))
     }
 
-    /// The send-max-only categories stay with their call site's case elsewhere.
+    /// The send-max-only category stays with its call site's case elsewhere.
     func testSendMaxOnlyCategoriesAreNotTypedOnOtherPaths() {
-        for kind in [RustErrorKind.transparentMemo, .noSupportedReceivers] {
-            let failure = report(kind)
+        let failure = report(.noSupportedReceivers)
 
-            XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure), "\(kind)")
-        }
+        XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure))
     }
 
     // MARK: - Codes and messages
@@ -110,6 +118,7 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(RustErrorKind(ffiValue: 21), .anchorNotFound)
         XCTAssertEqual(RustErrorKind(ffiValue: 22), .transactionTooLarge)
         XCTAssertEqual(RustErrorKind(ffiValue: 23), .transparentMemo)
-        XCTAssertEqual(RustErrorKind(ffiValue: 25), .unclassified)
+        // A value no kind will plausibly take, so this example does not move with every new kind.
+        XCTAssertEqual(RustErrorKind(ffiValue: 250), .unclassified)
     }
 }

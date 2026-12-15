@@ -28,8 +28,8 @@ final class RegtestActivationHeightsTests: XCTestCase {
         XCTAssertEqual(network.customActivationHeights, heights)
     }
 
-    func testRegtestSaplingActivationDefaultsToOneWhenUnset() {
-        let network = ZcashNetworkBuilder.regtest(activationHeights: NetworkActivationHeights(nu5: 100))
+    func testRegtestSaplingActivationDefaultsToOneWhenNoUpgradeHasAHeight() {
+        let network = ZcashNetworkBuilder.regtest(activationHeights: NetworkActivationHeights())
         XCTAssertEqual(network.saplingActivationHeight, 1)
     }
 

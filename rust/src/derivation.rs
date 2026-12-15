@@ -29,6 +29,7 @@ use zcash_keys::{
 use zcash_protocol::consensus::{NetworkConstants, NetworkType, Parameters};
 use zip32::{ChainCode, ChildIndex, DiversifierIndex, arbitrary, registered::PathElement};
 
+use crate::pq_recipient::{RecipientRoute, recipient_route};
 use crate::{decode_usk, ffi, free_ptr_from_vec, parse_network, unwrap_exc_or, unwrap_exc_or_null};
 
 enum AddressType {
@@ -169,6 +170,30 @@ pub unsafe extern "C" fn zcashlc_get_address_metadata(
         }
 
         Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Returns true when the address is a unified address for the specified network that the wallet
+/// pays through a post-quantum transparent output, false in any other case.
+///
+/// That holds when the address has a post-quantum P2SH receiver and neither an Orchard nor a
+/// Sapling one. It reads no wallet and does not say whether NU8 is active.
+///
+/// # Safety
+///
+/// - `address` must be non-null and must point to a null-terminated UTF-8 string.
+/// - The memory referenced by `address` must not be mutated for the duration of the function call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_is_post_quantum_transparent_address(
+    address: *const c_char,
+    network_id: u32,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let address = unsafe { CStr::from_ptr(address).to_str()? };
+
+        Ok(recipient_route(&network, address) == RecipientRoute::PostQuantum)
     });
     unwrap_exc_or(res, false)
 }

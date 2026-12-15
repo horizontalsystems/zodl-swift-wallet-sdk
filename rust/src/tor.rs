@@ -50,6 +50,9 @@ pub struct TorRuntime {
 impl TorRuntime {
     #[tracing::instrument]
     pub(crate) fn create(tor_dir: &Path, dangerously_trust_everyone: bool) -> anyhow::Result<Self> {
+        // Before the runtime and the client: `Client::create` installs ring as the process-wide
+        // provider when none is installed, and Arti's TLS would then stay classical.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = PreferredRuntime::create()?;
         let client = runtime.block_on(async {
             Client::create(tor_dir, |permissions: &mut fs_mistrust::MistrustBuilder| {

@@ -326,78 +326,6 @@ protocol ZcashRustBackendWelding {
         sizeBound: TransactionSizeBound
     ) async throws -> FfiProposal
 
-    // Disabled around the declarations rather than on the line before each: a `disable:next`
-    // between a doc comment and its symbol detaches the two.
-    // swiftlint:disable function_parameter_count
-
-    /// Constructs a proposal as `proposeTransfer` does, spending notes only from the shielded pools
-    /// `pools` names, and never transparent funds.
-    ///
-    /// A payment the chosen pools cannot cover throws `rustProposalInsufficientFunds`, even when the
-    /// account's other pools could cover it.
-    ///
-    /// - Parameter accountUUID: the account to spend from.
-    /// - Parameter to: recipient address.
-    /// - Parameter value: transaction amount in Zatoshi.
-    /// - Parameter memo: the `MemoBytes` for this transaction. pass `nil` when sending to transparent receivers
-    /// - Parameter pools: the pool bit set, as `Set<ShieldedPool>.ffiPoolBits()` builds it. An empty or
-    ///   unknown set is refused by the rust layer.
-    /// - Parameter sizeBound: the caps the proposal is held to below consensus.
-    /// - Throws: `rustProposalScanRequired`, `rustProposalInsufficientFunds`, `rustProposalTransactionTooLarge`,
-    ///   or otherwise `rustProposeTransferFromPools`.
-    func proposeTransferFromPools(
-        accountUUID: AccountUUID,
-        to address: String,
-        value: Int64,
-        memo: MemoBytes?,
-        pools: UInt32,
-        sizeBound: TransactionSizeBound
-    ) async throws -> FfiProposal
-
-    /// Constructs a send-max proposal as `proposeSendMaxTransfer` does, spending every spendable note
-    /// of the shielded pools `pools` names and none of the others.
-    ///
-    /// - Parameter accountUUID: the account to spend from.
-    /// - Parameter to: recipient address.
-    /// - Parameter memo: the `MemoBytes` for this transaction. pass `nil` when sending to transparent receivers
-    /// - Parameter mode: how much of the chosen pools' balance the proposal should target spending.
-    /// - Parameter pools: the pool bit set, as `Set<ShieldedPool>.ffiPoolBits()` builds it. An empty or
-    ///   unknown set is refused by the rust layer.
-    /// - Parameter sizeBound: the caps the proposal is held to below consensus.
-    /// - Throws: `rustProposalScanRequired`, `rustProposalInsufficientFunds`, `rustProposalTransactionTooLarge`,
-    ///   `rustProposalTransparentMemo`, `rustProposalUnsupportedAddress`, or otherwise `rustProposeSendMaxFromPools`.
-    func proposeSendMaxFromPools(
-        accountUUID: AccountUUID,
-        to address: String,
-        memo: MemoBytes?,
-        mode: MaxSpendMode,
-        pools: UInt32,
-        sizeBound: TransactionSizeBound
-    ) async throws -> FfiProposal
-    // swiftlint:enable function_parameter_count
-
-    /// Constructs a proposal as `proposeTransfer` does, spending only non-coinbase transparent outputs
-    /// received by any of the account's transparent receivers, never shielded notes. Change is shielded.
-    ///
-    /// Spending the outputs of more than one receiver links those receivers on-chain. A payment the
-    /// transparent funds cannot cover throws `rustProposalInsufficientFunds`, even when shielded notes
-    /// could cover it.
-    ///
-    /// - Parameter accountUUID: the account to spend from.
-    /// - Parameter to: recipient address.
-    /// - Parameter value: transaction amount in Zatoshi.
-    /// - Parameter memo: the `MemoBytes` for this transaction. pass `nil` when sending to transparent receivers
-    /// - Parameter sizeBound: the caps the proposal is held to below consensus.
-    /// - Throws: `rustProposalScanRequired`, `rustProposalInsufficientFunds`, `rustProposalTransactionTooLarge`,
-    ///   or otherwise `rustProposeTransparentTransfer`.
-    func proposeTransparentTransfer(
-        accountUUID: AccountUUID,
-        to address: String,
-        value: Int64,
-        memo: MemoBytes?,
-        sizeBound: TransactionSizeBound
-    ) async throws -> FfiProposal
-
     /// Proposes migrating the account's entire Orchard balance into the Ironwood pool.
     ///
     /// Sends the maximum from Orchard to the account's own internal receiver so nothing is
@@ -610,6 +538,25 @@ protocol ZcashRustBackendWelding {
     /// The conditions for Move to Quantum Safe to be available for the account.
     /// Throws when the wallet has no such account or cannot be read.
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
+
+    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks.
+    /// A second call stores only what is missing, and nothing when nothing is.
+    /// - Parameters:
+    ///   - accountUUID: the account to set up.
+    ///   - seed: the seed the account was derived from. It is lent to the rust layer for this call only.
+    /// - Throws: `rustProvisionQuantumSafeReceiversAccountNotFound`, `rustProvisionQuantumSafeReceiversNotSeedAccount`,
+    ///   `rustProvisionQuantumSafeReceiversSeedMismatch` or `rustProvisionQuantumSafeReceiversDerivationRefused` for those
+    ///   refusals, and `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
+
+    /// Returns the account's post-quantum P2SH address: the one the wallet issued last, or, when it has issued none, the one
+    /// it issues now from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is issued, every
+    /// call returns that same address: this call never issues a second one.
+    /// - Parameter accountUUID: the account whose address to return.
+    /// - Throws: `rustQuantumSafeAddressAccountNotFound`, `rustQuantumSafeAddressScanRequired`,
+    ///   `rustQuantumSafeAddressReceiversNotProvisioned` or `rustQuantumSafeAddressWindowFull` for those refusals, and
+    ///   `rustQuantumSafeAddress` with a redacted message for any other failure.
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
 
     /// Get an ephemeral single use transparent address
     func getSingleUseTransparentAddress(accountUUID: AccountUUID) async throws -> SingleUseTransparentAddress

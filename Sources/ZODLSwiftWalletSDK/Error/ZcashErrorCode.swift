@@ -23,6 +23,8 @@ public enum ZcashErrorCode: String {
     case initializerCantSetNoBackupFlagToGeneralStorageURL = "ZINIT0005"
     /// The seed passed to `prepare` does not match the seed-derived account(s) already stored in `data.db`; restoring a different wallet requires wiping first.
     case initializerSeedMismatch = "ZINIT0006"
+    /// The Rust core refused the custom network used to create the `Initializer`: its activation heights go backwards (an upgrade's height is below the height of an earlier upgrade) or its base network is invalid. Nothing was registered with the Rust core, so the wallet can't be used on this network.
+    case customNetworkActivationOrder = "ZINIT0007"
     /// Unknown GRPC Service error
     case serviceUnknownError = "ZSRVC0001"
     /// LightWalletService.getInfo failed.
@@ -227,14 +229,28 @@ public enum ZcashErrorCode: String {
     case rustProposalTransparentMemo = "ZRUST0175"
     /// The recipient address has no receiver this wallet can pay.
     case rustProposalUnsupportedAddress = "ZRUST0176"
-    /// Error from rust layer when calling ZcashRustBackend.proposeTransferFromPools
-    case rustProposeTransferFromPools = "ZRUST0177"
-    /// Error from rust layer when calling ZcashRustBackend.proposeSendMaxFromPools
-    case rustProposeSendMaxFromPools = "ZRUST0178"
-    /// Error from rust layer when calling ZcashRustBackend.proposeTransparentTransfer
-    case rustProposeTransparentTransfer = "ZRUST0179"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
     case rustQuantumSafeConditions = "ZRUST0181"
+    /// The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers.
+    case rustProvisionQuantumSafeReceiversAccountNotFound = "ZRUST0182"
+    /// The account is not derived from a seed, so no seed can derive its post-quantum receivers.
+    case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
+    /// The seed is not the one the account was derived from.
+    case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
+    /// librustzcash refuses the post-quantum key derivation for the account.
+    case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
+    /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
+    case rustProvisionQuantumSafeReceivers = "ZRUST0186"
+    /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.
+    case rustQuantumSafeAddressAccountNotFound = "ZRUST0187"
+    /// The wallet knows no chain tip yet, as before its first sync, so it cannot issue the account's post-quantum address.
+    case rustQuantumSafeAddressScanRequired = "ZRUST0188"
+    /// The account's post-quantum receivers are not set up, so the wallet has none to issue an address from.
+    case rustQuantumSafeAddressReceiversNotProvisioned = "ZRUST0189"
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue.
+    case rustQuantumSafeAddressWindowFull = "ZRUST0190"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeAddress
+    case rustQuantumSafeAddress = "ZRUST0191"
     /// Error from rust layer when calling TorClient.init
     case rustTorClientInit = "ZRUST0062"
     /// Error from rust layer when calling TorClient.get
@@ -421,6 +437,10 @@ public enum ZcashErrorCode: String {
     case rustCheckTransactionSubmittable = "ZRUST0163"
     /// Error from rust layer when calling ZcashRustBackend.zip317MarginalFee or ZcashRustBackend.zip317MinimumFee
     case rustZip317Fee = "ZRUST0164"
+    /// The Slipstream sync failed because the network's OHTTP version 2 anti-rollback state cannot be read, or its storage fails.
+    case rustSlipstreamOhttpEnvelopeStateFailed = "ZRUST0192"
+    /// Error from rust layer when calling OHTTPEndpoints.resetEnvelopeV2State
+    case rustOhttpEnvelopeV2StateReset = "ZRUST0193"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
     /// Fetched accounts from SQLite but can't decode them.
@@ -607,8 +627,6 @@ public enum ZcashErrorCode: String {
     case rescanFromHeightBellowSaplingActivation = "ZSYNCO0009"
     /// The raw transaction has a different id than `txId`; it was stored but not marked as trusted.
     case synchronizerTrustedTransactionIdMismatch = "ZSYNCO0010"
-    /// A proposal from chosen shielded pools was requested with no pool chosen.
-    case synchronizerNoShieldedPoolSelected = "ZSYNCO0011"
     /// The gift card is for a different network than the one the redeemer was created for.
     case giftCardNetworkMismatch = "ZGIFT0001"
     /// Another `GiftCardRedeemer` for the same card is still active in this process. Call

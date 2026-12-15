@@ -14,8 +14,9 @@ public enum RustErrorKind: UInt32, Equatable {
     case unclassified = 0
     case scanRequired = 1
     case insufficientFunds = 2
-    /// The requested amount is negative or out of the representable range, or is below the
-    /// smallest amount a post-quantum output may carry.
+    /// The requested amount is negative or out of the representable range, is below the
+    /// smallest amount a post-quantum output may carry, or is zero for a recipient paid only
+    /// through a transparent output (transparent, TEX or post-quantum-only unified address).
     case invalidAmount = 3
     case invalidRecipient = 4
     case invalidMemo = 5
@@ -41,6 +42,19 @@ public enum RustErrorKind: UInt32, Equatable {
     case transparentMemo = 23
     /// The account reached its gap limit of single-use addresses.
     case gapLimitReached = 24
+    /// The account is not derived from a seed, so no seed can derive its post-quantum receivers.
+    case quantumSafeAccountNotSeedDerived = 25
+    /// The seed given for the account's post-quantum receivers is not the one the account was
+    /// derived from.
+    case quantumSafeSeedMismatch = 26
+    /// librustzcash refuses to derive the account's post-quantum keys.
+    case quantumSafeDerivationRefused = 27
+    /// The wallet has no post-quantum receiver of the account left to issue an address from: the account's
+    /// post-quantum receivers must be set up from its seed first.
+    case quantumSafeReceiversNotProvisioned = 28
+    /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue
+    /// as the account's post-quantum address.
+    case quantumSafeAddressWindowFull = 29
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

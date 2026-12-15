@@ -3,6 +3,10 @@
 //! They hold only wallet state, so tests outside voting use them too; the
 //! voting fixtures build on them.
 
+use prost::Message as _;
+use zcash_client_backend::data_api::{
+    Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
+};
 use zcash_client_sqlite::WalletDb;
 use zcash_client_sqlite::util::SystemClock;
 use zcash_client_sqlite::wallet::init::WalletMigrator;
@@ -28,6 +32,157 @@ pub(crate) fn temp_wallet_db(network_id: u32) -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
+/// Provisions the post-quantum receivers of `account`, which `seed` derived, in the wallet database
+/// at `path`, through the code `zcashlc_provision_pq_receivers` runs.
+pub(crate) fn provision_pq_receivers(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    seed: &[u8],
+) {
+    let account_uuid = account.expose_uuid().into_bytes();
+    // SAFETY: each pointer is valid for its length for the duration of the call.
+    let provisioned = unsafe {
+        crate::zcashlc_provision_pq_receivers(
+            path.as_ptr(),
+            path.len(),
+            network_id,
+            account_uuid.as_ptr(),
+            seed.as_ptr(),
+            seed.len(),
+        )
+    };
+    assert!(provisioned, "the account's receivers are provisioned");
+}
+
+/// Stores one coin of `value`, mined at `height`, paying the first external post-quantum receiver
+/// of `account` in the wallet database at `path`, the way the wallet stores a real post-quantum
+/// coin.
+///
+/// The wallet's listing of transparent receivers never returns post-quantum receivers, so the
+/// receiver is derived from `seed`, which derived the account, and the account's receivers must
+/// already be provisioned, see [`provision_pq_receivers`].
+pub(crate) fn store_pq_coin(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    seed: &[u8],
+    value: zcash_protocol::value::Zatoshis,
+    height: zcash_protocol::consensus::BlockHeight,
+) {
+    store_pq_coin_at(path, network_id, account, seed, value, height, 0);
+}
+
+/// [`store_pq_coin`], with the coin at output `index` of the one fixture transaction, so that a
+/// wallet can hold several post-quantum coins from the same transaction.
+pub(crate) fn store_pq_coin_at(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    seed: &[u8],
+    value: zcash_protocol::value::Zatoshis,
+    height: zcash_protocol::consensus::BlockHeight,
+    index: u32,
+) {
+    use transparent::bundle::{
+        OutPoint,
+        pq::{self, Scheme, bonsai::KeyMode},
+    };
+    use zcash_client_backend::{
+        data_api::{AccountSource, WalletRead as _},
+        wallet::WalletTransparentOutput,
+    };
+    use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver};
+    use zcash_protocol::consensus::Parameters as _;
+
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
+    let stored = db
+        .get_account(account)
+        .expect("account lookup")
+        .expect("the account exists");
+    let AccountSource::Derived { derivation, .. } = stored.source() else {
+        panic!("the account is seed derived");
+    };
+    let public_key = SeedPqSigner::new(secrecy::SecretVec::new(seed.to_vec()))
+        .expect("a ZIP 32 seed")
+        .public_key(&PqKeyOrigin::zip333(
+            network.network_type(),
+            derivation.account_index(),
+            zip32::Scope::External,
+            PqKeyIndex::from_u32(0).expect("a key index"),
+            Scheme::BONSAI,
+            KeyMode::default(),
+        ))
+        .expect("a derivable key");
+    let receiver = pq_receiver(&public_key);
+    let coin = pq::Output::new(
+        value,
+        pq::Scheme::from_byte(receiver.scheme().to_u8()),
+        pq::Commitment::from_bytes(*receiver.commitment()),
+    );
+    let output = WalletTransparentOutput::from_pq_parts(
+        OutPoint::new([9u8; 32], index),
+        coin,
+        receiver,
+        Some(height),
+        None,
+        None,
+        None,
+    )
+    .expect("the coin matches its receiver");
+    db.put_received_transparent_utxo(&output)
+        .expect("the coin is stored");
+}
+
+/// Stores one coin of `value`, mined at `height`, paying a legacy transparent receiver of `account`
+/// in the wallet database at `path`, through `zcashlc_put_utxo` as the SDK stores a fetched UTXO.
+///
+/// Every call stores the same outpoint, so a wallet holds at most one such coin.
+pub(crate) fn store_legacy_utxo(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    value: zcash_protocol::value::Zatoshis,
+    height: zcash_protocol::consensus::BlockHeight,
+) {
+    use transparent::address::TransparentAddress;
+
+    let network = crate::parse_network(network_id).expect("network");
+    let db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
+    let receivers = db
+        .get_transparent_receivers(account, true, false)
+        .expect("receivers");
+    let TransparentAddress::PublicKeyHash(hash) = *receivers
+        .keys()
+        .find_map(|receiver| receiver.legacy())
+        .expect("a legacy transparent receiver")
+    else {
+        panic!("the account's receiver is pay-to-public-key-hash");
+    };
+    // OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG.
+    let mut script = vec![0x76, 0xa9, 0x14];
+    script.extend_from_slice(&hash);
+    script.extend_from_slice(&[0x88, 0xac]);
+    let txid = [7u8; 32];
+    // SAFETY: each pointer is valid for its length for the duration of the call.
+    let stored = unsafe {
+        crate::zcashlc_put_utxo(
+            path.as_ptr(),
+            path.len(),
+            txid.as_ptr(),
+            txid.len(),
+            0,
+            script.as_ptr(),
+            script.len(),
+            i64::try_from(value.into_u64()).expect("a value below the maximum amount of money"),
+            i32::try_from(u32::from(height)).expect("a height the FFI can carry"),
+            network_id,
+        )
+    };
+    assert!(stored, "the coin is stored");
+}
+
 /// Snapshot height every synthetic session fixture uses.
 ///
 /// Not an arbitrary number: note selection resolves the voting note version
@@ -43,8 +198,6 @@ pub(crate) const SYNTHETIC_SNAPSHOT_HEIGHT: u64 = 4_200_000;
 /// empty commitment trees rather than failing, so this is a usable anchor and
 /// a usable account birthday without carrying real frontier bytes.
 pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
-    use prost::Message as _;
-
     zcash_client_backend::proto::service::TreeState {
         network: "test".to_string(),
         height,
@@ -55,6 +208,37 @@ pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
         ironwood_tree: String::new(),
     }
     .encode_to_vec()
+}
+
+/// [`temp_wallet_db`] plus one account derived from `seed`, whose birthday is
+/// [`SYNTHETIC_SNAPSHOT_HEIGHT`], returning the directory guard, the database path and the account.
+pub(crate) fn temp_wallet_db_with_seed_account(
+    network_id: u32,
+    seed: &secrecy::SecretVec<u8>,
+) -> (tempfile::TempDir, String, zcash_client_sqlite::AccountUuid) {
+    let (dir, path) = temp_wallet_db(network_id);
+    let account = add_seed_account(&path, network_id, seed);
+    (dir, path, account)
+}
+
+/// Adds an account derived from `seed`, at the seed's next unused account index, to the wallet
+/// database at `path`, with its birthday at [`SYNTHETIC_SNAPSHOT_HEIGHT`], and returns it.
+pub(crate) fn add_seed_account(
+    path: &str,
+    network_id: u32,
+    seed: &secrecy::SecretVec<u8>,
+) -> zcash_client_sqlite::AccountUuid {
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
+    let treestate = zcash_client_backend::proto::service::TreeState::decode(
+        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
+    )
+    .expect("tree state");
+    let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
+    let (account, _) = db
+        .create_account("seed", seed, &birthday, None)
+        .expect("create account");
+    account
 }
 
 /// [`temp_wallet_db`] plus one UFVK-only account, returning its UUID.
@@ -78,11 +262,6 @@ pub(crate) fn temp_wallet_db_with_account_scanned_to(
     network_id: u32,
     snapshot_height: u64,
 ) -> (tempfile::TempDir, String, String) {
-    use prost::Message as _;
-    use zcash_client_backend::data_api::{
-        Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
-    };
-
     let (dir, path) = temp_wallet_db(network_id);
     let network = crate::parse_network(network_id).expect("network");
     let mut db =
