@@ -8,6 +8,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only. It no
+  longer includes post-quantum coins, and `zcashlc_propose_shielding` never selects a post-quantum
+  receiver as a source.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind

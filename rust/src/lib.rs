@@ -1888,9 +1888,11 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
                     e,
                 )
             })?;
+        // Post-quantum coins are not part of the transparent balance.
         let amount = balances
-            .values()
-            .map(|(_, balance)| balance.total())
+            .iter()
+            .filter(|(receiver, _)| receiver.is_legacy())
+            .map(|(_, (_, balance))| balance.total())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
 
@@ -3618,42 +3620,8 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         //
         // Finally, if there are only ephemeral addresses, select value for exactly one of those
         // addresses.
-        let from_addrs: Vec<TransparentAddress> = match transparent_receiver {
-            Some(addr) => account_receivers
-                .get(&TransparentReceiver::from(addr))
-                .and_then(|(_, balance)| {
-                    (balance.spendable_value() >= shielding_threshold).then_some(addr)
-                })
-                .into_iter()
-                .collect(),
-            None => {
-                // Post-quantum receivers are never shielded: a shielding input is a legacy
-                // transparent address.
-                let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
-                    .into_iter()
-                    .filter_map(|(receiver, value)| {
-                        receiver.legacy().copied().map(|addr| (addr, value))
-                    })
-                    .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
-                    .partition(|(_, (origin, _))| {
-                        matches!(
-                            origin,
-                            TransparentKeyOrigin::Derived { scope } if *scope
-                                == TransparentKeyScope::EPHEMERAL
-                        )
-                    });
-
-                if non_ephemeral.is_empty() {
-                    ephemeral
-                        .into_iter()
-                        .take(1)
-                        .map(|(addr, _)| addr)
-                        .collect()
-                } else {
-                    non_ephemeral.into_iter().map(|(addr, _)| addr).collect()
-                }
-            }
-        };
+        let from_addrs =
+            shielding_sources(account_receivers, transparent_receiver, shielding_threshold);
 
         if from_addrs.is_empty() {
             return Ok(ffi::BoxedSlice::none());
@@ -3684,6 +3652,62 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
+}
+
+/// Selects the legacy transparent addresses a shielding transaction spends from.
+///
+/// If a specific address is requested, or balance only exists for one address, the value for that
+/// address is selected. Otherwise, if there are any non-ephemeral addresses, value for all of them
+/// is selected, see the warnings associated with the documentation of the `transparent_receiver`
+/// argument of `zcashlc_propose_shielding` for the privacy considerations. Finally, if there are
+/// only ephemeral addresses, value for exactly one of them is selected.
+///
+/// Post-quantum receivers are never shielded: a shielding input is a legacy transparent address.
+fn shielding_sources(
+    account_receivers: std::collections::HashMap<
+        TransparentReceiver,
+        (
+            TransparentKeyOrigin,
+            zcash_client_backend::data_api::Balance,
+        ),
+    >,
+    requested: Option<TransparentAddress>,
+    shielding_threshold: Zatoshis,
+) -> Vec<TransparentAddress> {
+    match requested {
+        Some(addr) => account_receivers
+            .get(&TransparentReceiver::from(addr))
+            .and_then(|(_, balance)| {
+                (balance.spendable_value() >= shielding_threshold).then_some(addr)
+            })
+            .into_iter()
+            .collect(),
+        None => {
+            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
+                .into_iter()
+                .filter_map(|(receiver, value)| {
+                    receiver.legacy().copied().map(|addr| (addr, value))
+                })
+                .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
+                .partition(|(_, (origin, _))| {
+                    matches!(
+                        origin,
+                        TransparentKeyOrigin::Derived { scope } if *scope
+                            == TransparentKeyScope::EPHEMERAL
+                    )
+                });
+
+            if non_ephemeral.is_empty() {
+                ephemeral
+                    .into_iter()
+                    .take(1)
+                    .map(|(addr, _)| addr)
+                    .collect()
+            } else {
+                non_ephemeral.into_iter().map(|(addr, _)| addr).collect()
+            }
+        }
+    }
 }
 
 /// The expiry height the transaction-building FFIs ask librustzcash for, as a rule over plain

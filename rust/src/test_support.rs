@@ -55,6 +55,72 @@ pub(crate) fn provision_pq_receivers(
     assert!(provisioned, "the account's receivers are provisioned");
 }
 
+/// Stores one coin of `value`, mined at `height`, paying the first external post-quantum receiver
+/// of `account` in the wallet database at `path`, the way the wallet stores a real post-quantum
+/// coin.
+///
+/// The wallet's listing of transparent receivers never returns post-quantum receivers, so the
+/// receiver is derived from `seed`, which derived the account, and the account's receivers must
+/// already be provisioned, see [`provision_pq_receivers`].
+pub(crate) fn store_pq_coin(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    seed: &[u8],
+    value: zcash_protocol::value::Zatoshis,
+    height: zcash_protocol::consensus::BlockHeight,
+) {
+    use transparent::bundle::{
+        OutPoint,
+        pq::{self, Scheme, bonsai::KeyMode},
+    };
+    use zcash_client_backend::{
+        data_api::{AccountSource, WalletRead as _},
+        wallet::WalletTransparentOutput,
+    };
+    use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver};
+    use zcash_protocol::consensus::Parameters as _;
+
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
+    let stored = db
+        .get_account(account)
+        .expect("account lookup")
+        .expect("the account exists");
+    let AccountSource::Derived { derivation, .. } = stored.source() else {
+        panic!("the account is seed derived");
+    };
+    let public_key = SeedPqSigner::new(secrecy::SecretVec::new(seed.to_vec()))
+        .expect("a ZIP 32 seed")
+        .public_key(&PqKeyOrigin::zip333(
+            network.network_type(),
+            derivation.account_index(),
+            zip32::Scope::External,
+            PqKeyIndex::from_u32(0).expect("a key index"),
+            Scheme::BONSAI,
+            KeyMode::default(),
+        ))
+        .expect("a derivable key");
+    let receiver = pq_receiver(&public_key);
+    let coin = pq::Output::new(
+        value,
+        pq::Scheme::from_byte(receiver.scheme().to_u8()),
+        pq::Commitment::from_bytes(*receiver.commitment()),
+    );
+    let output = WalletTransparentOutput::from_pq_parts(
+        OutPoint::new([9u8; 32], 0),
+        coin,
+        receiver,
+        Some(height),
+        None,
+        None,
+        None,
+    )
+    .expect("the coin matches its receiver");
+    db.put_received_transparent_utxo(&output)
+        .expect("the coin is stored");
+}
+
 /// Snapshot height every synthetic session fixture uses.
 ///
 /// Not an arbitrary number: note selection resolves the voting note version

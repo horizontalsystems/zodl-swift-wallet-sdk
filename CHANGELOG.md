@@ -231,6 +231,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- The account's total transparent balance and shielding never include post-quantum coins. No code change is needed.
 - The Rust core builds on librustzcash revision 46dd0a78 (zcash_keys 0.18, zcash_primitives 0.32,
   zcash_transparent 0.13, orchard 0.17, sapling-crypto 0.10) and Slipstream revision e99a72a1. What
   changes for a wallet:
