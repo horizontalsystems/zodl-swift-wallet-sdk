@@ -112,8 +112,7 @@ pub enum ErrorKind {
     /// The seed given for an account's post-quantum receivers is not the one the account was
     /// derived from. Nothing was derived.
     QuantumSafeSeedMismatch = 26,
-    /// ZIP 333 refuses to derive the account's post-quantum keys, as on mainnet while its constants
-    /// are provisional.
+    /// librustzcash refuses to derive the account's post-quantum keys.
     QuantumSafeDerivationRefused = 27,
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the
     /// account's post-quantum receivers must be set up from its seed first.

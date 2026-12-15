@@ -371,16 +371,10 @@ public protocol Synchronizer: AnyObject {
     /// blockchain. The wallet does not yet detect payments to this address: they do not appear in balances or history
     /// and cannot be spent until a later SDK version.
     ///
-    /// The feature is not usable on mainnet: while ZIP 333's constants are provisional,
-    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` throws
-    /// `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) there, so the receivers are never
-    /// set up and this call throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the
-    /// wallet has synced.
-    ///
     /// Throws:
     /// - `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
     ///   receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)` with the account's seed,
-    ///   then call this again, except on mainnet, where that call is refused;
+    ///   then call this again;
     /// - `ZcashError.rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip
     ///   yet, as before its first sync: sync, then call this again;
     /// - `ZcashError.rustQuantumSafeAddressWindowFull` (`ZRUST0190`) when every post-quantum receiver of the account's
@@ -455,9 +449,7 @@ public protocol Synchronizer: AnyObject {
     /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. Call this before the first
     /// `quantumSafeAddress(accountUUID:)`, and again whenever that call throws
     /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Calling it again is harmless: it stores
-    /// only the receivers the wallet does not have yet, and nothing when it has them all. On mainnet it throws
-    /// `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) while ZIP 333's constants are
-    /// provisional, so the receivers cannot be set up and the feature is not usable there.
+    /// only the receivers the wallet does not have yet, and nothing when it has them all.
     ///
     /// The seed must be the one the account was derived from: it is checked against the account before anything is derived,
     /// and nothing is stored when it does not match. It is used for the derivation only, and it is never logged or put in
@@ -468,8 +460,7 @@ public protocol Synchronizer: AnyObject {
     /// - `ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an account not derived from a seed
     ///   (a Ledger, Keystone or view-only account);
     /// - `ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when `seed` is not the account's seed;
-    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when ZIP 333 refuses the derivation,
-    ///   as it does on mainnet while its constants are provisional;
+    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses the derivation;
     /// - `ZcashError.rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
     ///   read or the receivers cannot be stored.
     ///

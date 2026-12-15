@@ -237,7 +237,7 @@ public enum ZcashErrorCode: String {
     case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
     /// The seed is not the one the account was derived from.
     case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
-    /// Post-quantum key derivation is refused for the account on this network.
+    /// librustzcash refuses the post-quantum key derivation for the account.
     case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
     case rustProvisionQuantumSafeReceivers = "ZRUST0186"

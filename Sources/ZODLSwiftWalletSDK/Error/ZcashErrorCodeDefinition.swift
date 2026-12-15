@@ -477,9 +477,8 @@ enum ZcashErrorDefinition {
     /// account's own seed and try again.
     // sourcery: code="ZRUST0184"
     case rustProvisionQuantumSafeReceiversSeedMismatch
-    /// Post-quantum key derivation is refused for the account on this network.
-    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers, as on mainnet while ZIP 333's constants are provisional.
-    /// Nothing was stored.
+    /// librustzcash refuses the post-quantum key derivation for the account.
+    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers. Nothing was stored.
     // sourcery: code="ZRUST0185"
     case rustProvisionQuantumSafeReceiversDerivationRefused
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
@@ -496,8 +495,6 @@ enum ZcashErrorDefinition {
     case rustQuantumSafeAddressScanRequired
     /// The account's post-quantum receivers are not set up, so the wallet has none to issue an address from.
     /// Raised by ZcashRustBackend.quantumSafeAddress. Call provisionQuantumSafeReceivers with the account's seed, then try again.
-    /// On mainnet provisionQuantumSafeReceivers throws rustProvisionQuantumSafeReceiversDerivationRefused (ZRUST0185) while
-    /// ZIP 333's constants are provisional, so this error stays and the feature is not usable there.
     // sourcery: code="ZRUST0189"
     case rustQuantumSafeAddressReceiversNotProvisioned
     /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue.

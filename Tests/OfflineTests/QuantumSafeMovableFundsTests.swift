@@ -150,8 +150,9 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         XCTAssertEqual(masked?.total(), quantumSafe.total())
     }
 
-    /// librustzcash reports no post-quantum balance yet, so a balance read from the wallet has none.
-    func testAnAccountBalanceFromTheWalletHasNoQuantumSafeBalanceYet() {
+    /// A balance read from the wallet carries the post-quantum balance the Rust layer reports, field
+    /// for field, apart from `unshielded`.
+    func testAnAccountBalanceFromTheWalletCarriesItsQuantumSafeBalance() {
         let pool = FfiBalance(
             spendable_value: 1,
             change_pending_confirmation: 2,
@@ -163,9 +164,11 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
             sapling_balance: pool,
             orchard_balance: pool,
             ironwood_balance: pool,
+            quantum_safe_balance: pool,
             unshielded: 9
         )
-        XCTAssertEqual(ffi.toAccountBalance().quantumSafeBalance, PoolBalance.zero)
+        XCTAssertEqual(ffi.toAccountBalance().quantumSafeBalance, pool.toPoolBalance())
+        XCTAssertEqual(ffi.toAccountBalance().unshielded, Zatoshi(9))
     }
 
     func testTheTransparentValueNeverExceedsTheBalancesTransparentTotal() {

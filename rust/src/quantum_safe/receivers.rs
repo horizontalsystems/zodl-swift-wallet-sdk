@@ -61,8 +61,7 @@ pub(crate) enum ProvisionReceiversError<DbE> {
     /// The seed is not the one the account was derived from, or is not a ZIP 32 seed at all.
     /// Nothing was derived.
     SeedMismatch,
-    /// ZIP 333 refuses to derive the account's keys, as on mainnet while its constants are
-    /// provisional.
+    /// librustzcash refuses to derive the account's keys.
     Derivation(PqDerivationError),
     /// Reading which receivers the wallet lacks failed.
     RequestRead(DbE),
@@ -191,7 +190,7 @@ where
     let signer = SeedPqSigner::new(seed).map_err(ProvisionReceiversError::Derivation)?;
     let mut receivers = Vec::new();
     for index in key_indices(&indices) {
-        let origin = PqKeyOrigin::new(
+        let origin = PqKeyOrigin::zip333(
             params.network_type(),
             account_index,
             zip32::Scope::External,

@@ -112,7 +112,7 @@ fn expected_receiver(st: &TestWallet, account: AccountUuid, index: PqKeyIndex) -
     };
     let signer = SeedPqSigner::new(account_seed(st)).unwrap();
     let public_key = signer
-        .public_key(&PqKeyOrigin::new(
+        .public_key(&PqKeyOrigin::zip333(
             NetworkType::Regtest,
             derivation.account_index(),
             zip32::Scope::External,
@@ -266,32 +266,25 @@ fn provisioning_an_unknown_account_is_refused() {
     );
 }
 
-/// ZIP 333 derives no mainnet key while its constants are provisional, so on mainnet, for an
-/// account derived under mainnet parameters from the seed given, setup is refused by derivation
-/// and stores nothing.
+/// On mainnet, for an account derived under mainnet parameters from the seed given, setup stores
+/// the receivers the wallet requests, as it does on testnet.
 #[test]
-fn provisioning_on_mainnet_is_refused_by_derivation() {
+fn provisioning_on_mainnet_stores_the_receivers() {
     let seed = SecretVec::new(vec![0xA5; 32]);
     let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_MAINNET, &seed);
     let network = crate::parse_network(NETWORK_ID_MAINNET).unwrap();
     assert_eq!(network.network_type(), NetworkType::Main);
     let mut db =
         WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
-    let before = requested(&db, account);
-    assert!(before.is_some(), "a fresh account lacks its receivers");
+    let before = requested(&db, account).expect("a fresh account lacks its receivers");
 
-    let refused = provision_pq_receivers(&mut db, &network, account, seed);
+    let outcome = provision_pq_receivers(&mut db, &network, account, seed).unwrap();
 
-    assert!(
-        matches!(
-            refused,
-            Err(ProvisionReceiversError::Derivation(
-                PqDerivationError::ProvisionalMainnet
-            ))
-        ),
-        "{refused:?}"
-    );
-    assert_eq!(requested(&db, account), before, "nothing was stored");
+    match outcome {
+        ProvisionOutcome::Stored(stored) => assert_eq!(stored.indices(), &before),
+        ProvisionOutcome::NothingMissing => panic!("the wallet requested {before:?}"),
+    }
+    assert_eq!(requested(&db, account), None, "the request is satisfied");
 }
 
 /// The error kinds are part of the FFI contract the Swift layer reads.
@@ -315,7 +308,7 @@ fn each_refusal_crosses_the_ffi_with_its_kind() {
             ErrorKind::QuantumSafeSeedMismatch,
         ),
         (
-            ProvisionReceiversError::Derivation(PqDerivationError::ProvisionalMainnet),
+            ProvisionReceiversError::Derivation(PqDerivationError::InternalScope),
             ErrorKind::QuantumSafeDerivationRefused,
         ),
     ];

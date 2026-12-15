@@ -74,12 +74,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     that wants to leave such sources out applies its own threshold, using
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
-    post-quantum transparent balance, from the same snapshot as the other pools. It is always zero
-    until librustzcash reports post-quantum balances, is never part of `AccountBalance.unshielded`, and
-    shielding never spends it. A Quantum Safe move counts in it as `valuePendingSpendability` from the
+    post-quantum transparent balance, from the same snapshot as the other pools: the value of the
+    post-quantum coins the wallet holds for the account, all of it `valuePendingSpendability` because
+    the SDK cannot spend them yet. Until this SDK detects payments to post-quantum receivers, the value
+    stays zero in practice. Shielding never spends it, and it is not part of `AccountBalance.unshielded`.
+    A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000 zatoshis today) is not
+    counted in `quantumSafeBalance`, and is counted in `unshielded` when the coins it is grouped with
+    together exceed that fee, until librustzcash reports post-quantum balances itself. A Quantum Safe move counts in it as `valuePendingSpendability` from the
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
-    for the shielded pools.
+    for the shielded pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's
+    whole balance in one shielded pool, post-quantum coins included, and `quantumSafeBalance` is zero.
   - `quantumSafeConditions(accountUUID:)` returns the type `QuantumSafeConditions` (`isSeedAccount`,
     `isUpgradeActive`, `isNetworkSupported` and `allHold`), the three conditions behind availability as the
     wallet reports them. They are read from the wallet, and availability can stay `.notSupported` while they
@@ -102,10 +107,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     which can happen only before the account's address is issued; `rustQuantumSafeAddressAccountNotFound`
     (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`),
     with a redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It
-    has Closure and Combine variants. The feature is not usable on mainnet: there
-    `provisionQuantumSafeReceivers` throws `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`)
-    while ZIP 333's constants are provisional, so this call throws
-    `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the wallet has synced.
+    has Closure and Combine variants.
   - `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (returning the
     same `AsyncThrowingStream` of `TransactionSubmitResult` as `createProposedTransactions`) throw
     `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
@@ -123,8 +125,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     or put in an error. It throws `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for
     an account the wallet does not know, `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an
     account not derived from a seed (Ledger, Keystone, view-only), `rustProvisionQuantumSafeReceiversSeedMismatch`
-    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where ZIP 333
-    refuses the derivation, as on mainnet while its constants are provisional, and
+    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where librustzcash
+    refuses the derivation, and
     `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), with a redacted message, when the wallet cannot be read
     or the receivers cannot be stored. Nothing is stored when it throws. It has Closure and Combine variants: the
     Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
@@ -140,8 +142,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and where change goes are decided by librustzcash's coin selection, and
     `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
     asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
-    reported only by `AccountBalance.quantumSafeBalance`, never in `AccountBalance.unshielded`, and
-    shielding never spends them.
+    reported by `AccountBalance.quantumSafeBalance`, not in `AccountBalance.unshielded` (apart from
+    a coin worth no more than the ZIP 317 marginal fee, as described under `quantumSafeBalance`
+    above), and shielding never spends them.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
   sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a
@@ -330,18 +333,30 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash `main` at `d067be10` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), and runs
-  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0,
-  `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
-  The wallet database gains new schema upgrades, which run the first time a wallet database is opened
-  with this version; an existing wallet needs no action.
+- The Rust core builds against librustzcash revision 46dd0a78 (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
+  `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
+  `zcash_script` 0.7), and runs `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
+  (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
+  0.1.0-rc9.6) on the same librustzcash revision. The wallet database gains new schema upgrades, which
+  run the first time a wallet database is opened with this version; an existing wallet needs no action.
+  What else changes for a wallet:
+  - Bech32-encoded addresses and keys whose trailing padding is invalid are rejected.
+  - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
+    carries typecode `0x04`, are accepted.
+  - The transparent dust check counts serialized sizes.
+  - Transaction history can show a transparent-pool output whose recipient is a unified address, a
+    post-quantum output.
 - Mainnet activates NU8 at height 3,685,000. From a chain tip of 3,684,999, whose next block is
   NU8's first, `quantumSafeConditions(accountUUID:)` reports `isUpgradeActive` true on mainnet.
   `isNetworkSupported` stays false there, so `quantumSafeAvailability(accountUUID:)` still returns
   `.notSupported` and `quantumSafeMovableFunds(accountUUID:)` still throws
-  `ZcashError.quantumSafeNotSupported` on mainnet. The ZIP 219 Sapling rule, the migration's pause
-  until NU8 and the ZIP 317 Revision 3 fees, each described below, apply on mainnet from that height.
+  `ZcashError.quantumSafeNotSupported` on mainnet. `provisionQuantumSafeReceivers(accountUUID:seed:)`
+  and `quantumSafeAddress(accountUUID:)` work on mainnet, so the post-quantum address is now issued
+  there. Payments to it are neither detected nor spendable by this version, so an app gates its
+  display on `quantumSafeAvailability(accountUUID:)`, which stays not supported on mainnet. The
+  ZIP 219 Sapling rule, the migration's pause until NU8 and the ZIP 317 Revision 3 fees, each
+  described below, apply on mainnet from that height.
 - From NU8 (mainnet 3,685,000, testnet 4,726,000), fees follow ZIP 317 Revision 3: a transparent
   input counts 160 bytes per logical action, where it counted 150, and a post-quantum transparent
   input counts at a fifth of its size. A transaction with 16 or more standard P2PKH inputs can cost
