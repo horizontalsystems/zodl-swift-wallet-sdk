@@ -638,6 +638,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The librustzcash crates, `pczt_ledger` and the voting crates are pinned to their NU8 branches, so the
+  library knows NU8 (mainnet activation 3,685,000). The `zcashlc_set_custom_network` signature is
+  unchanged: a custom network never activates NU8, so its consensus branch stays NU7's however far its
+  chain goes.
+
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for

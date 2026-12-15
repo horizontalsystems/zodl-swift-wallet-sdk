@@ -212,6 +212,7 @@ mod tests {
             nu6_2: one,
             nu6_3: one,
             nu7: nu7.map(h),
+            nu8: None,
         }
     }
 
@@ -435,7 +436,7 @@ mod tests {
     #[test]
     fn check_submittable_treats_expiry_zero_as_none() {
         assert_eq!(
-            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu7), h(0), h(9_000_000)),
+            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu7), h(0), h(3_600_000)),
             Ok(())
         );
     }

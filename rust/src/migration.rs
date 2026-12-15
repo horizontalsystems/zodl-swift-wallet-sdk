@@ -13712,6 +13712,7 @@ mod tests {
                 nu6_2: one,
                 nu6_3: one,
                 nu7: None,
+                nu8: None,
             },
         }
     }
@@ -16359,7 +16360,9 @@ mod tests {
     /// or not the bypass is on.
     #[test]
     fn take_broadcast_refuses_an_expired_transaction() {
-        let (path, account) = committed_run_fixture("take_expired", 3_600_000);
+        // The commit tip is past NU8's mainnet activation at 3,685,000, so the transaction commits
+        // to NU8, the branch the server's height selects at the expiry.
+        let (path, account) = committed_run_fixture("take_expired", 3_700_000);
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let expiry = i64::from(row.expiry);
