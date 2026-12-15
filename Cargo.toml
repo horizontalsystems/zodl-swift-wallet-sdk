@@ -295,12 +295,10 @@ strip = false
 # value into the Sapling pool (ZIP 219), and its mainnet activation height (#3627); the
 # post-quantum P2SH receivers in unified addresses (ZIP 273); the ZIP 333 post-quantum receiver
 # storage and post-quantum-only addresses (#3586); ZIP 317 Revision 3, which weighs post-quantum
-# input bytes at a fifth from NU8 (#3613); the orchard 0.17 and sapling-crypto
-# 0.10 generation that zodl-slipstream and pczt_ledger are built against; and the
-# `SpendPolicy` API the pool-selection proposals use. That revision also carries the fallible PCZT
-# role constructors, the `TransactionExpiry` argument of ephemeral-address reservation, the
-# post-quantum receiver rules in proposals and PCZTs, and the ordered `LocalNetwork` constructor
-# (#3338). Every librustzcash crate in the graph is pinned to the same revision, because they
+# input bytes at a fifth from NU8 (#3613); and the `SpendPolicy` API the pool-selection proposals
+# use. That revision also carries the fallible PCZT role constructors, the `TransactionExpiry`
+# argument of ephemeral-address reservation, the post-quantum receiver rules in proposals and
+# PCZTs, and the ordered `LocalNetwork` constructor (#3338). Every librustzcash crate in the graph is pinned to the same revision, because they
 # depend on each other by path. Remove this section once a librustzcash release carries all of
 # these.
 equihash = { git = "https://github.com/zcash/librustzcash", rev = "46dd0a784fa718b42dab5394b3ec5c16f2e11017" }

@@ -40,7 +40,8 @@ use zcash_client_backend::{
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
         MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
-        TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
+        TransparentBalances, TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite,
+        Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         scanning::ScanPriority,
@@ -3614,15 +3615,6 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                 )
             })?;
 
-        // If a specific address is specified, or balance only exists for one address, select the
-        // value for that address.
-        //
-        // Otherwise, if there are any non-ephemeral addresses, select value for all those
-        // addresses. See the warnings associated with the documentation of the
-        // `transparent_receiver` argument in the method documentation for privacy considerations.
-        //
-        // Finally, if there are only ephemeral addresses, select value for exactly one of those
-        // addresses.
         let from_addrs =
             shielding_sources(account_receivers, transparent_receiver, shielding_threshold);
 
@@ -3667,13 +3659,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
 ///
 /// Post-quantum receivers are never shielded: a shielding input is a legacy transparent address.
 fn shielding_sources(
-    account_receivers: std::collections::HashMap<
-        TransparentReceiver,
-        (
-            TransparentKeyOrigin,
-            zcash_client_backend::data_api::Balance,
-        ),
-    >,
+    account_receivers: TransparentBalances,
     requested: Option<TransparentAddress>,
     shielding_threshold: Zatoshis,
 ) -> Vec<TransparentAddress> {

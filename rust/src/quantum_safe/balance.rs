@@ -20,7 +20,9 @@ use zcash_protocol::value::Zatoshis;
 /// balance.
 ///
 /// `DbE` is the wallet's error type, for the cases that read the wallet. The pure computations
-/// never read it, and their errors leave it [`Infallible`].
+/// ([`pq_total`] and [`without_pq`]) never construct those cases, so a caller that has no wallet
+/// error to carry picks [`Infallible`], and [`pq_totals`] picks the wallet's own error type to
+/// pass their errors on.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub(crate) enum PqBalanceError<DbE = Infallible> {
@@ -32,13 +34,13 @@ pub(crate) enum PqBalanceError<DbE = Infallible> {
     ExceedsUnshielded,
     /// Reading the wallet's chain tip failed.
     #[error("Error while fetching chain height: {0}")]
-    ChainHeightRead(DbE),
+    ChainHeightRead(#[source] DbE),
     /// Reading the wallet's accounts failed.
     #[error("Error while fetching the accounts: {0}")]
-    AccountsRead(DbE),
+    AccountsRead(#[source] DbE),
     /// Reading an account's transparent balances failed.
     #[error("Error while fetching the transparent balances: {0}")]
-    BalancesRead(DbE),
+    BalancesRead(#[source] DbE),
 }
 
 /// The total value of the post-quantum receivers' balances in `balances`. Legacy receivers are
@@ -101,6 +103,7 @@ where
         return Ok(BTreeMap::new());
     };
     let accounts = db.get_account_ids().map_err(PqBalanceError::AccountsRead)?;
+    // `BlockHeight + u32` saturates at `BlockHeight::MAX`, so the target cannot overflow.
     pq_totals(db, accounts, TargetHeight::from(tip + 1), policy)
 }
 
