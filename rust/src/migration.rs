@@ -424,19 +424,40 @@ impl CallCtx {
     }
 }
 
+/// Whether the network-upgrade gate ([`crate::migration_gate`]) is judged, or lifted by the host's
+/// bypass (internal builds only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpgradeGate {
+    /// The gate is judged.
+    Enforced,
+    /// The host's bypass lifts the gate.
+    Bypassed,
+}
+
+impl UpgradeGate {
+    /// The gate the host's bypass flag asks for.
+    fn from_host_bypass(bypass: bool) -> Self {
+        if bypass {
+            UpgradeGate::Bypassed
+        } else {
+            UpgradeGate::Enforced
+        }
+    }
+}
+
 /// The wallet's next height, `tip + 1`, when the network-upgrade gate ([`crate::migration_gate`])
 /// has to be judged at it, with the tip read through `tip` only then.
 ///
 /// The gate is judged at the wallet's own next height and never at a server's or a wall-clock
-/// estimate. There is no next height to judge, and the tip is not read, when `bypass` is set
-/// (internal builds only) or the network has no gated activation height, so a wallet that has no
-/// chain tip yet still answers for those.
-fn gate_next_height(
+/// estimate. There is no next height to judge, and the tip is not read, when `gate` is
+/// [`UpgradeGate::Bypassed`] (internal builds only) or the network has no gated activation height,
+/// so a wallet that has no chain tip yet still answers for those.
+fn gate_next_height<E>(
     params: &impl Parameters,
-    bypass: bool,
-    tip: impl FnOnce() -> anyhow::Result<BlockHeight>,
-) -> anyhow::Result<Option<BlockHeight>> {
-    if bypass || first_gated_activation(params).is_none() {
+    gate: UpgradeGate,
+    tip: impl FnOnce() -> Result<BlockHeight, E>,
+) -> Result<Option<BlockHeight>, E> {
+    if gate == UpgradeGate::Bypassed || first_gated_activation(params).is_none() {
         return Ok(None);
     }
     Ok(Some(target_from_tip(tip()?)))
@@ -454,7 +475,10 @@ fn current_gate_phase(
     bypass: bool,
     tip: impl FnOnce() -> anyhow::Result<BlockHeight>,
 ) -> anyhow::Result<GatePhase> {
-    Ok(phase_at(params, gate_next_height(params, bypass, tip)?))
+    Ok(phase_at(
+        params,
+        gate_next_height(params, UpgradeGate::from_host_bypass(bypass), tip)?,
+    ))
 }
 
 /// The gate's phase at the wallet's next height, once [`gate_next_height`] has decided whether a
@@ -3379,7 +3403,11 @@ pub unsafe extern "C" fn zcashlc_migration_availability(
         crate::require_wallet_db(&db_path, "using the migration surface")?;
         let wallet =
             unsafe { crate::wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
-        let next = gate_next_height(&network, upgrade_gate_bypass, || wallet_chain_tip(&wallet))?;
+        let next = gate_next_height(
+            &network,
+            UpgradeGate::from_host_bypass(upgrade_gate_bypass),
+            || wallet_chain_tip(&wallet),
+        )?;
         Ok(Box::into_raw(Box::new(FfiMigrationAvailability::new(
             phase_at(&network, next),
             availability_activation(&network, next),
@@ -14398,6 +14426,37 @@ mod tests {
                 "tip {tip}"
             );
         }
+    }
+
+    /// The gate's next height passes the tip reader's own error through unchanged, and reads no tip
+    /// with the bypass or on a network that has no gated network upgrade.
+    #[test]
+    fn gate_next_height_keeps_the_tip_error_and_reads_no_tip_when_not_gated() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct NoTip;
+        let unread = || -> Result<BlockHeight, NoTip> { panic!("the tip must not be read") };
+        let mainnet = zcash_protocol::consensus::MAIN_NETWORK;
+
+        assert_eq!(
+            gate_next_height(&mainnet, UpgradeGate::Bypassed, unread),
+            Ok(None)
+        );
+        assert_eq!(
+            gate_next_height(&network_without_nu7(), UpgradeGate::Enforced, unread),
+            Ok(None)
+        );
+        assert_eq!(
+            gate_next_height(&mainnet, UpgradeGate::Enforced, || Err(NoTip)),
+            Err(NoTip)
+        );
+        assert_eq!(
+            gate_next_height(&mainnet, UpgradeGate::Enforced, || Ok::<_, NoTip>(h(
+                3_543_404
+            ))),
+            Ok(Some(h(3_543_405)))
+        );
+        assert_eq!(UpgradeGate::from_host_bypass(true), UpgradeGate::Bypassed);
+        assert_eq!(UpgradeGate::from_host_bypass(false), UpgradeGate::Enforced);
     }
 
     // ----- progress (`zcashlc_migration_progress` — the standalone derivation) -----
