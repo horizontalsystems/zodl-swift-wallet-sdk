@@ -6,6 +6,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- `ZcashSDK.nu8ConsensusBranchID`, the consensus branch ID of the NU8 network upgrade (`0x42E13092`).
+
+## Changed
+
+- The SDK supports the NU8 network upgrade, which activates at height 3,685,000 on mainnet and
+  4,726,000 on testnet. From activation it accepts the NU8 consensus branch ID that lightwalletd
+  reports, builds transactions for the NU8 branch, and reads transactions that carry it. SDK 8.2.0
+  and earlier stop syncing at NU8 activation with `ZcashError.compactBlockProcessorWrongConsensusBranchId`
+  (ZCBPEO0011) on every sync cycle.
+- Scheduled pool migration pauses until NU8 activates, as it did before NU7: a scheduled run must not
+  straddle the upgrade, because its transactions are built for one consensus branch. Immediate
+  migration and already committed work continue.
+- From NU8 activation a transaction may not add value to the Sapling pool (ZIP 219). Creating a
+  transaction that pays a Sapling address from funds outside the Sapling pool fails while the
+  transaction is created, before anything is broadcast.
+
 # 8.2.0 - 2026-11-27
 
 ## Added
