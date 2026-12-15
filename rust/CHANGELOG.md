@@ -46,10 +46,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
   and before `OutputNotReviewable`, so an unreviewable output beside it never turns it into
   `AppTooOld` or `OutputNotReviewable`.
-- The `pczt_ledger` engine is pinned to `ad444f8`, the head of zodl-inc/pczt-ledger#34, which is not
-  merged yet: pczt-ledger's `feature/nu8` (librustzcash `46dd0a78`, orchard 0.17.0) plus Zcash app
-  3.12.0 support and the zero-valued output refusal. The pin moves to the merged commit once #34
-  lands.
+- The `pczt_ledger` engine is pinned to `e5b54b1`, the commit of pczt-ledger's `feature/nu8`
+  (librustzcash `46dd0a78`, orchard 0.17.0) that merges zodl-inc/pczt-ledger#34: Zcash app 3.12.0
+  support and the zero-valued output refusal.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and

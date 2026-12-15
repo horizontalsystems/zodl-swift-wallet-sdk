@@ -320,10 +320,9 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "46dd0a784fa718b
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above; the crates.io releases
 # (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The Slipstream revision is the merged
-# `feature/nu8` commit of slipstream-internal. The Ledger revision is the head of
-# zodl-inc/pczt-ledger#34, not merged yet: pczt-ledger's merged `feature/nu8` plus Zcash app 3.12.0
-# support and the refusal of a zero-valued output the app does not show. Move it to the merged
-# commit once #34 lands. Both are on librustzcash 46dd0a78 and are built against what it carries:
+# `feature/nu8` commit of slipstream-internal. The Ledger revision is the `feature/nu8` commit of
+# pczt-ledger that merges zodl-inc/pczt-ledger#34: Zcash app 3.12.0 support and the refusal of a
+# zero-valued output the app does not show. Both are on librustzcash 46dd0a78 and are built against what it carries:
 # the ZIP 333 post-quantum receiver storage and post-quantum-only addresses, mainnet NU8, ZIP 317
 # Revision 3 and the ordered `LocalNetwork` constructor. The Slipstream revision also carries the post-quantum engine of
 # slipstream-internal `main` (not released yet, and no release is planned before NU8): the TLS
@@ -334,7 +333,7 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "46dd0a784fa718b
 # that crate. Remove these with the librustzcash pins, once releases of both build against a
 # librustzcash release and a zodl-slipstream release carries the post-quantum engine.
 zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "e99a72a173181d711ecdf34e3ec37e70318e0c38" }
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "ad444f8676f8cbb5731852d11fc6d96e40677df7" }
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "e5b54b129921de06c837ee9f365aebe751388408" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
 # releases (zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
