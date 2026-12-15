@@ -8791,6 +8791,21 @@ mod tests {
         );
         assert!(!path.exists(), "the check must not create the database");
     }
+
+    /// Decrypt-and-store reads a transaction under the branch of the block after the one it was
+    /// mined in, so a transaction built for NU8 has to parse from the first NU8 block on.
+    #[test]
+    fn a_v6_transaction_on_the_nu8_branch_parses() {
+        use zcash_protocol::consensus::MAIN_NETWORK;
+
+        let raw = empty_v6_transaction(BranchId::Nu8, 3_685_100);
+        let next = BlockHeight::from_u32(3_685_101);
+
+        let tx = Transaction::read(&raw[..], BranchId::for_height(&MAIN_NETWORK, next))
+            .expect("a transaction on the NU8 branch parses");
+
+        assert_eq!(tx.consensus_branch_id(), BranchId::Nu8);
+    }
 }
 
 // ── Slipstream FFI surface ────────────────────────────────────────────────────
