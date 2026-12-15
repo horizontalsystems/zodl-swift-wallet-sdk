@@ -6,6 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 8.2.1 - 2026-12-15
+
 ## Added
 
 - `ZcashSDK.nu8ConsensusBranchID`, the consensus branch ID of the NU8 network upgrade (`0x42E13092`).
