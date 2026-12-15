@@ -8,7 +8,9 @@ use std::num::NonZeroU32;
 
 use transparent::address::TransparentAddress;
 use uuid::Uuid;
-use zcash_client_backend::{data_api::WalletRead, encoding::AddressCodec};
+use zcash_client_backend::{
+    address::TransparentReceiver, data_api::WalletRead, encoding::AddressCodec,
+};
 use zcash_client_sqlite::{WalletDb, util::SystemClock};
 
 use crate::{
@@ -41,7 +43,10 @@ impl Fixture {
         let receivers = db
             .get_transparent_receivers(account_id, true, false)
             .expect("receivers");
-        let taddr: TransparentAddress = *receivers.keys().next().expect("a transparent receiver");
+        let taddr: TransparentAddress = *receivers
+            .keys()
+            .find_map(|receiver| receiver.legacy())
+            .expect("a legacy transparent receiver");
         let address = std::ffi::CString::new(taddr.encode(&network)).expect("address");
         let TransparentAddress::PublicKeyHash(hash) = taddr else {
             panic!("the fixture account's receiver is pay-to-public-key-hash");
@@ -216,4 +221,78 @@ fn transparent_balances_fail_without_a_chain_tip() {
         .expect("clear scan queue");
 
     assert_eq!(fixture.balances(), [-1, -1, -1, -1]);
+}
+
+/// The listing returns the account's legacy receivers and nothing else: a post-quantum receiver
+/// has no transparent address encoding.
+#[test]
+fn listing_transparent_receivers_returns_legacy_receivers_only() {
+    let seed = secrecy::SecretVec::new(vec![0xA5; 32]);
+    let (_dir, path, account) =
+        crate::test_support::temp_wallet_db_with_seed_account(crate::NETWORK_ID_TESTNET, &seed);
+    crate::test_support::provision_pq_receivers(
+        &path,
+        crate::NETWORK_ID_TESTNET,
+        account,
+        secrecy::ExposeSecret::expose_secret(&seed),
+    );
+    let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
+    let db = WalletDb::for_path(&path, network, SystemClock, system_rng()).expect("open");
+    let stored = db
+        .get_transparent_receivers(account, true, false)
+        .expect("receivers");
+    let legacy_count = stored
+        .keys()
+        .filter(|receiver| receiver.is_legacy())
+        .count();
+    assert!(legacy_count > 0, "the account has legacy receivers");
+    let account_bytes = account.expose_uuid().into_bytes();
+
+    let listed = unsafe {
+        crate::zcashlc_list_transparent_receivers(
+            path.as_ptr(),
+            path.len(),
+            account_bytes.as_ptr(),
+            crate::NETWORK_ID_TESTNET,
+        )
+    };
+
+    assert!(!listed.is_null(), "the listing succeeds");
+    let encodings = unsafe { &*listed }.encodings();
+    unsafe { crate::ffi::zcashlc_free_keys(listed) };
+    assert_eq!(encodings.len(), legacy_count);
+    for encoding in &encodings {
+        TransparentAddress::decode(&network, encoding).expect("a transparent address");
+    }
+}
+
+/// A request for a post-quantum receiver names no address; one for a legacy receiver names its
+/// encoding.
+#[test]
+fn a_request_for_a_pq_receiver_names_no_address() {
+    use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
+    use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver};
+    use zcash_protocol::consensus::Parameters as _;
+
+    let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
+    let origin = PqKeyOrigin::zip333(
+        network.network_type(),
+        zip32::AccountId::ZERO,
+        zip32::Scope::External,
+        PqKeyIndex::from_u32(0).expect("a key index"),
+        Scheme::BONSAI,
+        KeyMode::default(),
+    );
+    let public_key = SeedPqSigner::new(secrecy::SecretVec::new(vec![0xA5; 32]))
+        .expect("a ZIP 32 seed")
+        .public_key(&origin)
+        .expect("a derivable key");
+    let pq = TransparentReceiver::from(pq_receiver(&public_key));
+    let legacy = TransparentAddress::PublicKeyHash([7; 20]);
+
+    assert_eq!(crate::legacy_request_address(&pq, &network), None);
+    assert_eq!(
+        crate::legacy_request_address(&TransparentReceiver::from(legacy), &network),
+        Some(legacy.encode(&network)),
+    );
 }

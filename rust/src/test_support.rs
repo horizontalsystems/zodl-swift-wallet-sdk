@@ -32,6 +32,29 @@ pub(crate) fn temp_wallet_db(network_id: u32) -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
+/// Provisions the post-quantum receivers of `account`, which `seed` derived, in the wallet database
+/// at `path`, through the code `zcashlc_provision_pq_receivers` runs.
+pub(crate) fn provision_pq_receivers(
+    path: &str,
+    network_id: u32,
+    account: zcash_client_sqlite::AccountUuid,
+    seed: &[u8],
+) {
+    let account_uuid = account.expose_uuid().into_bytes();
+    // SAFETY: each pointer is valid for its length for the duration of the call.
+    let provisioned = unsafe {
+        crate::zcashlc_provision_pq_receivers(
+            path.as_ptr(),
+            path.len(),
+            network_id,
+            account_uuid.as_ptr(),
+            seed.as_ptr(),
+            seed.len(),
+        )
+    };
+    assert!(provisioned, "the account's receivers are provisioned");
+}
+
 /// Snapshot height every synthetic session fixture uses.
 ///
 /// Not an arbitrary number: note selection resolves the voting note version

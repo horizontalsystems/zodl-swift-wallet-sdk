@@ -8,6 +8,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
+  post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind
   `TransparentMemo` in `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri`. For a
   unified address whose only receiver is post-quantum, both functions failed with another kind
@@ -80,8 +82,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries kind `AccountNotFound` for an unknown account, and the new `ErrorKind` values
   `25` (`QuantumSafeAccountNotSeedDerived`) for an account not derived from a seed,
   `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including one of an invalid
-  length, and `27` (`QuantumSafeDerivationRefused`) when ZIP 333 refuses the derivation, as on mainnet
-  while its constants are provisional. Any other failure, such as a wallet that cannot be read or
+  length, and `27` (`QuantumSafeDerivationRefused`) when librustzcash refuses the derivation. Any other failure, such as a wallet that cannot be read or
   receivers that cannot be stored, is `Unclassified` with a redacted message.
 - `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
@@ -97,9 +98,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has run, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
   already used, so the wallet has none left to issue, which can happen only before the account's address is
   issued. Any other failure, such as a wallet that cannot be read or written, is `Unclassified` with a
-  redacted message. On mainnet `zcashlc_provision_pq_receivers` refuses the derivation while ZIP 333's
-  constants are provisional, so no receiver is stored and this call fails with kind `28` once the wallet
-  knows a chain tip.
+  redacted message.
 - `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
   `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
   minimum fee in zatoshis for a network and a target height, from librustzcash's

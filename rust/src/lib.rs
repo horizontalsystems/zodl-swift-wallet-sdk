@@ -36,7 +36,7 @@ use transparent::{
 };
 use zcash_address::ZcashAddress;
 use zcash_client_backend::{
-    address::Address,
+    address::{Address, TransparentReceiver},
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
         MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
@@ -770,8 +770,7 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
 ///   Ledger, Keystone or view-only account);
 /// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
 ///   nothing was derived;
-/// - [`ErrorKind::QuantumSafeDerivationRefused`] when ZIP 333 refuses the derivation, as on mainnet
-///   while its constants are provisional;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
 /// - [`ErrorKind::Unclassified`] when the wallet cannot be read or the receivers cannot be stored.
 ///
 /// The wallet database is never created by this call: a missing one is refused.
@@ -841,16 +840,12 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 /// the receivers are read from the wallet. The wallet does not yet detect payments to this address:
 /// they do not appear in balances or history and cannot be spent until a later SDK version.
 ///
-/// On mainnet `zcashlc_provision_pq_receivers` refuses the derivation while ZIP 333's constants are
-/// provisional, so no receiver is stored and this call fails with
-/// [`ErrorKind::QuantumSafeReceiversNotProvisioned`] once the wallet knows a chain tip.
-///
 /// Returns null on failure, with the error report's kind set to:
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
 /// - [`ErrorKind::ScanRequired`] when the wallet knows no chain tip yet, as before its first scan;
 /// - [`ErrorKind::QuantumSafeReceiversNotProvisioned`] when the wallet has no stored receiver of the
 ///   account left to issue, as before `zcashlc_provision_pq_receivers` has run: set them up, then
-///   call again (except on mainnet, see above);
+///   call again;
 /// - [`ErrorKind::QuantumSafeAddressWindowFull`] when every receiver of the account's issue window
 ///   is already used, so the wallet has none left to issue. This can happen only before the
 ///   account's address is issued;
@@ -1661,8 +1656,11 @@ pub unsafe extern "C" fn zcashlc_list_transparent_receivers(
         // Zashi does not support standalone keys, so we do not request standalone receivers.
         match db_data.get_transparent_receivers(account_uuid, true, false) {
             Ok(receivers) => {
+                // Only legacy receivers are listed: a post-quantum receiver has no transparent
+                // address encoding.
                 let keys = receivers
                     .keys()
+                    .filter_map(TransparentReceiver::legacy)
                     .map(|receiver| {
                         let address_str = receiver.encode(&network);
                         ffi::EncodedKey::new(account_uuid, &address_str)
@@ -1719,7 +1717,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
-        let taddr = TransparentAddress::decode(&network, addr)?;
+        let taddr = TransparentReceiver::from(TransparentAddress::decode(&network, addr)?);
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
         let target = transparent_target_height(&db_data)?;
         let utxos = db_data
@@ -1733,7 +1731,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
             .map_err(|e| anyhow!("Error while fetching verified transparent balance: {}", e))?;
         let amount = utxos
             .iter()
-            .map(|utxo| utxo.txout().value())
+            .map(|utxo| utxo.value())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
         Ok(ZatBalance::from(amount).into())
@@ -1799,7 +1797,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
             .collect::<Result<Vec<_>, _>>()?
             .iter()
             .flatten()
-            .map(|utxo| utxo.txout().value())
+            .map(|utxo| utxo.value())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
 
@@ -1831,7 +1829,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
-        let taddr = TransparentAddress::decode(&network, addr)?;
+        let taddr = TransparentReceiver::from(TransparentAddress::decode(&network, addr)?);
         let target = transparent_target_height(&db_data)?;
         let amount = db_data
             .get_spendable_transparent_outputs(
@@ -1843,7 +1841,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
             )
             .map_err(|e| anyhow!("Error while fetching total transparent balance: {}", e))?
             .iter()
-            .map(|utxo| utxo.txout().value())
+            .map(|utxo| utxo.value())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
 
@@ -3584,7 +3582,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                         // Zashi does not support standalone keys, so we do not request standalone receivers.
                         if db_data
                             .get_transparent_receivers(account_uuid, true, false)?
-                            .contains_key(&addr)
+                            .contains_key(&TransparentReceiver::from(addr))
                         {
                             Ok(Some(addr))
                         } else {
@@ -3622,15 +3620,20 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         // addresses.
         let from_addrs: Vec<TransparentAddress> = match transparent_receiver {
             Some(addr) => account_receivers
-                .get(&addr)
+                .get(&TransparentReceiver::from(addr))
                 .and_then(|(_, balance)| {
                     (balance.spendable_value() >= shielding_threshold).then_some(addr)
                 })
                 .into_iter()
                 .collect(),
             None => {
+                // Post-quantum receivers are never shielded: a shielding input is a legacy
+                // transparent address.
                 let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
                     .into_iter()
+                    .filter_map(|(receiver, value)| {
+                        receiver.legacy().copied().map(|addr| (addr, value))
+                    })
                     .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
                     .partition(|(_, (origin, _))| {
                         matches!(
@@ -4507,6 +4510,15 @@ where
         .map_err(|e| anyhow!("Error setting the trust status of txid {}: {}", txid, e))
 }
 
+/// The encoded address a lightwalletd request names for `receiver`, or `None` for a receiver that
+/// has no legacy transparent address (a post-quantum receiver).
+pub(crate) fn legacy_request_address(
+    receiver: &TransparentReceiver,
+    network: &impl Parameters,
+) -> Option<String> {
+    receiver.legacy().map(|address| address.encode(network))
+}
+
 /// Returns a list of transaction data requests that the network client should satisfy.
 ///
 /// # Safety
@@ -4533,18 +4545,19 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
             db_data
                 .transaction_data_requests()?
                 .into_iter()
-                .map(|req| match req {
+                .filter_map(|req| match req {
                     TransactionDataRequest::GetStatus(txid) => {
-                        ffi::TransactionDataRequest::GetStatus(txid.into())
+                        Some(ffi::TransactionDataRequest::GetStatus(txid.into()))
                     }
                     TransactionDataRequest::Enhancement(txid) => {
-                        ffi::TransactionDataRequest::Enhancement(txid.into())
+                        Some(ffi::TransactionDataRequest::Enhancement(txid.into()))
                     }
                     TransactionDataRequest::TransactionsInvolvingAddress(v) => {
-                        ffi::TransactionDataRequest::TransactionsInvolvingAddress {
-                            address: CString::new(v.address().encode(&network))
-                                .unwrap()
-                                .into_raw(),
+                        // The wallet only requests legacy receivers: a post-quantum receiver
+                        // has no address a lightwalletd server could be asked about.
+                        let address = legacy_request_address(&v.address(), &network)?;
+                        Some(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
+                            address: CString::new(address).unwrap().into_raw(),
                             block_range_start: v.block_range_start().into(),
                             block_range_end: v
                                 .block_range_end()
@@ -4562,7 +4575,7 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
                             output_status_filter: ffi::OutputStatusFilter::from_rust(
                                 v.output_status_filter().clone(),
                             ),
-                        }
+                        })
                     }
                 })
                 .collect(),
@@ -6718,7 +6731,9 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_fetch_utxos_by_address(
         let addr = TransparentAddress::decode(&network, addr_str)?;
 
         let mut found = None;
-        if let Some(meta) = db_data.get_transparent_address_metadata(account_uuid, &addr)? {
+        if let Some(meta) = db_data
+            .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
+        {
             lwd_conn.with_taddress_utxos(
                 &network,
                 addr,
@@ -6861,7 +6876,7 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_check_single_use_taddr(
                 let offset_blocks = blocks_since_exposure.log2();
                 let offset_seconds =
                     single_use_taddr_check_offset_seconds(&network, cur_height, offset_blocks);
-                db_data.schedule_next_check(&addr, offset_seconds)?;
+                db_data.schedule_next_check(&TransparentReceiver::from(addr), offset_seconds)?;
             }
         }
 
@@ -7003,7 +7018,7 @@ unsafe fn schedule_single_use_taddr_check_with_rng(
         .chain_height()?
         .ok_or(SqliteClientError::ChainHeightUnknown)?;
     let meta = db_data
-        .get_transparent_address_metadata(account_uuid, &addr)?
+        .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
         .ok_or_else(|| anyhow!("{addr_str} is not an address of the account"))?;
 
     let blocks_since_exposure = match meta.exposure() {
@@ -7016,7 +7031,7 @@ unsafe fn schedule_single_use_taddr_check_with_rng(
     // log2(blocks_since_exposure) additional blocks.
     let offset_blocks = blocks_since_exposure.log2();
     let offset_seconds = single_use_taddr_check_offset_seconds(&network, cur_height, offset_blocks);
-    db_data.schedule_next_check(&addr, offset_seconds)?;
+    db_data.schedule_next_check(&TransparentReceiver::from(addr), offset_seconds)?;
 
     Ok(true)
 }
@@ -7055,7 +7070,9 @@ pub unsafe extern "C" fn zcashlc_transparent_address_utxo_start_height(
         let addr_str = unsafe { CStr::from_ptr(address).to_str()? };
         let addr = TransparentAddress::decode(&network, addr_str)?;
 
-        let Some(meta) = db_data.get_transparent_address_metadata(account_uuid, &addr)? else {
+        let Some(meta) = db_data
+            .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
+        else {
             return Ok(-1);
         };
         let start = match meta.exposure() {
@@ -12765,7 +12782,8 @@ mod ohttp_single_use_taddr_timing_tests {
                 .reserve_next_n_ephemeral_addresses(account_id, 1, TransactionExpiry::NEVER)
                 .unwrap()[0]
                 .0;
-            db.schedule_next_check(&address, 0).unwrap();
+            db.schedule_next_check(&TransparentReceiver::from(address), 0)
+                .unwrap();
             db.update_chain_tip(BlockHeight::from_u32(tip)).unwrap();
             Self {
                 _dir: dir,
@@ -12891,7 +12909,10 @@ mod ohttp_single_use_taddr_timing_tests {
         )
         .unwrap();
         let sampled_delay = reference
-            .schedule_next_check(&fixture.address, expected_interval)
+            .schedule_next_check(
+                &TransparentReceiver::from(fixture.address),
+                expected_interval,
+            )
             .unwrap()
             .unwrap()
             .duration_since(epoch)
@@ -12923,7 +12944,7 @@ mod ohttp_single_use_taddr_timing_tests {
             .as_secs();
         let db = WalletDb::for_path(&fixture.path, network, SystemClock, system_rng()).unwrap();
         let scheduled = db
-            .get_transparent_address_metadata(account, &fixture.address)
+            .get_transparent_address_metadata(account, &TransparentReceiver::from(fixture.address))
             .unwrap()
             .unwrap()
             .next_check_time()

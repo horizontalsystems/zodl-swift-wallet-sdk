@@ -82,9 +82,8 @@ Only `@_spi(QuantumSafe)` members throw the other twelve:
     seed (Ledger, Keystone, view-only), which has no post-quantum receivers to set up.
   - `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when the seed is not the one the
     account was derived from. Nothing is derived or stored: ask for the account's own seed and try again.
-  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when ZIP 333 refuses to derive the
-    account's post-quantum keys on this network, as it does on mainnet while its constants are
-    provisional.
+  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses to derive the
+    account's post-quantum keys.
   - `rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
     read or the receivers cannot be stored.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
@@ -96,9 +95,7 @@ Only `@_spi(QuantumSafe)` members throw the other twelve:
     before its first sync. Sync, then try again.
   - `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum receivers
     are not set up. Call `provisionQuantumSafeReceivers(accountUUID:seed:)` with the account's seed, then try
-    again. On mainnet that call throws `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) while
-    ZIP 333's constants are provisional, so this error stays and the feature is not usable there: keep it
-    hidden rather than retry.
+    again.
   - `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) when every post-quantum receiver of the account's issue
     window is already used, so the wallet has none left to issue. This can happen only before the account's
     address is issued; once one is issued, every call returns that same address.
@@ -137,8 +134,7 @@ case .rustProvisionQuantumSafeReceivers:
     // The wallet could not be read or written: report it.
     break
 case .rustQuantumSafeAddressReceiversNotProvisioned:
-    // Set up the account's post-quantum receivers from its seed, then ask again. On mainnet setup is
-    // refused (ZRUST0185): keep the feature hidden there.
+    // Set up the account's post-quantum receivers from its seed, then ask again.
     break
 case .rustQuantumSafeAddressScanRequired:
     // Not now: sync, then ask again.
@@ -171,7 +167,7 @@ case .rustQuantumSafeAddressAccountNotFound, .rustQuantumSafeAddress:
 The SDK does not hand any of them out in a `RedactedRustError` today. An exhaustive `switch` over
 `RustErrorKind` stops compiling until the new cases are handled. Treat `gapLimitReached` as "wait for
 earlier deposits to confirm, then try again", `quantumSafeReceiversNotProvisioned` as "set up the account's
-post-quantum receivers first" (on mainnet setup is refused, so keep the feature hidden there),
+post-quantum receivers first",
 `quantumSafeAddressWindowFull` as "no post-quantum address to show", `quantumSafeSeedMismatch` as "ask for
 the account's own seed and try again", and the other two as "this account cannot have post-quantum receivers
 here", not as a bad request.

@@ -370,6 +370,21 @@ impl EncodedKeys {
         let (ptr, len) = ptr_from_vec(v);
         Box::into_raw(Box::new(EncodedKeys { ptr, len }))
     }
+
+    /// The encoded keys, for tests that read what the FFI returned.
+    #[cfg(test)]
+    pub(crate) fn encodings(&self) -> Vec<String> {
+        // SAFETY: `ptr` and `len` come from `ptr_from_vec`, and every `encoding` is a
+        // nul-terminated string made by `CString::into_raw`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+            .iter()
+            .map(|key| {
+                unsafe { std::ffi::CStr::from_ptr(key.encoding) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
 }
 
 /// Frees an array of [`EncodedKey`] values as allocated by `zcashlc_list_transparent_receivers`.

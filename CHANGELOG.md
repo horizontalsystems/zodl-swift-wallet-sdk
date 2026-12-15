@@ -102,10 +102,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     which can happen only before the account's address is issued; `rustQuantumSafeAddressAccountNotFound`
     (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`),
     with a redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It
-    has Closure and Combine variants. The feature is not usable on mainnet: there
-    `provisionQuantumSafeReceivers` throws `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`)
-    while ZIP 333's constants are provisional, so this call throws
-    `rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) once the wallet has synced.
+    has Closure and Combine variants.
   - `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (returning the
     same `AsyncThrowingStream` of `TransactionSubmitResult` as `createProposedTransactions`) throw
     `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
@@ -123,8 +120,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     or put in an error. It throws `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for
     an account the wallet does not know, `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an
     account not derived from a seed (Ledger, Keystone, view-only), `rustProvisionQuantumSafeReceiversSeedMismatch`
-    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where ZIP 333
-    refuses the derivation, as on mainnet while its constants are provisional, and
+    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where librustzcash
+    refuses the derivation, and
     `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), with a redacted message, when the wallet cannot be read
     or the receivers cannot be stored. Nothing is stored when it throws. It has Closure and Combine variants: the
     Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
@@ -234,6 +231,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- The Rust core builds on librustzcash revision 46dd0a78 (zcash_keys 0.18, zcash_primitives 0.32,
+  zcash_transparent 0.13, orchard 0.17, sapling-crypto 0.10) and Slipstream revision e99a72a1. What
+  changes for a wallet:
+  - `provisionQuantumSafeReceivers(accountUUID:seed:)` and `quantumSafeAddress(accountUUID:)` work on
+    mainnet. `quantumSafeAvailability(accountUUID:)` still reports `.notSupported` there.
+    `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) stays, for a
+    derivation librustzcash refuses.
+  - Bech32-encoded addresses and keys whose trailing padding is invalid are rejected.
+  - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
+    carries typecode `0x04`, are accepted.
+  - The transparent dust check counts serialized sizes.
+  - Transaction history can show a transparent-pool output whose recipient is a unified address, a
+    post-quantum output.
 - A memo to a recipient that is paid only through a transparent output fails with
   `ZcashError.rustProposalTransparentMemo` where it failed with the call's own error case. For a
   payment URI it applies to a transparent, TEX or post-quantum-only unified address:
