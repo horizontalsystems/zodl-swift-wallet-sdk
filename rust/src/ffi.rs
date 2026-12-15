@@ -534,14 +534,17 @@ pub struct AccountBalance {
 
     /// The value of the account's unspent post-quantum transparent coins, which `unshielded`
     /// leaves out. The wallet cannot spend them yet, so all of it is `value_pending_spendability`.
-    /// A post-quantum coin worth no more than the fee needed to spend it can still be counted in
-    /// `unshielded` instead, until librustzcash reports post-quantum balances itself.
+    /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the target height (5,000
+    /// zatoshis today) is not counted here. It is counted in `unshielded` instead when the coins
+    /// it is grouped with (same account, lock expiry, coinbase flag and maturity) together exceed
+    /// that fee, until librustzcash reports post-quantum balances itself.
     quantum_safe_balance: Balance,
 
     /// The value of all unspent legacy transparent outputs belonging to the account,
     /// irrespective of confirmation depth. Post-quantum coins are in `quantum_safe_balance`,
-    /// except that one worth no more than the fee needed to spend it can still be counted here,
-    /// until librustzcash reports post-quantum balances itself.
+    /// except that one worth no more than the ZIP 317 marginal fee can still be counted here
+    /// when the coins it is grouped with together exceed that fee, until librustzcash reports
+    /// post-quantum balances itself.
     ///
     /// Unshielded balances are not subject to confirmation-depth constraints, because the
     /// only possible operation on a transparent balance is to shield it, it is possible
@@ -562,9 +565,12 @@ impl AccountBalance {
     ) -> Result<Self, PqBalanceError> {
         // UPSTREAM(lrz): read AccountBalance::pq_balance once librustzcash reports it (#3541)
         // That also closes the dust gap: `pq` leaves out each post-quantum coin at or below the
-        // dust threshold, while the unshielded balance applies the threshold to the sum of each
-        // group of coins, so a dust post-quantum coin grouped with larger coins stays in
-        // `unshielded` until then.
+        // dust threshold, the ZIP 317 marginal fee, because librustzcash compares the threshold
+        // with each coin on its own when it lists balances. The unshielded balance compares it
+        // with the sum of each group of coins (same account, lock expiry, coinbase flag and
+        // maturity), so a dust post-quantum coin stays in `unshielded` whenever its group
+        // exceeds the threshold. Two 3,000-zatoshi post-quantum coins alone give `unshielded`
+        // 6,000 and a post-quantum total of 0.
         let unshielded = without_pq(balance.unshielded_balance().total(), pq)?;
         Ok(Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),

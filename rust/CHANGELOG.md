@@ -12,15 +12,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
   field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
-  post-quantum coins there, all of their value as `value_pending_spendability`, and leave them out
-  of `unshielded`, which now counts legacy transparent outputs, except that a post-quantum coin
-  worth no more than the fee needed to spend it can still be counted in `unshielded` until
-  librustzcash reports post-quantum balances itself. While
-  `zcashlc_slipstream_wallet_summary` serves the restore balance, `quantum_safe_balance` is zero, as
-  `unshielded` is: the restore net already counts the post-quantum coins.
-- `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only. It no
-  longer includes post-quantum coins, and `zcashlc_propose_shielding` never selects a post-quantum
-  receiver as a source.
+  post-quantum coins there, all of their value as `value_pending_spendability`, and `unshielded`
+  counts legacy transparent outputs. A post-quantum coin worth no more than the ZIP 317 marginal fee
+  (5,000 zatoshis today) is not counted in `quantum_safe_balance`, and is counted in `unshielded`
+  when the coins it is grouped with together exceed that fee, until librustzcash reports
+  post-quantum balances itself. While `zcashlc_slipstream_wallet_summary` serves the restore
+  balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
+  post-quantum coins.
+- `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only, and
+  `zcashlc_propose_shielding` never selects a post-quantum receiver as a source.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind
@@ -1334,12 +1334,25 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash `main` at `d067be10` (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12.0-pre.1, `orchard` 0.17.0-pre.0), with
-  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps`
-  0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against the same revision.
+- `libzcashlc` builds against librustzcash revision 46dd0a78 (`zcash_client_backend` 0.25.0,
+  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
+  `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
+  `zcash_script` 0.7), with `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
+  (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
+  0.1.0-rc9.6) on the same librustzcash revision.
   Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
   schema upgrades the first time.
+  - A Bech32-encoded string with invalid trailing padding is rejected by `zcashlc_get_address_metadata`,
+    `zcashlc_get_typecodes_for_unified_address_receivers`,
+    `zcashlc_get_transparent_receiver_for_unified_address`,
+    `zcashlc_get_sapling_receiver_for_unified_address`, `zcashlc_is_valid_unified_full_viewing_key`,
+    `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
+    `zcashlc_derive_address_from_ufvk`, `zcashlc_derive_address_from_uivk` and
+    `zcashlc_derive_private_use_metadata_key`.
+  - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
+    carries typecode `0x04`, are accepted by `zcashlc_is_valid_unified_full_viewing_key`,
+    `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
+    `zcashlc_derive_address_from_ufvk` and `zcashlc_derive_address_from_uivk`.
 - Mainnet activates NU8 at height 3,685,000. Every call that judges a height on mainnet follows it:
   the ZIP 219 Sapling rule, the migration's network-upgrade gate and the ZIP 317 fees, each
   described in its own entry, apply on mainnet from that height, and a transaction built for a

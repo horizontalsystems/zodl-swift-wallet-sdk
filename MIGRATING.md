@@ -88,8 +88,9 @@ Only `@_spi(QuantumSafe)` members throw the other twelve:
     read or the receivers cannot be stored.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
   once it is issued, whether or not it has been paid. The wallet does not yet detect payments to this address:
-  they do not appear in balances or history and cannot be spent until a later SDK version. It throws the last
-  five, none of which carries the address or the account:
+  they do not appear in balances or history and cannot be spent until a later SDK version. This holds on
+  mainnet too, where the address is now issued: gate its display on `quantumSafeAvailability(accountUUID:)`,
+  which stays `.notSupported` there. It throws the last five, none of which carries the address or the account:
   - `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know.
   - `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as
     before its first sync. Sync, then try again.

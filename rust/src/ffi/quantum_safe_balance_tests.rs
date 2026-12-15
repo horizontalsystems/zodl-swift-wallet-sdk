@@ -280,10 +280,11 @@ fn pq_coins_count_only_for_their_account() {
     assert_eq!(reported[&other], Reported::NOTHING);
 }
 
-/// librustzcash reads the post-quantum total coin by coin and leaves a dust coin out of it, but
-/// applies the same dust threshold to the sum of each group of coins in its unshielded balance
-/// (same account, lock, coinbase and maturity). A dust post-quantum coin grouped with larger coins
-/// is therefore counted in `unshielded` and not in `quantum_safe_balance`. This pins that gap,
+/// librustzcash reads the post-quantum total coin by coin and leaves out a coin worth no more than
+/// the ZIP 317 marginal fee, but compares that threshold with the sum of each group of coins (same
+/// account, lock expiry, coinbase flag and maturity) in its unshielded balance. A dust
+/// post-quantum coin whose group exceeds the threshold is therefore counted in `unshielded` and
+/// not in `quantum_safe_balance`, even when every coin of the group is dust. This pins that gap,
 /// which stays until librustzcash reports post-quantum balances itself.
 #[test]
 fn a_dust_pq_coin_grouped_with_larger_ones_stays_in_unshielded() {
