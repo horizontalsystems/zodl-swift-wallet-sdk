@@ -3565,8 +3565,9 @@ nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashEr
 }
 
 /// Maps a failed `provisionQuantumSafeReceivers` to the `ZcashError` the wallet should act on: an unknown account, an
-/// account not derived from a seed, a seed that is not the account's and a derivation ZIP 333 refuses are each their own
-/// case, and anything else is `rustProvisionQuantumSafeReceivers` with the redacted message.
+/// account not derived from a seed, a seed that is not the account's and an account still without its receiver after
+/// librustzcash's setup are each their own case, and anything else is `rustProvisionQuantumSafeReceivers` with the
+/// redacted message.
 nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> ZcashError {
     switch report.kind {
     case .accountNotFound:

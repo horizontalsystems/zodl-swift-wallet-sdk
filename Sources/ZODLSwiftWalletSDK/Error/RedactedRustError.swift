@@ -47,7 +47,9 @@ public enum RustErrorKind: UInt32, Equatable {
     /// The seed given for the account's post-quantum receivers is not the one the account was
     /// derived from.
     case quantumSafeSeedMismatch = 26
-    /// librustzcash refuses to derive the account's post-quantum keys.
+    /// The account's post-quantum keys could not be set up or derived: `provisionQuantumSafeReceivers` found the account
+    /// still without a receiver with a registered spending key after librustzcash's setup, or, when a transaction that
+    /// spends a post-quantum coin is created, librustzcash refused to derive the key that signs for it.
     case quantumSafeDerivationRefused = 27
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the account's
     /// post-quantum receivers must be set up from its seed first.

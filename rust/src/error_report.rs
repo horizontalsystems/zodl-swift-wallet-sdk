@@ -112,7 +112,11 @@ pub enum ErrorKind {
     /// The seed given for an account's post-quantum receivers is not the one the account was
     /// derived from. Nothing was derived.
     QuantumSafeSeedMismatch = 26,
-    /// librustzcash refuses to derive the account's post-quantum keys.
+    /// The account's post-quantum keys could not be set up or derived. From
+    /// `zcashlc_provision_pq_receivers`: after librustzcash set up the receivers of the accounts the
+    /// seed derives, the account still holds no receiver with a registered key at key index 0. From
+    /// `zcashlc_create_proposed_transactions`: librustzcash refused to derive the key that signs for
+    /// a post-quantum coin.
     QuantumSafeDerivationRefused = 27,
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the
     /// account's post-quantum receivers must be set up from its seed first.

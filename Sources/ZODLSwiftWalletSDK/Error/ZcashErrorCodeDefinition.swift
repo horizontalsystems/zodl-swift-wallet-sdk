@@ -477,13 +477,15 @@ enum ZcashErrorDefinition {
     /// account's own seed and try again.
     // sourcery: code="ZRUST0184"
     case rustProvisionQuantumSafeReceiversSeedMismatch
-    /// librustzcash refuses the post-quantum key derivation for the account.
-    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers. Nothing was stored.
+    /// The account's post-quantum receiver could not be set up from the seed.
+    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers when, after librustzcash set up the receivers of the
+    /// accounts the seed derives, the account still holds no receiver with a registered spending key. That setup may
+    /// have stored receivers of other accounts the seed derives.
     // sourcery: code="ZRUST0185"
     case rustProvisionQuantumSafeReceiversDerivationRefused
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
-    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read,
-    ///   receivers that cannot be stored or a key that cannot be registered.
+    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read or
+    ///   a setup of the receivers that librustzcash cannot complete, including a key it cannot derive.
     // sourcery: code="ZRUST0186"
     case rustProvisionQuantumSafeReceivers(_ rustError: String)
     /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.

@@ -448,13 +448,15 @@ public enum ZcashError: Equatable, Error {
     /// account's own seed and try again.
     /// ZRUST0184
     case rustProvisionQuantumSafeReceiversSeedMismatch
-    /// librustzcash refuses the post-quantum key derivation for the account.
-    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers. Nothing was stored.
+    /// The account's post-quantum receiver could not be set up from the seed.
+    /// Raised by ZcashRustBackend.provisionQuantumSafeReceivers when, after librustzcash set up the receivers of the
+    /// accounts the seed derives, the account still holds no receiver with a registered spending key. That setup may
+    /// have stored receivers of other accounts the seed derives.
     /// ZRUST0185
     case rustProvisionQuantumSafeReceiversDerivationRefused
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
-    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read,
-    ///   receivers that cannot be stored or a key that cannot be registered.
+    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read or
+    ///   a setup of the receivers that librustzcash cannot complete, including a key it cannot derive.
     /// ZRUST0186
     case rustProvisionQuantumSafeReceivers(_ rustError: String)
     /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.
@@ -1520,7 +1522,7 @@ public enum ZcashError: Equatable, Error {
         case .rustProvisionQuantumSafeReceiversAccountNotFound: return "The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers."
         case .rustProvisionQuantumSafeReceiversNotSeedAccount: return "The account is not derived from a seed, so no seed can derive its post-quantum receivers."
         case .rustProvisionQuantumSafeReceiversSeedMismatch: return "The seed is not the one the account was derived from."
-        case .rustProvisionQuantumSafeReceiversDerivationRefused: return "librustzcash refuses the post-quantum key derivation for the account."
+        case .rustProvisionQuantumSafeReceiversDerivationRefused: return "The account's post-quantum receiver could not be set up from the seed."
         case .rustProvisionQuantumSafeReceivers: return "Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers"
         case .rustQuantumSafeAddressAccountNotFound: return "The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress."
         case .rustQuantumSafeAddressScanRequired: return "The wallet knows no chain tip yet, as before its first sync, so it cannot issue the account's post-quantum address."
