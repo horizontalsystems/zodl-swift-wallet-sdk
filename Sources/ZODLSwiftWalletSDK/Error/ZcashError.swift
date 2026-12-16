@@ -896,8 +896,8 @@ public enum ZcashError: Equatable, Error {
     /// - `rustError` is the redacted message of the failure from the rust layer.
     /// ZRUST0201
     case rustQuantumSafeMove(_ rustError: String)
-    /// The proposal spends post-quantum (Quantum Safe) coins, which are signed with keys derived from the wallet's seed, and
-    /// the call passed no seed.
+    /// The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass.
+    /// The coins are signed with keys derived from that seed.
     /// Raised by ZcashRustBackend.createProposedTransactions.
     /// ZRUST0202
     case rustCreateToAddressQuantumSafeSeedRequired
@@ -1605,7 +1605,7 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveShieldingIncomplete: return "The move would leave legacy transparent funds behind that are worth moving."
         case .rustQuantumSafeMoveIncompatibleTxVersion: return "NU8 is not active at the next block, and the move needs a version 7 transaction."
         case .rustQuantumSafeMove: return "Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove"
-        case .rustCreateToAddressQuantumSafeSeedRequired: return "The proposal spends post-quantum (Quantum Safe) coins, which are signed with keys derived from the wallet's seed, and"
+        case .rustCreateToAddressQuantumSafeSeedRequired: return "The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass."
         case .accountDAOGetAll: return "SQLite query failed when fetching all accounts from the database."
         case .accountDAOGetAllCantDecode: return "Fetched accounts from SQLite but can't decode them."
         case .accountDAOFindBy: return "SQLite query failed when seaching for accounts in the database."

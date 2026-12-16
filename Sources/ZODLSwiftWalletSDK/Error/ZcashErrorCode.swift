@@ -457,7 +457,7 @@ public enum ZcashErrorCode: String {
     case rustQuantumSafeMoveIncompatibleTxVersion = "ZRUST0200"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove
     case rustQuantumSafeMove = "ZRUST0201"
-    /// The proposal spends post-quantum (Quantum Safe) coins, which are signed with keys derived from the wallet's seed, and
+    /// The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass.
     case rustCreateToAddressQuantumSafeSeedRequired = "ZRUST0202"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
