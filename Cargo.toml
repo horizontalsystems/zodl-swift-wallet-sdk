@@ -329,7 +329,7 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "3479db432b4bf51
 # features as this package, so the graph keeps one copy of that crate. Remove these with the
 # librustzcash pins, once releases of both build against a librustzcash release and a
 # zodl-slipstream release carries the post-quantum engine.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "2e355f66a4d89d53abd0c453a4d3a6f2b86f60cf" }
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "6d9a01f8ab34a5e2fc7cbf547c9190613ebc281a" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "215c31a823d41b33b3bee7657f381ac3144769e9" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
@@ -339,10 +339,10 @@ pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "215c31a8
 # to this generation with no version change; they are the heads of open pull requests that move
 # each of them to librustzcash 3479db43, so move them to the merged revisions once those land. Remove them with the librustzcash pins, once
 # releases of the voting stack build against a librustzcash release.
-zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "fb98270c7bcecdd87d1d04da3d4c58f817e9a54d" }
+zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "33409a9fa9d88eb19a8246767c185d26a12e3ce7" }
 voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "8c4bf79ee2002208dd4fd8b296f750f6b1ac5f30" }
 voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "8c4bf79ee2002208dd4fd8b296f750f6b1ac5f30" }
-zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "8babcb6ca3b3b8471e9b50999e49c5f6d2038f25" }
+zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "34f44b1b34f7647910ecae399abbba0bd3e5edd0" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes
