@@ -24,13 +24,13 @@ use crate::{
 };
 
 /// A height above the fixture accounts' birthday.
-const CHAIN_TIP: u32 = 4_200_100;
+pub(crate) const CHAIN_TIP: u32 = 4_200_100;
 /// Where the fixture coins are mined: well below the tip, so every policy counts them.
 const MINED: u32 = CHAIN_TIP - 50;
 /// Where the one Sapling subtree the fixture wallets know ends, below the accounts' birthday.
 const SUBTREE_END: u32 = 4_000_000;
-const LEGACY_VALUE: Zatoshis = Zatoshis::const_from_u64(50_000);
-const PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(70_000);
+pub(crate) const LEGACY_VALUE: Zatoshis = Zatoshis::const_from_u64(50_000);
+pub(crate) const PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(70_000);
 /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the fixture's target height
 /// (5_000 on testnet below the fee reduction), which librustzcash treats as dust.
 const DUST_PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(3_000);
@@ -60,14 +60,14 @@ fn fields(balance: &Balance) -> [i64; 4] {
 /// What the summary reports for one account: `unshielded`, and the spendable, pending change,
 /// pending spendability and locked values of `quantum_safe_balance`.
 #[derive(Debug, PartialEq, Eq)]
-struct Reported {
-    unshielded: i64,
-    quantum_safe: [i64; 4],
+pub(crate) struct Reported {
+    pub(crate) unshielded: i64,
+    pub(crate) quantum_safe: [i64; 4],
 }
 
 impl Reported {
     /// Neither transparent nor post-quantum value.
-    const NOTHING: Self = Self {
+    pub(crate) const NOTHING: Self = Self {
         unshielded: 0,
         quantum_safe: [0; 4],
     };
@@ -80,7 +80,7 @@ impl Reported {
     }
 
     /// Only post-quantum value, all of it spendable: the fixture registers the coin's public key.
-    fn spendable_pq(value: Zatoshis) -> Self {
+    pub(crate) fn spendable_pq(value: Zatoshis) -> Self {
         Self {
             unshielded: 0,
             quantum_safe: [zat_i64(value), 0, 0, 0],
@@ -122,14 +122,14 @@ fn reported(summary: *mut WalletSummary) -> HashMap<AccountUuid, Reported> {
 
 /// A testnet wallet with an account derived from [`SEED`], whose post-quantum receivers are
 /// provisioned and whose chain tip is known.
-struct Wallet {
+pub(crate) struct Wallet {
     _dir: tempfile::TempDir,
     path: String,
-    account: AccountUuid,
+    pub(crate) account: AccountUuid,
 }
 
 impl Wallet {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let seed = SecretVec::new(SEED.to_vec());
         let (dir, path, account) =
             test_support::temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
@@ -168,13 +168,23 @@ impl Wallet {
         account
     }
 
-    fn store_legacy_utxo(&self, account: AccountUuid, value: Zatoshis) {
+    pub(crate) fn store_legacy_utxo(&self, account: AccountUuid, value: Zatoshis) {
+        self.store_legacy_utxo_mined_at(account, value, MINED);
+    }
+
+    /// Stores a legacy transparent coin mined at `height`.
+    pub(crate) fn store_legacy_utxo_mined_at(
+        &self,
+        account: AccountUuid,
+        value: Zatoshis,
+        height: u32,
+    ) {
         test_support::store_legacy_utxo(
             &self.path,
             NETWORK_ID_TESTNET,
             account,
             value,
-            BlockHeight::from_u32(MINED),
+            BlockHeight::from_u32(height),
         );
     }
 
@@ -185,15 +195,46 @@ impl Wallet {
     /// Stores a post-quantum coin at output `index` of the fixture transaction, beside the coins
     /// at its other outputs.
     fn store_pq_coin_at(&self, account: AccountUuid, value: Zatoshis, index: u32) {
+        self.store_pq_coin_mined_at(account, value, index, MINED);
+    }
+
+    /// Stores a post-quantum coin at output `index` of the fixture transaction, mined at `height`.
+    pub(crate) fn store_pq_coin_mined_at(
+        &self,
+        account: AccountUuid,
+        value: Zatoshis,
+        index: u32,
+        height: u32,
+    ) {
         test_support::store_pq_coin_at(
             &self.path,
             NETWORK_ID_TESTNET,
             account,
             &SEED,
             value,
-            BlockHeight::from_u32(MINED),
+            BlockHeight::from_u32(height),
             index,
         );
+    }
+
+    /// What `zcashlc_get_wallet_summary` reports for `account` under `policy`.
+    pub(crate) fn reported_under(
+        &self,
+        account: AccountUuid,
+        policy: ConfirmationsPolicy,
+    ) -> Reported {
+        // SAFETY: the path is valid for its length for the duration of the call.
+        let summary = unsafe {
+            zcashlc_get_wallet_summary(
+                self.path.as_ptr(),
+                self.path.len(),
+                NETWORK_ID_TESTNET,
+                policy,
+            )
+        };
+        reported(summary)
+            .remove(&account)
+            .expect("the account is in the summary")
     }
 
     /// The summary `zcashlc_get_wallet_summary` returns. The caller frees it.

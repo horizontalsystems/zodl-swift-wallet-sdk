@@ -91,9 +91,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
     post-quantum transparent balance, from the same snapshot as the other pools: the value of the
-    post-quantum coins the wallet holds for the account, split into spendable and pending values as
-    librustzcash reports them. librustzcash does not count a post-quantum coin as spendable yet, so a
-    confirmed coin is in `valuePendingSpendability`, not `spendableValue`, even though the SDK spends it. A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
+    post-quantum coins the wallet holds for the account, split into spendable and pending values the
+    way a payment selects coins. A coin whose receiver key the wallet holds is in `spendableValue` from
+    its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs
+    before it spends a transparent coin; this holds for a coin a Quantum Safe move paid too) and in
+    `valuePendingSpendability` before that, even under a policy that allows zero-confirmation shielding.
+    A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
     zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
     only from a light wallet server that supports post-quantum transparent addresses, and not over Tor yet;
     coins it has not found are not in the value. Shielding never spends it, and it is not

@@ -158,6 +158,7 @@ mod test_support;
 #[cfg(test)]
 mod transparent_balance_tests;
 mod voting;
+mod wallet_summary;
 mod zip317;
 
 #[cfg(target_vendor = "apple")]
@@ -2573,8 +2574,7 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
-        match db_data
-            .get_wallet_summary(confirmations_policy)
+        match wallet_summary::read_wallet_summary(&db_data, confirmations_policy)
             .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?
         {
             Some(summary) => ffi::WalletSummary::some(summary),
@@ -9995,7 +9995,7 @@ struct SummaryCacheEntry {
     state: u8,
     /// [#1806] `None` = a walked "no balance data yet" result, cached like any other so a
     /// fresh / just-imported wallet does not re-walk synchronously on every poll tick.
-    summary: Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
+    summary: Option<wallet_summary::SummaryWithPq<AccountUuid>>,
     /// [#1806] The `is_recovering` flag captured when THIS entry's walk STARTED. A `Some`
     /// walked while recovering predates the `is_recovering 1→0` flip, so it is a STALE pre-flip
     /// summary (see [`classify_upstream`] / C1): the post-restore hold must not release on it or
@@ -11607,7 +11607,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
         // stale (pre-flip) cached `Some` can be told from a fresh (post-flip) one below.
         let (resolved, walked_while_recovering): (
-            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
+            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
             bool,
         ) = match cached {
             None => {
@@ -11626,8 +11626,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     )?
                 };
                 let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-                let walked = db_data
-                    .get_wallet_summary(policy)
+                let walked = wallet_summary::read_wallet_summary(&db_data, policy)
                     .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
                 let recovering_at = snap.is_recovering == 1;
                 *handle
@@ -11660,7 +11659,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                         (snap.ranges_completed, snap.state, snap.is_recovering == 1);
                     std::thread::spawn(move || {
                         let walk = || -> anyhow::Result<
-                            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
+                            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
                         > {
                             let path_bytes = thread_db_path.as_os_str().as_bytes();
                             let db_data = unsafe {
@@ -11673,8 +11672,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                             };
                             let policy =
                                 wallet::ConfirmationsPolicy::try_from(thread_policy)?;
-                            let walked = db_data
-                                .get_wallet_summary(policy)
+                            let walked = wallet_summary::read_wallet_summary(&db_data, policy)
                                 .map_err(|e| anyhow!("summary refresh: {}", e))?;
                             Ok(walked)
                         };
@@ -11709,8 +11707,8 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
         // summary carries a real, ≥0 scanned height (the Swift bridge drops `< 0` as "no data").
         let resolved_heights: Option<(i32, i32)> = resolved.as_ref().map(|s| {
             (
-                u32::from(s.chain_tip_height()) as i32,
-                u32::from(s.fully_scanned_height()) as i32,
+                u32::from(s.summary().chain_tip_height()) as i32,
+                u32::from(s.summary().fully_scanned_height()) as i32,
             )
         });
         let is_recovering = snap.is_recovering == 1;

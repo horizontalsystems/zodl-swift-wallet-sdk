@@ -49,10 +49,12 @@ public struct AccountBalance: Equatable {
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
     /// The account's post-quantum transparent balance: the value of the post-quantum coins the wallet
-    /// holds for the account, split into spendable and pending values as librustzcash reports them.
+    /// holds for the account, split into spendable and pending values the way a payment selects coins.
     ///
-    /// librustzcash does not count a post-quantum coin as spendable yet, so a confirmed coin is in
-    /// `valuePendingSpendability`, not `spendableValue`, even though the SDK spends it. A transfer or a
+    /// A coin whose receiver key the wallet holds is in `spendableValue` from its 10th confirmation (the
+    /// confirmation policy's untrusted confirmations, which a payment needs before it spends a
+    /// transparent coin, also for a coin a Quantum Safe move paid) and in `valuePendingSpendability`
+    /// before that, even under a policy that allows zero-confirmation shielding. A transfer or a
     /// payment URI proposal spends these coins after the account's shielded funds, once
     /// `provisionQuantumSafeReceivers(accountUUID:seed:)` has registered the keys of the receivers that
     /// hold them, and creating its transactions takes the wallet's seed. `proposeSendMax` and shielding
