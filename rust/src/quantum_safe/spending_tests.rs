@@ -46,7 +46,11 @@ use zcash_protocol::{
     consensus::BlockHeight, local_consensus::LocalNetwork, memo::MemoBytes, value::Zatoshis,
 };
 
-use super::{provision_pq_receivers, signer::PqSignerError, spending_keys};
+use super::{
+    provision_pq_receivers,
+    signer::{PqSignerError, pq_signer},
+    spending_keys,
+};
 use crate::{
     error_report::{ClassifiedError, ErrorKind},
     pool_selection::{TransferProposal, TransferRequest, propose_transfer, user_send_spend_policy},
@@ -439,6 +443,45 @@ fn creating_a_pq_spend_with_seed_signs_and_stores() {
         unspent(&st, &pq_outpoint()).is_none(),
         "the wallet counts the coin as spent"
     );
+}
+
+/// The signer is built from the key origins librustzcash lists for the account: the list is
+/// non-empty after provisioning, each listed key is the one the seed derives at its origin, and a
+/// transaction spending the account's post-quantum coin is signed with it. `SeedPqSigner` offers no
+/// read of its registered keys, so the spend proves the registration.
+#[test]
+fn the_signer_holds_exactly_the_registered_key_origins() {
+    let mut st = wallet(Funds {
+        orchard: SMALL_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::NotHeld,
+    });
+    let network = *st.network();
+    let account = account(&st);
+    let listed = st.wallet().get_pq_spending_key_origins(account).unwrap();
+    assert!(!listed.is_empty(), "provisioning registered key origins");
+
+    let signer = pq_signer(st.wallet(), &network, account, account_seed(&st))
+        .expect("the account's own seed builds the signer");
+    for (public_key, origin) in &listed {
+        assert!(
+            signer.public_key(origin).unwrap() == *public_key,
+            "the seed derives the listed key at its origin"
+        );
+    }
+
+    let proposal = propose(&mut st, user_send_spend_policy(), PAYMENT).unwrap();
+    let seed = account_seed(&st);
+    let txid = create(&mut st, &proposal, Some(seed)).unwrap();
+    let tx = st.wallet().get_transaction(txid).unwrap().unwrap();
+    let spent = tx
+        .transparent_bundle()
+        .unwrap()
+        .pq_inputs()
+        .iter()
+        .map(|input| input.prevout().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(spent, [pq_outpoint()]);
 }
 
 /// A seed that is not the account's is refused before anything is derived, and the error that
