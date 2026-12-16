@@ -46,7 +46,11 @@ use zcash_protocol::{
     consensus::BlockHeight, local_consensus::LocalNetwork, memo::MemoBytes, value::Zatoshis,
 };
 
-use super::{provision_pq_receivers, signer::PqSignerError, spending_keys};
+use super::{
+    provision_pq_receivers,
+    signer::{PqSignerError, pq_signer},
+    spending_keys,
+};
 use crate::{
     error_report::{ClassifiedError, ErrorKind},
     pool_selection::{TransferProposal, TransferRequest, propose_transfer, user_send_spend_policy},
@@ -152,7 +156,7 @@ fn wallet(funds: Funds) -> TestWallet {
 
     let account = account(&st);
     let seed = account_seed(&st);
-    provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
+    provision_pq_receivers(st.wallet_mut().db_mut(), account, seed).unwrap();
     if funds.pq_coin == Holding::Held {
         store_pq_coin(&mut st, first);
     }
@@ -248,7 +252,7 @@ fn create(
 ) -> Result<TxId, ClassifiedError> {
     let network = *st.network();
     let usk = st.test_account().unwrap().usk().clone();
-    let keys = spending_keys(st.wallet(), &network, usk, seed)
+    let keys = spending_keys(st.wallet(), usk, seed)
         .expect("the spending key and seed are the test account's");
     let clock = st.clock().clone();
     create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -441,6 +445,44 @@ fn creating_a_pq_spend_with_seed_signs_and_stores() {
     );
 }
 
+/// Each key origin librustzcash lists for the account derives, from the account's seed, the key it
+/// is listed with, and a spend of the account's post-quantum coin with the signer built from those
+/// origins succeeds. `SeedPqSigner` offers no read of its registered set, so the spend is the proof
+/// that the origins were registered.
+#[test]
+fn the_signer_built_from_the_listed_origins_signs_a_post_quantum_spend() {
+    let mut st = wallet(Funds {
+        orchard: SMALL_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::NotHeld,
+    });
+    let account = account(&st);
+    let listed = st.wallet().get_pq_spending_key_origins(account).unwrap();
+    assert!(!listed.is_empty(), "provisioning registered key origins");
+
+    let signer = pq_signer(st.wallet(), account, account_seed(&st))
+        .expect("the account's own seed builds the signer");
+    for (public_key, origin) in &listed {
+        assert!(
+            signer.public_key(origin).unwrap() == *public_key,
+            "the seed derives the listed key at its origin"
+        );
+    }
+
+    let proposal = propose(&mut st, user_send_spend_policy(), PAYMENT).unwrap();
+    let seed = account_seed(&st);
+    let txid = create(&mut st, &proposal, Some(seed)).unwrap();
+    let tx = st.wallet().get_transaction(txid).unwrap().unwrap();
+    let spent = tx
+        .transparent_bundle()
+        .unwrap()
+        .pq_inputs()
+        .iter()
+        .map(|input| input.prevout().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(spent, [pq_outpoint()]);
+}
+
 /// A seed that is not the account's is refused before anything is derived, and the error that
 /// crosses the FFI names the mismatch without the seed.
 #[test]
@@ -450,13 +492,11 @@ fn a_signer_for_another_seed_is_refused() {
         pq_coin: Holding::Held,
         legacy_coin: Holding::NotHeld,
     });
-    let network = *st.network();
     let usk = st.test_account().unwrap().usk().clone();
     let another_seed = [0x5A; 32];
 
     let refused = spending_keys(
         st.wallet(),
-        &network,
         usk,
         Some(SecretVec::new(another_seed.to_vec())),
     )
@@ -573,6 +613,45 @@ fn a_payment_reads_with_a_sent_note_in_history() {
 
 // The other proposers
 
+/// Shielding proposes from the account's legacy receivers, so its transparent inputs are the
+/// legacy coin and never the post-quantum coin the account also holds.
+#[test]
+fn shielding_never_spends_a_post_quantum_coin() {
+    let mut st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::Held,
+    });
+    let account = account(&st);
+    let network = *st.network();
+    let policy = ConfirmationsPolicy::default();
+    let threshold = Zatoshis::const_from_u64(1);
+    let target = crate::transparent_target_height(st.wallet()).unwrap();
+    let balances = st
+        .wallet()
+        .get_transparent_balances(account, target, policy)
+        .unwrap();
+    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
+    let (change_strategy, input_selector) =
+        crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
+
+    let shielding = propose_shielding::<_, _, _, _, Infallible>(
+        st.wallet_mut(),
+        &network,
+        &input_selector,
+        &change_strategy,
+        threshold,
+        &sources,
+        account,
+        policy,
+        CoinbaseFilter::AllTransparentOutputs,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(transparent_inputs(&shielding), [legacy_outpoint()]);
+}
+
 /// Shielding spends the legacy transparent coin alone, and neither migration lane spends a
 /// transparent coin, though the account holds a spendable post-quantum coin.
 #[test]
@@ -597,7 +676,7 @@ fn shielding_and_migration_never_spend_pq_coins() {
         .wallet()
         .get_transparent_balances(account, target, policy)
         .unwrap();
-    let sources = crate::shielding_sources(balances, None, threshold);
+    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
     let (change_strategy, input_selector) =
         crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
     let shielding = propose_shielding::<_, _, _, _, Infallible>(
@@ -634,6 +713,36 @@ fn shielding_and_migration_never_spend_pq_coins() {
     )
     .unwrap();
     assert_eq!(transparent_inputs(&lane), []);
+}
+
+/// The verified transparent balance is the legacy coin's value: the post-quantum coin the account
+/// also holds is not transparent balance, though its receiver is among the wallet's receivers.
+#[test]
+fn verified_transparent_balance_leaves_out_post_quantum_coins() {
+    let st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::Held,
+    });
+    let target = crate::transparent_target_height(st.wallet()).unwrap();
+    assert!(
+        st.wallet()
+            .get_transparent_receivers(account(&st), true, false)
+            .unwrap()
+            .keys()
+            .any(|receiver| !receiver.is_legacy()),
+        "the wallet lists the post-quantum receiver"
+    );
+
+    let verified = crate::verified_legacy_transparent_value(
+        st.wallet(),
+        account(&st),
+        target,
+        ConfirmationsPolicy::default(),
+    )
+    .unwrap();
+
+    assert_eq!(verified, LEGACY_COIN);
 }
 
 /// The user's send-max spends shielded funds only: it leaves the post-quantum coin behind.

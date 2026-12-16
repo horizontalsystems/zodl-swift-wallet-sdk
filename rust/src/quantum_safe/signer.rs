@@ -2,8 +2,8 @@
 //!
 //! A transaction that spends a post-quantum coin needs the post-quantum key of the coin's
 //! receiver, and only the account's seed derives it. [`spending_keys`] builds a signer from the
-//! seed for one call, registers the key of every post-quantum receiver the wallet holds for the
-//! account, and attaches the signer to the account's spending key. The signer is dropped with the
+//! seed for one call, registers the public key and origin of every post-quantum receiver that
+//! librustzcash lists for the account, and attaches the signer to the account's spending key. The signer is dropped with the
 //! spending keys, and the seed with it.
 //!
 //! [ZIP 333]: https://zips.z.cash/zip-0333
@@ -12,16 +12,11 @@ use std::fmt;
 
 use secrecy::{ExposeSecret, SecretVec};
 use tracing::debug;
-use transparent::bundle::pq::{
-    Scheme,
-    bonsai::{KeyMode, PublicKey},
-};
 use zcash_client_backend::data_api::{Account, AccountSource, WalletRead, wallet::SpendingKeys};
 use zcash_keys::keys::{
     UnifiedSpendingKey,
-    transparent::pq::{PqDerivationError, PqKeyIndex, PqKeyOrigin, SeedPqSigner},
+    transparent::pq::{PqDerivationError, SeedPqSigner},
 };
-use zcash_protocol::consensus::Parameters;
 use zip32::fingerprint::SeedFingerprint;
 
 use crate::error_report::{ClassifiedError, ErrorKind};
@@ -84,109 +79,6 @@ where
     }
 }
 
-/// The origin of the key at `index` of the account at ZIP 32 index `account_index`: the external
-/// scope, the Bonsai scheme and the regular key mode, as the wallet's post-quantum receivers are
-/// derived.
-pub(super) fn zip333_origin<P: Parameters>(
-    params: &P,
-    account_index: zip32::AccountId,
-    index: PqKeyIndex,
-) -> PqKeyOrigin {
-    PqKeyOrigin::zip333(
-        params.network_type(),
-        account_index,
-        zip32::Scope::External,
-        index,
-        Scheme::BONSAI,
-        KeyMode::default(),
-    )
-}
-
-/// The key of one post-quantum receiver the wallet holds for an account.
-pub(super) struct StoredReceiverKey {
-    index: PqKeyIndex,
-    origin: PqKeyOrigin,
-    public_key: PublicKey,
-}
-
-impl StoredReceiverKey {
-    /// The key index of the receiver.
-    pub(super) fn index(&self) -> PqKeyIndex {
-        self.index
-    }
-
-    /// The public key, to which the receiver commits.
-    pub(super) fn public_key(&self) -> &PublicKey {
-        &self.public_key
-    }
-}
-
-/// Why [`stored_receiver_keys`] could not derive the keys of an account's receivers.
-#[derive(Debug)]
-#[non_exhaustive]
-pub(super) enum StoredKeysError<DbE> {
-    /// Reading a receiver from the wallet failed.
-    ReceiverRead(DbE),
-    /// librustzcash refuses to derive one of the keys.
-    Derivation(PqDerivationError),
-}
-
-impl<DbE: fmt::Display> fmt::Display for StoredKeysError<DbE> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StoredKeysError::ReceiverRead(e) => {
-                write!(f, "Error while reading a post-quantum receiver: {e}")
-            }
-            StoredKeysError::Derivation(e) => {
-                write!(f, "Post-quantum key derivation was refused: {e}")
-            }
-        }
-    }
-}
-
-impl<DbE: fmt::Debug + fmt::Display> std::error::Error for StoredKeysError<DbE> {}
-
-/// Derives with `signer` the key of every post-quantum receiver the wallet holds for `account`,
-/// whose ZIP 32 index is `account_index`, in key index order.
-///
-/// The wallet stores an account's receivers at consecutive key indices from 0, so the keys are
-/// those of index 0 onwards, up to the first index the wallet holds no receiver for.
-pub(super) fn stored_receiver_keys<DbT, P>(
-    db: &DbT,
-    params: &P,
-    account: <DbT as WalletRead>::AccountId,
-    account_index: zip32::AccountId,
-    signer: &SeedPqSigner,
-) -> Result<Vec<StoredReceiverKey>, StoredKeysError<<DbT as WalletRead>::Error>>
-where
-    DbT: WalletRead,
-    <DbT as WalletRead>::AccountId: Copy,
-    P: Parameters,
-{
-    let mut keys = Vec::new();
-    let mut next = Some(PqKeyIndex::ZERO);
-    while let Some(index) = next {
-        if db
-            .get_pq_receiver_for_index(account, index)
-            .map_err(StoredKeysError::ReceiverRead)?
-            .is_none()
-        {
-            break;
-        }
-        let origin = zip333_origin(params, account_index, index);
-        let public_key = signer
-            .public_key(&origin)
-            .map_err(StoredKeysError::Derivation)?;
-        keys.push(StoredReceiverKey {
-            index,
-            origin,
-            public_key,
-        });
-        next = index.to_u32().checked_add(1).and_then(PqKeyIndex::from_u32);
-    }
-    Ok(keys)
-}
-
 /// Why [`pq_signer`] built no signer.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -201,10 +93,12 @@ pub(crate) enum PqSignerError<DbE> {
     /// The seed is not the one the account was derived from, or is not a ZIP 32 seed at all.
     /// Nothing was derived.
     SeedMismatch,
-    /// librustzcash refuses to derive the account's keys.
+    /// `SeedPqSigner::new` refused the seed: it is not a ZIP 32 wallet seed (its length is outside
+    /// the ZIP 32 seed range). The other refusals of `PqDerivationError` arise only when a key is
+    /// derived, which the signer does not do.
     Derivation(PqDerivationError),
-    /// Reading the account's post-quantum receivers failed.
-    ReceiverRead(DbE),
+    /// Reading the key origins librustzcash lists for the account failed.
+    OriginsRead(DbE),
 }
 
 impl<DbE> From<SeedAccountError<DbE>> for PqSignerError<DbE> {
@@ -214,15 +108,6 @@ impl<DbE> From<SeedAccountError<DbE>> for PqSignerError<DbE> {
             SeedAccountError::UnknownAccount => PqSignerError::UnknownAccount,
             SeedAccountError::NotSeedDerived => PqSignerError::NotSeedDerived,
             SeedAccountError::SeedMismatch => PqSignerError::SeedMismatch,
-        }
-    }
-}
-
-impl<DbE> From<StoredKeysError<DbE>> for PqSignerError<DbE> {
-    fn from(e: StoredKeysError<DbE>) -> Self {
-        match e {
-            StoredKeysError::ReceiverRead(e) => PqSignerError::ReceiverRead(e),
-            StoredKeysError::Derivation(e) => PqSignerError::Derivation(e),
         }
     }
 }
@@ -259,7 +144,7 @@ where
                 ClassifiedError::new(
                     context,
                     ErrorKind::QuantumSafeDerivationRefused,
-                    "post-quantum key derivation is refused for this account on this network",
+                    "post-quantum key derivation was refused",
                 )
             }
             other => return anyhow::Error::from(other),
@@ -285,9 +170,9 @@ impl<DbE: fmt::Display> fmt::Display for PqSignerError<DbE> {
             PqSignerError::Derivation(e) => {
                 write!(f, "Post-quantum key derivation was refused: {e}")
             }
-            PqSignerError::ReceiverRead(e) => write!(
+            PqSignerError::OriginsRead(e) => write!(
                 f,
-                "Error while reading the account's post-quantum receivers: {e}"
+                "Error while reading the account's post-quantum key origins: {e}"
             ),
         }
     }
@@ -300,24 +185,24 @@ impl<DbE: fmt::Debug + fmt::Display> std::error::Error for PqSignerError<DbE> {}
 ///
 /// The seed must be the one the account was derived from. It is compared with the account's seed
 /// fingerprint before anything is derived, and a seed that does not match, or is not a ZIP 32 seed
-/// at all, is refused as [`PqSignerError::SeedMismatch`]. Each key is derived at the account's
-/// ZIP 32 index on `params`' network, in the external scope, with the Bonsai scheme in the regular
-/// key mode, as [`super::provision_pq_receivers`] derives the receivers.
-pub(crate) fn pq_signer<DbT, P>(
+/// at all, is refused as [`PqSignerError::SeedMismatch`]. The signer registers each public key and
+/// origin that `WalletRead::get_pq_spending_key_origins` lists for the account, as returned.
+pub(crate) fn pq_signer<DbT>(
     db: &DbT,
-    params: &P,
     account: <DbT as WalletRead>::AccountId,
     seed: SecretVec<u8>,
 ) -> Result<SeedPqSigner, PqSignerError<<DbT as WalletRead>::Error>>
 where
     DbT: WalletRead,
     <DbT as WalletRead>::AccountId: Copy,
-    P: Parameters,
 {
-    let account_index = seed_account_index(db, account, &seed)?;
+    seed_account_index(db, account, &seed)?;
     let mut signer = SeedPqSigner::new(seed).map_err(PqSignerError::Derivation)?;
-    for key in stored_receiver_keys(db, params, account, account_index, &signer)? {
-        signer.register(key.origin, key.public_key);
+    for (public_key, origin) in db
+        .get_pq_spending_key_origins(account)
+        .map_err(PqSignerError::OriginsRead)?
+    {
+        signer.register(origin, public_key);
     }
     Ok(signer)
 }
@@ -328,16 +213,14 @@ where
 /// Without a seed the keys have no post-quantum signer, and creating a transaction that spends a
 /// post-quantum coin fails. The signer holds the seed, and both are dropped with the returned keys;
 /// nothing stores the seed.
-pub(crate) fn spending_keys<DbT, P>(
+pub(crate) fn spending_keys<DbT>(
     db: &DbT,
-    params: &P,
     usk: UnifiedSpendingKey,
     seed: Option<SecretVec<u8>>,
 ) -> Result<SpendingKeys, PqSignerError<<DbT as WalletRead>::Error>>
 where
     DbT: WalletRead,
     <DbT as WalletRead>::AccountId: Copy,
-    P: Parameters,
 {
     let Some(seed) = seed else {
         return Ok(SpendingKeys::from_unified_spending_key(usk));
@@ -347,6 +230,6 @@ where
         .map_err(PqSignerError::AccountRead)?
         .ok_or(PqSignerError::UnknownAccount)?
         .id();
-    let signer = pq_signer(db, params, account, seed)?;
+    let signer = pq_signer(db, account, seed)?;
     Ok(SpendingKeys::from_unified_spending_key(usk).with_pq_signer(signer))
 }

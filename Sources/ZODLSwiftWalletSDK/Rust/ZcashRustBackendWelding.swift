@@ -572,20 +572,21 @@ protocol ZcashRustBackendWelding {
     /// Throws when the wallet has no such account or cannot be read.
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
 
-    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks,
-    /// then registers the spending key of every receiver the account has, so that their coins can be spent.
-    /// A second call stores only what is missing, and nothing when nothing is, and registers every key again. A failure to
-    /// register a key leaves the receivers stored, and the next call registers it.
+    /// Sets up the account's post-quantum receiver from `seed`, as ZIP 333 specifies, with its spending key registered, so
+    /// that its coins can be spent. librustzcash does this itself whenever `initDataDb(seed:)` is given the seed and when
+    /// `createAccount` creates the account; this call asks it to, once the seed is known to be the account's, for a wallet
+    /// opened without the seed. A second call changes nothing.
     /// - Parameters:
     ///   - accountUUID: the account to set up.
     ///   - seed: the seed the account was derived from. It is lent to the rust layer for this call only.
     /// - Throws: `rustProvisionQuantumSafeReceiversAccountNotFound`, `rustProvisionQuantumSafeReceiversNotSeedAccount`,
-    ///   `rustProvisionQuantumSafeReceiversSeedMismatch` or `rustProvisionQuantumSafeReceiversDerivationRefused` for those
-    ///   refusals, and `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
+    ///   `rustProvisionQuantumSafeReceiversSeedMismatch`, or `rustProvisionQuantumSafeReceiversDerivationRefused` when the
+    ///   account still has no receiver with a registered key after librustzcash's setup, and
+    ///   `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
     func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
     /// Returns the account's post-quantum P2SH address: the one the wallet issued last, or, when it has issued none, the one
-    /// it issues now from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is issued, every
+    /// it issues now from the account's stored receivers. Once one is issued, every
     /// call returns that same address: this call never issues a second one.
     /// - Parameter accountUUID: the account whose address to return.
     /// - Throws: `rustQuantumSafeAddressAccountNotFound`, `rustQuantumSafeAddressScanRequired`,

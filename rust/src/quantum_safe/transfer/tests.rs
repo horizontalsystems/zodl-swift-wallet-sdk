@@ -7,7 +7,7 @@
 use secrecy::{ExposeSecret, SecretVec};
 use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
 use zcash_client_backend::data_api::{
-    Account as _, AccountSource, WalletRead,
+    Account as _, AccountPurpose, AccountSource, WalletRead, WalletWrite,
     testing::{AddressType, TestBuilder, TestState},
 };
 use zcash_client_sqlite::testing::{
@@ -32,7 +32,7 @@ use crate::{
         QUANTUM_SAFE_SOURCE_EXACT, QUANTUM_SAFE_SOURCE_MAX, QUANTUM_SAFE_SOURCE_NONE,
         QuantumSafeMoveSources,
     },
-    quantum_safe::{StoredReceivers, provision_pq_receivers},
+    quantum_safe::provision_pq_receivers,
     test_networks::nu8_network,
 };
 
@@ -92,8 +92,7 @@ fn account_seed(st: &TestWallet) -> SecretVec<u8> {
 fn provision(st: &mut TestWallet) {
     let account = st.test_account().unwrap().id();
     let seed = account_seed(st);
-    let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-    assert!(matches!(outcome.stored(), StoredReceivers::Stored(_)));
+    provision_pq_receivers(st.wallet_mut().db_mut(), account, seed).unwrap();
 }
 
 /// Every Orchard note of the account, and nothing else.
@@ -169,10 +168,37 @@ fn move_sources_refuses_unknown_kind() {
     ));
 }
 
+/// An account without post-quantum receivers: librustzcash sets up those of every account created
+/// from a seed, so the account is a view-only one, imported from the viewing key of another seed.
 #[test]
 fn quote_without_provisioned_receiver_is_no_receiver() {
-    let st = funded_wallet();
-    let account = st.test_account().unwrap().id();
+    let mut st = funded_wallet();
+    let ufvk = zcash_keys::keys::UnifiedSpendingKey::from_seed(
+        &nu8_network(),
+        &[7u8; 32],
+        zip32::AccountId::ZERO,
+    )
+    .unwrap()
+    .to_unified_full_viewing_key();
+    let birthday = st.test_account().unwrap().birthday().clone();
+    let account = st
+        .wallet_mut()
+        .import_account_ufvk(
+            "view-only",
+            &ufvk,
+            &birthday,
+            AccountPurpose::ViewOnly,
+            None,
+        )
+        .unwrap()
+        .id();
+    // The import asks for the blocks from its birthday to be scanned again.
+    let from = birthday.height();
+    let tip = st.latest_cached_block().unwrap().height();
+    st.scan_cached_blocks(
+        from,
+        usize::try_from(u32::from(tip) - u32::from(from) + 1).unwrap(),
+    );
 
     let refused = quote_move(
         st.wallet(),

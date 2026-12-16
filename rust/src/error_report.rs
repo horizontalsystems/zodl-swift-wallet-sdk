@@ -30,6 +30,7 @@ use zcash_client_backend::fees::ChangeError;
 use zcash_client_backend::proposal::ProposalError;
 use zcash_client_backend::zip321::{PaymentError, Zip321Error};
 use zcash_protocol::value::Zatoshis;
+use zcash_protocol::zip218::ShieldedLimit;
 
 /// The message of every [`ErrorKind::NoSupportedReceivers`] classification.
 const NO_SUPPORTED_RECEIVERS_MESSAGE: &str =
@@ -112,7 +113,12 @@ pub enum ErrorKind {
     /// The seed given for an account's post-quantum receivers is not the one the account was
     /// derived from. Nothing was derived.
     QuantumSafeSeedMismatch = 26,
-    /// librustzcash refuses to derive the account's post-quantum keys.
+    /// The account's post-quantum keys could not be set up or derived. From
+    /// `zcashlc_provision_pq_receivers`: after librustzcash set up the receivers of the accounts the
+    /// seed derives, the account still holds no receiver with a registered key at key index 0. From
+    /// `zcashlc_create_proposed_transactions`: librustzcash refused to derive the key that signs for
+    /// a post-quantum coin. It refuses only a seed outside the ZIP 32 length range, which the seed
+    /// check refuses first as kind 26, so this kind is not expected on that path in practice.
     QuantumSafeDerivationRefused = 27,
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the
     /// account's post-quantum receivers must be set up from its seed first.
@@ -146,6 +152,10 @@ pub enum ErrorKind {
     /// A transaction of a server's reply to a post-quantum history request cannot be parsed, or is
     /// longer than the largest block, so the reply is malformed. Nothing of it was stored.
     PqHistoryTransactionInvalid = 38,
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include
+    /// it. Paying in several smaller transactions, or consolidating small notes first, spends
+    /// fewer notes in each.
+    ShieldedActionLimitExceeded = 39,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.
@@ -257,6 +267,29 @@ impl ClassifiedError {
                 context,
                 ErrorKind::InvalidAmount,
                 "the amount is below the smallest a post-quantum output may carry",
+            ),
+            // The message names the limit and nothing of the transaction: the counts describe the
+            // user's own notes and stay out of the report.
+            ProposalError::ShieldedActionLimitExceeded(exceeded) => Self::new(
+                context,
+                ErrorKind::ShieldedActionLimitExceeded,
+                match exceeded.limit() {
+                    ShieldedLimit::OrchardActions => {
+                        "the transaction exceeds the Orchard action limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::IronwoodActions => {
+                        "the transaction exceeds the Ironwood action limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::SaplingSpendsAndOutputs => {
+                        "the transaction exceeds the Sapling spend and output limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::SproutJoinSplits => {
+                        "the transaction exceeds the Sprout JoinSplit limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::GlobalShieldedBudget => {
+                        "the transaction exceeds the global shielded budget of ZIP 218; split the payment into several smaller transactions"
+                    }
+                },
             ),
             _ => Self::new(
                 context,
@@ -491,6 +524,12 @@ impl ClassifiedError {
                 ErrorKind::AnchorNotFound,
                 "the wallet has not scanned far enough to anchor this payment; retry once scanning catches up",
             ),
+            // Upstream checks the ZIP 218 limits again when it builds a transaction or a PCZT, and
+            // a send-max or a Quantum Safe move is checked only then, so the refusal is the same
+            // kind here as when proposing.
+            WalletError::Proposal(e @ ProposalError::ShieldedActionLimitExceeded(_)) => {
+                return Self::classify_proposal(context, e);
+            }
             WalletError::Proposal(_) => (
                 ErrorKind::ProposalInvalid,
                 "the transaction proposal was rejected as invalid",

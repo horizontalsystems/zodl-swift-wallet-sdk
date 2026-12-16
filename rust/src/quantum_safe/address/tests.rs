@@ -8,7 +8,7 @@
 use secrecy::{ExposeSecret, SecretVec};
 use zcash_address::unified::Typecode;
 use zcash_client_backend::data_api::{
-    Account as _, WalletRead, WalletWrite,
+    Account as _, AccountBirthday, AccountPurpose, WalletRead, WalletWrite,
     testing::{TestBuilder, TestState},
 };
 use zcash_client_sqlite::{
@@ -68,7 +68,7 @@ fn provision(st: &mut TestWallet) {
             .expose_secret()
             .clone(),
     );
-    provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed)
+    provision_pq_receivers(st.wallet_mut().db_mut(), account, seed)
         .expect("the receivers are stored");
 }
 
@@ -86,10 +86,34 @@ fn assert_pq_only<P: zcash_protocol::consensus::Parameters>(params: &P, encoded:
     assert!(decoded.has_pq_p2sh());
 }
 
+/// Imports into `db` a view-only account from the viewing key of another seed, so that it overlaps
+/// no account of the wallet and has no seed that could set up its post-quantum receivers.
+fn import_view_only_account<DbT, P>(
+    db: &mut DbT,
+    params: &P,
+    birthday: &AccountBirthday,
+) -> <DbT as WalletRead>::AccountId
+where
+    DbT: WalletWrite,
+    <DbT as WalletRead>::Error: std::fmt::Debug,
+    P: zcash_protocol::consensus::Parameters,
+{
+    let ufvk =
+        zcash_keys::keys::UnifiedSpendingKey::from_seed(params, &[7u8; 32], zip32::AccountId::ZERO)
+            .unwrap()
+            .to_unified_full_viewing_key();
+    db.import_account_ufvk("view-only", &ufvk, birthday, AccountPurpose::ViewOnly, None)
+        .unwrap()
+        .id()
+}
+
+/// An account without post-quantum receivers: librustzcash sets up those of every account created
+/// from a seed, so the account is a view-only one.
 #[test]
 fn the_address_before_setup_is_refused_as_not_provisioned() {
     let mut st = scanned_wallet();
-    let account = seed_account(&st);
+    let birthday = st.test_account().unwrap().birthday().clone();
+    let account = import_view_only_account(st.wallet_mut(), &nu8_network(), &birthday);
 
     let refused = quantum_safe_address(st.wallet_mut(), account);
 
@@ -258,9 +282,15 @@ fn address_through_ffi(db_path: &str, account: AccountUuid) -> Option<String> {
     Some(address)
 }
 
+/// An account without post-quantum receivers: librustzcash sets up those of every account created
+/// from a seed, so the account is a view-only one.
 #[test]
 fn the_ffi_refuses_an_account_before_setup_with_its_kind() {
-    let (_dir, path, account, _) = testnet_wallet_with_chain_tip();
+    let (_dir, path, _, _) = testnet_wallet_with_chain_tip();
+    let network = crate::parse_network(NETWORK_ID_TESTNET).unwrap();
+    let mut db = WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).unwrap();
+    let birthday = AccountBirthday::from_sapling_activation(&network, BlockHash([0; 32]));
+    let account = import_view_only_account(&mut db, &network, &birthday);
     crate::zcashlc_clear_last_error();
 
     assert_eq!(address_through_ffi(&path, account), None);

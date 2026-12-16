@@ -1,94 +1,41 @@
 //! Tests for [`super::provision_pq_receivers`] and `zcashlc_provision_pq_receivers`.
 //!
-//! Most wallets are `zcash_client_backend`'s synthetic test wallets on [`nu8_network`], a regtest
-//! network, whose test account is derived from [`TestState::test_seed`]. The mainnet and FFI tests
-//! use a file-backed wallet database that holds one account created from a chosen seed.
+//! Every wallet is a file-backed wallet database, set up by the migrator the SDK opens its wallets
+//! with, that holds one account created from a chosen seed. librustzcash stores that account's
+//! post-quantum receiver when it creates the account, so a test that needs a wallet set up before
+//! it did removes the receivers, as librustzcash's own provisioning tests do.
 
-use std::num::NonZeroU32;
-use std::ops::RangeInclusive;
-
+use rusqlite::named_params;
+use schemerz::MigratorError;
 use secrecy::{ExposeSecret, SecretVec};
-use transparent::bundle::{
-    OutPoint,
-    pq::{self, Scheme, bonsai::KeyMode},
-};
+use transparent::bundle::pq::{Scheme, bonsai::KeyMode, bonsai::PublicKey};
 use zcash_address::unified::PqP2shReceiver;
-use zcash_client_backend::{
-    data_api::{
-        Account, AccountBirthday, AccountPurpose, AccountSource, InputSource, WalletRead,
-        WalletWrite,
-        testing::{TestBuilder, TestState},
-    },
-    wallet::WalletTransparentOutput,
+use zcash_client_backend::data_api::{
+    Account, AccountBirthday, AccountPurpose, WalletRead, WalletWrite,
 };
 use zcash_client_sqlite::{
-    AccountUuid, WalletDb,
-    error::SqliteClientError,
-    testing::{
-        BlockCache,
-        db::{TestDb, TestDbFactory},
-    },
-    util::SystemClock,
+    AccountUuid, WalletDb, error::SqliteClientError, util::SystemClock,
+    wallet::init::WalletMigrationError,
 };
-use zcash_keys::keys::transparent::{
-    gap_limits::GapLimits,
-    pq::{PqDerivationError, PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver},
-};
+use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver};
 use zcash_primitives::block::BlockHash;
-use zcash_protocol::{
-    consensus::{BlockHeight, NetworkType, Parameters},
-    local_consensus::LocalNetwork,
-    value::Zatoshis,
-};
+use zcash_protocol::consensus::{NetworkType, Parameters};
 
 use super::*;
 use crate::{
-    NETWORK_ID_MAINNET, NETWORK_ID_TESTNET, error_report::tests::take_report,
-    test_networks::nu8_network, test_support::temp_wallet_db_with_seed_account,
+    NETWORK_ID_MAINNET, NETWORK_ID_TESTNET, NetworkParams, SystemRng,
+    error_report::tests::take_report,
+    test_support::{add_seed_account, temp_wallet_db_with_seed_account},
 };
 
-type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
+type TestDb = WalletDb<rusqlite::Connection, NetworkParams, SystemClock, SystemRng>;
 
-/// A wallet on [`nu8_network`] with one seed-derived account, whose post-quantum watch window has
-/// `pq_window` key indices.
-fn wallet_with_pq_window(pq_window: NonZeroU32) -> TestWallet {
-    let defaults = GapLimits::default();
-    TestBuilder::new()
-        .with_data_store_factory(TestDbFactory::default())
-        .with_block_cache(BlockCache::new())
-        .with_network(nu8_network())
-        .with_gap_limits(GapLimits::new(
-            defaults.external(),
-            defaults.internal(),
-            defaults.ephemeral(),
-            pq_window,
-        ))
-        .with_account_from_sapling_activation(BlockHash([0; 32]))
-        .build()
-}
+/// The `key_scope` of a post-quantum receiver's row in librustzcash's `addresses` table.
+const PQ_EXTERNAL_KEY_SCOPE: i64 = -2;
 
-/// A wallet on [`nu8_network`] with one seed-derived account and the default gap limits.
-fn wallet() -> TestWallet {
-    TestBuilder::new()
-        .with_data_store_factory(TestDbFactory::default())
-        .with_block_cache(BlockCache::new())
-        .with_network(nu8_network())
-        .with_account_from_sapling_activation(BlockHash([0; 32]))
-        .build()
-}
-
-fn seed_account(st: &TestWallet) -> AccountUuid {
-    st.test_account().unwrap().id()
-}
-
-/// The seed the test account was derived from, as the one `SecretVec` a provisioning call takes.
-fn account_seed(st: &TestWallet) -> SecretVec<u8> {
-    SecretVec::new(
-        st.test_seed()
-            .expect("the test account has a seed")
-            .expose_secret()
-            .clone(),
-    )
+/// The seed the wallet's account is created from.
+fn wallet_seed() -> SecretVec<u8> {
+    SecretVec::new(vec![0xA5; 32])
 }
 
 /// A ZIP 32 seed that derived no account of any wallet here.
@@ -96,258 +43,176 @@ fn another_seed() -> SecretVec<u8> {
     SecretVec::new(vec![0xC3; 32])
 }
 
-/// The key indices whose receivers the wallet requests for `account`, or `None`.
-fn requested<DbT>(db: &DbT, account: DbT::AccountId) -> Option<RangeInclusive<PqKeyIndex>>
-where
-    DbT: WalletRead,
-    DbT::Error: std::fmt::Debug,
-{
-    db.pq_p2sh_receiver_request(account)
+fn open(path: &str, network_id: u32) -> TestDb {
+    let network = crate::parse_network(network_id).unwrap();
+    WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open")
+}
+
+/// Removes every post-quantum receiver from the wallet database at `path`, so that its accounts
+/// lack them as the accounts of a wallet created before librustzcash stored them do.
+fn remove_pq_receivers(path: &str) {
+    let removed = rusqlite::Connection::open(path)
         .unwrap()
-        .map(|request| request.indices().clone())
-}
-
-fn index(i: u32) -> PqKeyIndex {
-    PqKeyIndex::from_u32(i).unwrap()
-}
-
-/// The receiver ZIP 333 gives the external key at `index` of the test account of `st`, derived
-/// independently of the code under test.
-fn expected_receiver(st: &TestWallet, account: AccountUuid, index: PqKeyIndex) -> PqP2shReceiver {
-    let stored = st.wallet().get_account(account).unwrap().unwrap();
-    let AccountSource::Derived { derivation, .. } = stored.source() else {
-        panic!("the test account is seed derived");
-    };
-    let signer = SeedPqSigner::new(account_seed(st)).unwrap();
-    let public_key = signer
-        .public_key(&PqKeyOrigin::zip333(
-            NetworkType::Regtest,
-            derivation.account_index(),
-            zip32::Scope::External,
-            index,
-            Scheme::BONSAI,
-            KeyMode::default(),
-        ))
+        .execute(
+            "DELETE FROM addresses WHERE key_scope = :key_scope",
+            named_params![":key_scope": PQ_EXTERNAL_KEY_SCOPE],
+        )
         .unwrap();
-    pq_receiver(&public_key)
-}
-
-#[test]
-fn provisioning_stores_the_receivers_the_wallet_requests() {
-    let mut st = wallet();
-    let account = seed_account(&st);
-    let seed = account_seed(&st);
-    let before = requested(st.wallet(), account).expect("a fresh account lacks its receivers");
-
-    let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-
-    assert_eq!(
-        outcome.stored(),
-        &StoredReceivers::Stored(key_indices(before.clone()))
-    );
-    assert_eq!(
-        outcome.registered(),
-        &RegisteredKeys::Registered(key_indices(before.clone())),
-        "the key of every stored receiver is registered"
-    );
-    assert_eq!(requested(st.wallet(), account), None);
-
-    // The wallet ignores a receiver equal to the one stored at its key index and refuses any other,
-    // so the stored receivers are the ones ZIP 333 derives for this account.
-    let first = *before.start();
-    let expected = expected_receiver(&st, account, first);
-    st.wallet_mut()
-        .store_pq_p2sh_receivers(account, first, &[expected])
-        .expect("the stored receiver is the one ZIP 333 derives");
-}
-
-#[test]
-fn provisioning_twice_stores_nothing_the_second_time() {
-    let mut st = wallet();
-    let account = seed_account(&st);
-    let seed = account_seed(&st);
-    provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-
-    let seed = account_seed(&st);
-    let again = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-
-    assert_eq!(again.stored(), &StoredReceivers::NothingMissing);
-    assert_eq!(requested(st.wallet(), account), None);
-}
-
-/// An account whose receivers an earlier version stored, without registering their keys, holds a
-/// post-quantum coin the wallet cannot spend. Provisioning again registers the key of every stored
-/// receiver, and so makes the coin spendable; a second call registers the same keys again,
-/// harmlessly. The coin uses the receiver at index 0, so the wallet's window of three receivers
-/// moves on by one, and the first call stores the receiver at index 3 too.
-#[test]
-fn provisioning_twice_registers_keys_for_existing_receivers() {
-    let mut st = wallet_with_pq_window(NonZeroU32::new(3).unwrap());
-    let account = seed_account(&st);
-    let (height, _) = st.generate_empty_block();
-    st.scan_cached_blocks(height, 1);
-    // What an earlier version's provisioning left behind: the receivers, and no registered key.
-    let receivers = [0, 1, 2].map(|i| expected_receiver(&st, account, index(i)));
-    st.wallet_mut()
-        .store_pq_p2sh_receivers(account, index(0), &receivers)
-        .unwrap();
-    assert_eq!(requested(st.wallet(), account), None);
-    let outpoint = store_pq_coin(&mut st, receivers[0], height);
+    // A delete that matched nothing would leave the receivers in place and let a test that relies
+    // on their absence pass for the wrong reason.
     assert!(
-        unspent(&st, &outpoint).is_none(),
-        "a coin whose key is not registered is not spendable"
+        removed > 0,
+        "the wallet had no post-quantum receiver to remove"
     );
-
-    for (call, stored) in [
-        (
-            "first",
-            StoredReceivers::Stored(key_indices(index(3)..=index(3))),
-        ),
-        ("second", StoredReceivers::NothingMissing),
-    ] {
-        let seed = account_seed(&st);
-        let outcome =
-            provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-
-        assert_eq!(outcome.stored(), &stored, "{call}");
-        assert_eq!(
-            outcome.registered(),
-            &RegisteredKeys::Registered(key_indices(index(0)..=index(3))),
-            "{call}"
-        );
-        let coin = unspent(&st, &outpoint).expect("the coin's key is registered");
-        assert_eq!(coin.recipient_account(), Some(&account), "{call}");
-    }
 }
 
-/// The outpoint of the fixture post-quantum coin.
-const PQ_COIN_TXID: [u8; 32] = [9; 32];
+/// The registered post-quantum keys of `account`, with their origins.
+fn origins(db: &TestDb, account: AccountUuid) -> Vec<(PublicKey, PqKeyOrigin)> {
+    db.get_pq_spending_key_origins(account).unwrap()
+}
 
-/// Stores a coin of 100,000 zatoshis, mined at `height`, that pays `receiver`, and returns its
-/// outpoint.
-fn store_pq_coin(st: &mut TestWallet, receiver: PqP2shReceiver, height: BlockHeight) -> OutPoint {
-    let outpoint = OutPoint::new(PQ_COIN_TXID, 0);
-    let coin = pq::Output::new(
-        Zatoshis::const_from_u64(100_000),
-        pq::Scheme::from_byte(receiver.scheme().to_u8()),
-        pq::Commitment::from_bytes(*receiver.commitment()),
-    );
-    let output = WalletTransparentOutput::from_pq_parts(
-        outpoint.clone(),
-        coin,
-        receiver,
-        Some(height),
-        None,
-        None,
-        None,
+/// The origin ZIP 333 gives the external key at `index` of the account at ZIP 32 index 0 on
+/// `network`.
+fn zip333_origin_at(network: NetworkType, index: u32) -> PqKeyOrigin {
+    PqKeyOrigin::zip333(
+        network,
+        zip32::AccountId::ZERO,
+        zip32::Scope::External,
+        PqKeyIndex::from_u32(index).unwrap(),
+        Scheme::BONSAI,
+        KeyMode::default(),
     )
-    .expect("the coin pays its receiver");
-    st.wallet_mut()
-        .put_received_transparent_utxo(&output)
-        .unwrap();
-    outpoint
 }
 
-/// The coin at `outpoint`, if the wallet can spend it in the block after its chain tip.
-fn unspent(st: &TestWallet, outpoint: &OutPoint) -> Option<WalletTransparentOutput<AccountUuid>> {
-    let target = crate::transparent_target_height(st.wallet()).unwrap();
-    st.wallet()
-        .get_unspent_transparent_output(outpoint, target)
+/// The key and origin ZIP 333 gives the external key at index 0 of the account `seed` derives at
+/// ZIP 32 index 0 on `network`, derived independently of the code under test.
+fn expected_first_key(seed: &SecretVec<u8>, network: NetworkType) -> (PublicKey, PqKeyOrigin) {
+    let origin = zip333_origin_at(network, 0);
+    let signer = SeedPqSigner::new(SecretVec::new(seed.expose_secret().clone())).unwrap();
+    (signer.public_key(&origin).unwrap(), origin)
+}
+
+/// The receiver the wallet stores for `account` at key index 0, if any.
+fn first_receiver(db: &TestDb, account: AccountUuid) -> Option<PqP2shReceiver> {
+    db.get_pq_receiver_for_index(account, PqKeyIndex::ZERO)
         .unwrap()
 }
 
-fn key_indices(range: RangeInclusive<PqKeyIndex>) -> KeyIndices {
-    KeyIndices { range }
+/// `create_account` with the seed stores the account's receiver at key index 0 and registers its
+/// public key, so a new account needs no provisioning call.
+#[test]
+fn a_new_account_holds_its_receiver_and_key_without_provisioning() {
+    let seed = wallet_seed();
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
+    let db = open(&path, NETWORK_ID_TESTNET);
+    let expected = expected_first_key(&seed, NetworkType::Test);
+
+    assert_eq!(origins(&db, account), vec![expected]);
+    assert_eq!(first_receiver(&db, account), Some(pq_receiver(&expected.0)));
 }
 
+/// An account that lacks its receiver, as the accounts of a wallet set up before librustzcash
+/// stored them do, gets it, with its key registered, from provisioning. A second call succeeds
+/// and changes nothing.
 #[test]
-fn provisioning_after_a_partial_store_stores_only_the_rest() {
-    let mut st = wallet_with_pq_window(NonZeroU32::new(3).unwrap());
-    let account = seed_account(&st);
-    assert_eq!(requested(st.wallet(), account), Some(index(0)..=index(2)));
-    let first = expected_receiver(&st, account, index(0));
-    st.wallet_mut()
-        .store_pq_p2sh_receivers(account, index(0), &[first])
-        .unwrap();
-    assert_eq!(requested(st.wallet(), account), Some(index(1)..=index(2)));
+fn older_wallet_without_receiver_is_set_up_by_provisioning() {
+    let seed = wallet_seed();
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
+    remove_pq_receivers(&path);
+    let mut db = open(&path, NETWORK_ID_TESTNET);
+    assert_eq!(origins(&db, account), vec![]);
+    assert_eq!(first_receiver(&db, account), None);
+    let expected = expected_first_key(&seed, NetworkType::Test);
 
-    let seed = account_seed(&st);
-    let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
+    provision_pq_receivers(&mut db, account, wallet_seed()).unwrap();
 
+    assert_eq!(origins(&db, account), vec![expected]);
+    assert_eq!(first_receiver(&db, account), Some(pq_receiver(&expected.0)));
+
+    provision_pq_receivers(&mut db, account, wallet_seed()).unwrap();
+
+    assert_eq!(origins(&db, account), vec![expected], "the second call");
     assert_eq!(
-        outcome.stored(),
-        &StoredReceivers::Stored(key_indices(index(1)..=index(2)))
+        first_receiver(&db, account),
+        Some(pq_receiver(&expected.0)),
+        "the second call"
     );
-    assert_eq!(
-        outcome.registered(),
-        &RegisteredKeys::Registered(key_indices(index(0)..=index(2))),
-        "the receiver stored before is registered too"
-    );
-    assert_eq!(requested(st.wallet(), account), None);
 }
 
+/// On mainnet, as on testnet, provisioning sets up the receiver of an account that lacks it.
 #[test]
-fn provisioning_with_another_seed_is_refused_before_deriving() {
-    let mut st = wallet();
-    let account = seed_account(&st);
-    let before = requested(st.wallet(), account);
-    assert!(before.is_some());
+fn provisioning_on_mainnet_sets_up_the_receiver() {
+    let seed = wallet_seed();
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_MAINNET, &seed);
+    remove_pq_receivers(&path);
+    let mut db = open(&path, NETWORK_ID_MAINNET);
+    assert_eq!(db.params().network_type(), NetworkType::Main);
 
-    let refused = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, another_seed());
+    provision_pq_receivers(&mut db, account, wallet_seed()).unwrap();
+
+    assert_eq!(
+        origins(&db, account),
+        vec![expected_first_key(&seed, NetworkType::Main)]
+    );
+}
+
+/// The seed of another account of the wallet is refused before librustzcash is asked to set up
+/// anything: not even the account that seed derives gets its receiver.
+#[test]
+fn provisioning_refuses_a_seed_of_another_account() {
+    let seed = wallet_seed();
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
+    let other = add_seed_account(&path, NETWORK_ID_TESTNET, &another_seed());
+    remove_pq_receivers(&path);
+    let mut db = open(&path, NETWORK_ID_TESTNET);
+
+    let refused = provision_pq_receivers(&mut db, account, another_seed());
 
     assert!(
         matches!(refused, Err(ProvisionReceiversError::SeedMismatch)),
         "{refused:?}"
     );
-    assert_eq!(
-        requested(st.wallet(), account),
-        before,
-        "nothing was stored"
-    );
+    assert_eq!(origins(&db, account), vec![]);
+    assert_eq!(origins(&db, other), vec![]);
 }
 
-/// A seed `SeedPqSigner` would refuse as `InvalidSeed` is refused as a mismatch: the seed is checked
-/// against the account before a signer is built from it.
+/// A seed that is not a ZIP 32 seed at all is refused as a mismatch, before librustzcash is asked
+/// to set up anything.
 #[test]
-fn a_seed_of_invalid_length_is_a_mismatch_not_a_derivation_failure() {
-    let mut st = wallet();
-    let account = seed_account(&st);
-    let before = requested(st.wallet(), account);
+fn a_seed_of_invalid_length_is_a_mismatch() {
+    let (_dir, path, account) =
+        temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &wallet_seed());
+    remove_pq_receivers(&path);
+    let mut db = open(&path, NETWORK_ID_TESTNET);
 
-    let short = SecretVec::new(vec![0xC3; 16]);
-    let refused = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, short);
+    let refused = provision_pq_receivers(&mut db, account, SecretVec::new(vec![0xA5; 16]));
 
     assert!(
         matches!(refused, Err(ProvisionReceiversError::SeedMismatch)),
         "{refused:?}"
     );
-    assert_eq!(requested(st.wallet(), account), before);
+    assert_eq!(origins(&db, account), vec![]);
 }
 
 #[test]
-fn provisioning_an_imported_account_is_refused() {
-    let mut st = wallet();
+fn provisioning_refuses_an_account_not_derived_from_a_seed() {
+    let (_dir, path, _) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &wallet_seed());
+    let mut db = open(&path, NETWORK_ID_TESTNET);
     // A key from another seed, so that it overlaps no account of the wallet.
     let ufvk = zcash_keys::keys::UnifiedSpendingKey::from_seed(
-        &nu8_network(),
-        &[7u8; 32],
+        db.params(),
+        another_seed().expose_secret(),
         zip32::AccountId::ZERO,
     )
     .unwrap()
     .to_unified_full_viewing_key();
-    let birthday: AccountBirthday = st.test_account().unwrap().birthday().clone();
-    let imported = st
-        .wallet_mut()
+    let birthday = AccountBirthday::from_sapling_activation(db.params(), BlockHash([0; 32]));
+    let imported = db
         .import_account_ufvk("imported", &ufvk, &birthday, AccountPurpose::ViewOnly, None)
         .unwrap()
         .id();
 
-    let refused = provision_pq_receivers(
-        st.wallet_mut(),
-        &nu8_network(),
-        imported,
-        SecretVec::new(vec![7u8; 32]),
-    );
+    let refused = provision_pq_receivers(&mut db, imported, another_seed());
 
     assert!(
         matches!(refused, Err(ProvisionReceiversError::NotSeedDerived)),
@@ -357,11 +222,11 @@ fn provisioning_an_imported_account_is_refused() {
 
 #[test]
 fn provisioning_an_unknown_account_is_refused() {
-    let mut st = wallet();
+    let (_dir, path, _) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &wallet_seed());
+    let mut db = open(&path, NETWORK_ID_TESTNET);
     let unknown = AccountUuid::from_uuid(uuid::Uuid::from_bytes([9; 16]));
-    let seed = account_seed(&st);
 
-    let refused = provision_pq_receivers(st.wallet_mut(), &nu8_network(), unknown, seed);
+    let refused = provision_pq_receivers(&mut db, unknown, wallet_seed());
 
     assert!(
         matches!(refused, Err(ProvisionReceiversError::UnknownAccount)),
@@ -369,29 +234,50 @@ fn provisioning_an_unknown_account_is_refused() {
     );
 }
 
-/// On mainnet, for an account derived under mainnet parameters from the seed given, setup stores
-/// the receivers the wallet requests, as it does on testnet.
+/// The check after librustzcash's setup: an account whose registered keys include none at key
+/// index 0 is not set up.
 #[test]
-fn provisioning_on_mainnet_stores_the_receivers() {
-    let seed = SecretVec::new(vec![0xA5; 32]);
-    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_MAINNET, &seed);
-    let network = crate::parse_network(NETWORK_ID_MAINNET).unwrap();
-    assert_eq!(network.network_type(), NetworkType::Main);
-    let mut db =
-        WalletDb::for_path(&path, network, SystemClock, crate::system_rng()).expect("open");
-    let before = requested(&db, account).expect("a fresh account lacks its receivers");
-
-    let outcome = provision_pq_receivers(&mut db, &network, account, seed).unwrap();
+fn provisioning_reports_an_account_left_without_its_receiver() {
+    let signer = SeedPqSigner::new(wallet_seed()).unwrap();
+    let key_at = |index| {
+        let origin = zip333_origin_at(NetworkType::Test, index);
+        (signer.public_key(&origin).unwrap(), origin)
+    };
 
     assert_eq!(
-        outcome.stored(),
-        &StoredReceivers::Stored(key_indices(before.clone()))
+        first_receiver_set_up(&[]),
+        Err(FirstReceiverError::NotSetUp)
     );
     assert_eq!(
-        outcome.registered(),
-        &RegisteredKeys::Registered(key_indices(before))
+        first_receiver_set_up(&[key_at(1)]),
+        Err(FirstReceiverError::NotSetUp)
     );
-    assert_eq!(requested(&db, account), None, "the request is satisfied");
+    assert_eq!(first_receiver_set_up(&[key_at(0)]), Ok(()));
+    assert_eq!(first_receiver_set_up(&[key_at(0), key_at(1)]), Ok(()));
+}
+
+/// An account whose receiver is stored without its key, which librustzcash does not register
+/// again, is reported as not set up rather than as set up.
+#[test]
+fn an_account_whose_receiver_has_no_key_is_not_set_up() {
+    let (_dir, path, account) =
+        temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &wallet_seed());
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE addresses SET pq_public_key = NULL, pq_key_mode = NULL
+             WHERE key_scope = :key_scope",
+            named_params![":key_scope": PQ_EXTERNAL_KEY_SCOPE],
+        )
+        .unwrap();
+    let mut db = open(&path, NETWORK_ID_TESTNET);
+
+    let refused = provision_pq_receivers(&mut db, account, wallet_seed());
+
+    assert!(
+        matches!(refused, Err(ProvisionReceiversError::NotSetUp)),
+        "{refused:?}"
+    );
 }
 
 /// The error kinds are part of the FFI contract the Swift layer reads.
@@ -415,7 +301,7 @@ fn each_refusal_crosses_the_ffi_with_its_kind() {
             ErrorKind::QuantumSafeSeedMismatch,
         ),
         (
-            ProvisionReceiversError::Derivation(PqDerivationError::InternalScope),
+            ProvisionReceiversError::NotSetUp,
             ErrorKind::QuantumSafeDerivationRefused,
         ),
     ];
@@ -427,12 +313,18 @@ fn each_refusal_crosses_the_ffi_with_its_kind() {
         assert_eq!(classified.kind(), kind);
     }
 
-    let storage = ProvisionReceiversError::Store(SqliteClientError::PqReceiverMismatch(index(0)))
-        .into_ffi_error();
-    assert!(
-        storage.downcast_ref::<ClassifiedError>().is_none(),
-        "a storage failure is unclassified"
-    );
+    let unclassified: [ProvisionReceiversError<SqliteClientError>; 3] = [
+        ProvisionReceiversError::AccountRead(SqliteClientError::AccountUnknown),
+        ProvisionReceiversError::Setup(MigratorError::Adapter(WalletMigrationError::SeedRequired)),
+        ProvisionReceiversError::OriginsRead(SqliteClientError::AccountUnknown),
+    ];
+    for error in unclassified {
+        let crossing = error.into_ffi_error();
+        assert!(
+            crossing.downcast_ref::<ClassifiedError>().is_none(),
+            "a wallet failure is unclassified: {crossing}"
+        );
+    }
 }
 
 /// Calls `zcashlc_provision_pq_receivers` on the testnet wallet at `db_path`.
@@ -450,28 +342,25 @@ fn provision_through_ffi(db_path: &str, account: AccountUuid, seed: &[u8]) -> bo
     }
 }
 
-fn testnet_requested(db_path: &str, account: AccountUuid) -> Option<RangeInclusive<PqKeyIndex>> {
-    let network = crate::parse_network(NETWORK_ID_TESTNET).unwrap();
-    let db = WalletDb::for_path(db_path, network, SystemClock, crate::system_rng()).expect("open");
-    requested(&db, account)
-}
-
 #[test]
-fn the_ffi_stores_the_receivers_with_the_accounts_seed() {
-    let seed = SecretVec::new(vec![0xA5; 32]);
+fn the_ffi_sets_up_the_receiver_with_the_accounts_seed() {
+    let seed = wallet_seed();
     let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
-    assert!(testnet_requested(&path, account).is_some());
+    remove_pq_receivers(&path);
 
     assert!(provision_through_ffi(&path, account, seed.expose_secret()));
 
-    assert_eq!(testnet_requested(&path, account), None);
+    assert_eq!(
+        origins(&open(&path, NETWORK_ID_TESTNET), account),
+        vec![expected_first_key(&seed, NetworkType::Test)]
+    );
 }
 
 #[test]
 fn the_ffi_refuses_another_seed_with_its_kind_and_no_seed_in_the_message() {
-    let seed = SecretVec::new(vec![0xA5; 32]);
+    let seed = wallet_seed();
     let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
-    let before = testnet_requested(&path, account);
+    remove_pq_receivers(&path);
     let wrong: Vec<u8> = (0u8..32).map(|i| i.wrapping_mul(37) ^ 0x5C).collect();
     crate::zcashlc_clear_last_error();
 
@@ -488,8 +377,8 @@ fn the_ffi_refuses_another_seed_with_its_kind_and_no_seed_in_the_message() {
         }
     }
     assert_eq!(
-        testnet_requested(&path, account),
-        before,
-        "nothing was stored"
+        origins(&open(&path, NETWORK_ID_TESTNET), account),
+        vec![],
+        "nothing was set up"
     );
 }

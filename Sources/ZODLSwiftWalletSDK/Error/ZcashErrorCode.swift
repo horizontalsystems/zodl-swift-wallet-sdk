@@ -229,6 +229,8 @@ public enum ZcashErrorCode: String {
     case rustProposalTransparentMemo = "ZRUST0175"
     /// The recipient address has no receiver this wallet can pay.
     case rustProposalUnsupportedAddress = "ZRUST0176"
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include it.
+    case rustProposalShieldedActionLimitExceeded = "ZRUST0207"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
     case rustQuantumSafeConditions = "ZRUST0181"
     /// The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers.
@@ -237,7 +239,7 @@ public enum ZcashErrorCode: String {
     case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
     /// The seed is not the one the account was derived from.
     case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
-    /// librustzcash refuses the post-quantum key derivation for the account.
+    /// The account's post-quantum receiver could not be set up from the seed.
     case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
     case rustProvisionQuantumSafeReceivers = "ZRUST0186"

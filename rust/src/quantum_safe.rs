@@ -3,12 +3,13 @@
 //! The move is available for an account only when both hold: the account is derived from the
 //! wallet's seed, and the network upgrade that introduces post-quantum transparent addresses (NU8)
 //! is active. This module computes them from the wallet database and the network parameters.
-//! [`provision_pq_receivers`] sets up an account's post-quantum receivers from its seed and
-//! registers their keys, and [`quantum_safe_address`] returns the account's post-quantum address,
-//! which the wallet issues from those receivers. Neither builds the move. [`spending_keys`] adds
-//! the signer of an account's post-quantum coins to its spending key, so that a transaction can
-//! spend them. The value of an account's post-quantum coins comes from librustzcash's wallet
-//! summary, not from this module.
+//! librustzcash sets up an account's post-quantum receivers from its seed, and registers their
+//! keys, whenever it opens the wallet with the seed and when it creates the account;
+//! [`provision_pq_receivers`] asks it to do so for a wallet opened without the seed.
+//! [`quantum_safe_address`] returns the account's post-quantum address, which the wallet issues
+//! from those receivers. Neither builds the move. [`spending_keys`] adds the signer of an account's
+//! post-quantum coins to its spending key, so that a transaction can spend them. The value of an
+//! account's post-quantum coins comes from librustzcash's wallet summary, not from this module.
 
 use std::fmt;
 
@@ -21,9 +22,7 @@ mod signer;
 mod transfer;
 
 pub(crate) use address::{QuantumSafeAddressError, quantum_safe_address};
-pub(crate) use receivers::{
-    ProvisionReceiversError, RegisteredKeys, StoredReceivers, provision_pq_receivers,
-};
+pub(crate) use receivers::{ProvisionReceiversError, provision_pq_receivers};
 pub(crate) use signer::spending_keys;
 pub(crate) use transfer::{move_sources, propose_move, quote_move};
 

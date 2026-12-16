@@ -47,7 +47,11 @@ public enum RustErrorKind: UInt32, Equatable {
     /// The seed given for the account's post-quantum receivers is not the one the account was
     /// derived from.
     case quantumSafeSeedMismatch = 26
-    /// librustzcash refuses to derive the account's post-quantum keys.
+    /// The account's post-quantum keys could not be set up or derived: `provisionQuantumSafeReceivers` found the account
+    /// still without a receiver with a registered spending key after librustzcash's setup, or, when a transaction that
+    /// spends a post-quantum coin is created, librustzcash refused to derive the key that signs for it. The second case is not
+    /// expected in practice: librustzcash refuses only a seed outside the ZIP 32 length range there, and that seed is
+    /// reported as `quantumSafeSeedMismatch` first.
     case quantumSafeDerivationRefused = 27
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the account's
     /// post-quantum receivers must be set up from its seed first.
@@ -75,6 +79,9 @@ public enum RustErrorKind: UInt32, Equatable {
     /// A transaction of a server's reply to a post-quantum history request cannot be parsed, or is longer than the
     /// largest block. Nothing of the reply was stored.
     case pqHistoryTransactionInvalid = 38
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include it. Paying in several
+    /// smaller transactions, or consolidating small notes first, spends fewer notes in each.
+    case shieldedActionLimitExceeded = 39
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

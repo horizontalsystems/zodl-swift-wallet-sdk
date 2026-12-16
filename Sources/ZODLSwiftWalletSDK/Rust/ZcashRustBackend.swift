@@ -605,7 +605,10 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             // always seen. A bounded caller gets the typed size failure, and otherwise the redacted
             // report.
             guard sizeBound != .consensus else {
-                throw ZcashError.rustCreatePCZTFromProposal(lastErrorMessage(fallback: fallback))
+                // The full message is read first, without clearing the error, so the report that
+                // follows is the one read that takes it.
+                let message = unconsumedLastErrorMessage(fallback: fallback)
+                throw consensusPcztProposalError(for: lastErrorReport(fallback: fallback), message: message)
             }
             throw pcztProposalError(for: lastErrorReport(fallback: fallback))
         }
@@ -3461,8 +3464,13 @@ private extension ZcashRustBackend {
 }
 
 nonisolated func lastErrorMessage(fallback: String) -> String {
-    let errorLen = zcashlc_last_error_length()
     defer { zcashlc_clear_last_error() }
+    return unconsumedLastErrorMessage(fallback: fallback)
+}
+
+/// The message of the last rust error, which stays recorded for a read that follows.
+nonisolated func unconsumedLastErrorMessage(fallback: String) -> String {
+    let errorLen = zcashlc_last_error_length()
 
     if errorLen > 0 {
         let error = UnsafeMutablePointer<Int8>.allocate(capacity: Int(errorLen))
@@ -3543,6 +3551,9 @@ nonisolated func proposalError(
     case .transparentMemo:
         return .rustProposalTransparentMemo
 
+    case .shieldedActionLimitExceeded:
+        return .rustProposalShieldedActionLimitExceeded
+
     case .quantumSafeSeedRequired:
         return .rustCreateToAddressQuantumSafeSeedRequired
 
@@ -3565,8 +3576,9 @@ nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashEr
 }
 
 /// Maps a failed `provisionQuantumSafeReceivers` to the `ZcashError` the wallet should act on: an unknown account, an
-/// account not derived from a seed, a seed that is not the account's and a derivation ZIP 333 refuses are each their own
-/// case, and anything else is `rustProvisionQuantumSafeReceivers` with the redacted message.
+/// account not derived from a seed, a seed that is not the account's and an account still without its receiver after
+/// librustzcash's setup are each their own case, and anything else is `rustProvisionQuantumSafeReceivers` with the
+/// redacted message.
 nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> ZcashError {
     switch report.kind {
     case .accountNotFound:
@@ -3708,6 +3720,19 @@ nonisolated func quantumSafeMoveFFISources(from sources: Set<QuantumSafeMoveSour
 /// else `rustCreatePCZTFromProposal` with the redacted message.
 nonisolated func pcztProposalError(for report: RedactedRustError) -> ZcashError {
     proposalError(for: report) { ZcashError.rustCreatePCZTFromProposal($0.message) }
+}
+
+/// Maps a failed `createPCZTFromProposal` with the consensus size bound to the `ZcashError` the wallet should
+/// act on: a transaction over a ZIP 218 action limit is `rustProposalShieldedActionLimitExceeded`, and every
+/// other failure is `rustCreatePCZTFromProposal` with the full message, as it always was for this bound.
+nonisolated func consensusPcztProposalError(for report: RedactedRustError, message: String) -> ZcashError {
+    switch report.kind {
+    case .shieldedActionLimitExceeded:
+        return .rustProposalShieldedActionLimitExceeded
+
+    default:
+        return .rustCreatePCZTFromProposal(message)
+    }
 }
 
 /// Maps a failed send-max proposal to the `ZcashError` the wallet should act on.
