@@ -37,7 +37,7 @@ and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have twenty-seven new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have thirty-two new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
 Public API throws four of them:
@@ -62,6 +62,11 @@ Public API throws four of them:
   and the other seedless overloads throw it when the proposal spends Quantum Safe funds. It carries no payload.
   Create the transactions with the `seed:` overload instead. See
   [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
+
+The sync logs five of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
+`rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked` (`ZRUST0204`),
+`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`) and
+`compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`).
 
 Only `@_spi(QuantumSafe)` members throw the other twenty-three:
 
@@ -91,9 +96,10 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
   - `rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
     read or the receivers cannot be stored.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
-  once it is issued, whether or not it has been paid. The wallet does not yet detect payments to this address:
-  they do not appear in balances or history and cannot be spent until a later SDK version. This holds on
-  mainnet too, where the address is now issued: gate its display on `quantumSafeAvailability(accountUUID:)`,
+  once it is issued, whether or not it has been paid. The sync finds payments to this address only from a light
+  wallet server that supports post-quantum transparent addresses, and not over Tor yet; until then they do not
+  appear in balances or history. The address is issued on
+  mainnet too: gate its display on `quantumSafeAvailability(accountUUID:)`,
   which stays `.notSupported` there. It throws the next five, none of which carries the address or the account:
   - `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know.
   - `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as

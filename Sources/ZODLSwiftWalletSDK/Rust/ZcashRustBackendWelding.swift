@@ -512,6 +512,32 @@ protocol ZcashRustBackendWelding {
     /// by this method to be authoritative and to subsume that returned by previous calls.
     func transactionDataRequests() async throws -> [TransactionDataRequest]
 
+    /// Records the history of the wallet's post-quantum receivers before NU8 as checked, with no server call.
+    ///
+    /// The wallet asks for a post-quantum receiver's history from the account's birthday on, but no post-quantum
+    /// transparent output can exist before NU8. Every post-quantum history request that starts before NU8 is recorded
+    /// as checked through the block before NU8, in one step, whatever its `requestAt`; afterwards it starts at NU8.
+    /// - Returns: `.completed`, or `.upgradeHeightUnknown` when NU8's height on the network is unknown, as on a custom
+    ///   network registered without one. Then nothing is recorded, and no post-quantum history request may be
+    ///   answered.
+    /// - Throws: `rustCompletePreUpgradePostQuantumHistory` with a redacted message.
+    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory
+
+    /// Stores a server's whole reply to a post-quantum history request, each transaction as
+    /// `decryptAndStoreTransaction(txBytes:minedHeight:)` stores one, in the order the wallet requires: increasing
+    /// mined height, unmined transactions last, and within one block each transaction after those of the reply whose
+    /// outputs it spends. Every transaction is parsed before any is stored. Nothing is recorded as checked.
+    /// - Parameter transactions: the reply, which the caller has already bounded.
+    /// - Throws: `rustPostQuantumHistoryTransactionInvalid` when a transaction cannot be parsed, and nothing was
+    ///   stored; `rustStorePostQuantumHistory` with a redacted message for any other failure.
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws
+
+    /// Records that the transactions involving the receiver of `request` were checked through `height`, which must be
+    /// the last height of the request's range: `blockRangeEnd - 1`. `request` must be exactly as
+    /// `transactionDataRequests()` returned it.
+    /// - Throws: `rustNotifyAddressChecked` with a redacted message, including when the wallet refuses the height.
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws
+
     /// Updates the wallet backend with respect to the status of a specific transaction, from the
     /// perspective of the main chain.
     ///

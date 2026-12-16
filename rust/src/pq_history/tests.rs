@@ -1,0 +1,633 @@
+use std::ffi::{CStr, CString};
+
+use secrecy::SecretVec;
+use transparent::{
+    address::{Script, TransparentAddress},
+    bundle::{
+        Authorized as TransparentAuthorized, Bundle as TransparentBundle, OutPoint, TxIn, TxOut,
+        pq::{Scheme, bonsai::KeyMode},
+    },
+};
+use zcash_client_backend::{
+    address::{Address, TransparentReceiver},
+    data_api::{
+        Account as _, AccountSource, OutputStatusFilter, TransactionStatusFilter, WalletRead as _,
+    },
+};
+use zcash_client_sqlite::{AccountUuid, WalletDb, util::SystemClock};
+use zcash_keys::{
+    address::UnifiedAddress,
+    keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver},
+};
+use zcash_primitives::transaction::{Authorized, Transaction, TransactionData, TxId, TxVersion};
+use zcash_protocol::{
+    consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters as _},
+    value::Zatoshis,
+};
+
+use super::{Nu8Height, Placement, ReplyError, ReplyTransaction, empty_through, in_storage_order};
+use crate::{
+    CUSTOM_NETWORK_REGISTERED, NETWORK_ID_REGTEST, NETWORK_ID_TESTNET,
+    PQ_HISTORY_NU8_HEIGHT_UNKNOWN, PQ_HISTORY_PRE_UPGRADE_COMPLETED,
+    error_report::{ErrorKind, tests::take_report},
+    ffi, lock_custom_network, parse_network, system_rng,
+    test_support::{add_seed_account_born_after, provision_pq_receivers, temp_wallet_db},
+    zcashlc_complete_pre_upgrade_pq_history, zcashlc_notify_address_checked,
+    zcashlc_set_custom_network, zcashlc_store_pq_history, zcashlc_transaction_data_requests,
+    zcashlc_update_chain_tip,
+};
+
+const SEED: [u8; 32] = [0xA5; 32];
+
+/// NU8's activation height on testnet.
+const TESTNET_NU8: u32 = 4_726_000;
+
+/// A birthday 20,000 blocks before NU8 on testnet.
+const BIRTHDAY: u32 = TESTNET_NU8 - 20_000;
+
+/// A chain tip a little after NU8 on testnet.
+const TIP: u32 = TESTNET_NU8 + 200;
+
+/// A wallet on `network_id` with one account derived from [`SEED`], born at [`BIRTHDAY`], its
+/// post-quantum receivers provisioned, and its chain tip at [`TIP`].
+struct Wallet {
+    _dir: tempfile::TempDir,
+    path: String,
+    network_id: u32,
+    account: AccountUuid,
+}
+
+impl Wallet {
+    fn new(network_id: u32) -> Self {
+        let (dir, path) = temp_wallet_db(network_id);
+        let seed = SecretVec::new(SEED.to_vec());
+        // The birthday is the block after the tree state's.
+        let account =
+            add_seed_account_born_after(&path, network_id, &seed, u64::from(BIRTHDAY - 1));
+        provision_pq_receivers(&path, network_id, account, &SEED);
+        let tip = i32::try_from(TIP).expect("a height the FFI can carry");
+        let updated =
+            unsafe { zcashlc_update_chain_tip(path.as_ptr(), path.len(), tip, network_id) };
+        assert!(updated, "the chain tip is updated");
+        Self {
+            _dir: dir,
+            path,
+            network_id,
+            account,
+        }
+    }
+
+    /// The `TransactionsInvolvingAddress` requests, as `zcashlc_transaction_data_requests`
+    /// returns them.
+    fn address_requests(&self) -> Vec<ListedRequest> {
+        let listed = unsafe {
+            zcashlc_transaction_data_requests(self.path.as_ptr(), self.path.len(), self.network_id)
+        };
+        assert!(!listed.is_null(), "the requests are listed");
+        let requests = unsafe { (*listed).as_slice() }
+            .iter()
+            .filter_map(|request| match request {
+                ffi::TransactionDataRequest::TransactionsInvolvingAddress {
+                    address,
+                    receiver_kind,
+                    block_range_start,
+                    block_range_end,
+                    request_at,
+                    tx_status_filter,
+                    output_status_filter,
+                } => Some(ListedRequest {
+                    address: unsafe { CStr::from_ptr(*address) }.to_owned(),
+                    receiver_kind: *receiver_kind,
+                    block_range_start: *block_range_start,
+                    block_range_end: *block_range_end,
+                    request_at: *request_at,
+                    tx_status_filter: *tx_status_filter,
+                    output_status_filter: *output_status_filter,
+                }),
+                ffi::TransactionDataRequest::GetStatus(_)
+                | ffi::TransactionDataRequest::Enhancement(_) => None,
+            })
+            .collect();
+        unsafe { ffi::zcashlc_free_transaction_data_requests(listed) };
+        requests
+    }
+
+    fn pq_requests(&self) -> Vec<ListedRequest> {
+        self.address_requests()
+            .into_iter()
+            .filter(|request| request.receiver_kind == ffi::TransparentReceiverKind::PostQuantum)
+            .collect()
+    }
+
+    fn complete_pre_upgrade_history(&self) -> i32 {
+        unsafe {
+            zcashlc_complete_pre_upgrade_pq_history(
+                self.path.as_ptr(),
+                self.path.len(),
+                self.network_id,
+            )
+        }
+    }
+
+    fn notify_address_checked(&self, request: &ListedRequest, as_of_height: u32) -> bool {
+        unsafe {
+            zcashlc_notify_address_checked(
+                self.path.as_ptr(),
+                self.path.len(),
+                self.network_id,
+                request.address.as_ptr(),
+                request.block_range_start,
+                request.block_range_end,
+                request.request_at,
+                request.tx_status_filter,
+                request.output_status_filter,
+                as_of_height,
+            )
+        }
+    }
+
+    /// Stores `reply`, each transaction with its mined height or `0` for none, through
+    /// `zcashlc_store_pq_history`.
+    fn store_history(&self, reply: &[(Vec<u8>, i64)]) -> bool {
+        let tx_bytes: Vec<u8> = reply.iter().flat_map(|(bytes, _)| bytes.clone()).collect();
+        let txs: Vec<ffi::PqHistoryTransaction> = reply
+            .iter()
+            .map(|(bytes, mined_height)| ffi::PqHistoryTransaction {
+                tx_len: bytes.len(),
+                mined_height: *mined_height,
+            })
+            .collect();
+        unsafe {
+            zcashlc_store_pq_history(
+                self.path.as_ptr(),
+                self.path.len(),
+                self.network_id,
+                tx_bytes.as_ptr(),
+                tx_bytes.len(),
+                txs.as_ptr(),
+                txs.len(),
+            )
+        }
+    }
+
+    fn db(
+        &self,
+    ) -> WalletDb<rusqlite::Connection, crate::NetworkParams, SystemClock, crate::SystemRng> {
+        let network = parse_network(self.network_id).expect("network");
+        WalletDb::for_path(&self.path, network, SystemClock, system_rng()).expect("open")
+    }
+
+    /// The first external post-quantum receiver of the account.
+    fn first_pq_receiver(&self) -> TransparentReceiver {
+        let network = parse_network(self.network_id).expect("network");
+        let stored = self
+            .db()
+            .get_account(self.account)
+            .expect("account lookup")
+            .expect("the account exists");
+        let AccountSource::Derived { derivation, .. } = stored.source() else {
+            panic!("the account is seed derived");
+        };
+        let public_key = SeedPqSigner::new(SecretVec::new(SEED.to_vec()))
+            .expect("a ZIP 32 seed")
+            .public_key(&PqKeyOrigin::zip333(
+                network.network_type(),
+                derivation.account_index(),
+                zip32::Scope::External,
+                PqKeyIndex::from_u32(0).expect("a key index"),
+                Scheme::BONSAI,
+                KeyMode::default(),
+            ))
+            .expect("a derivable key");
+        TransparentReceiver::PqP2sh(pq_receiver(&public_key))
+    }
+
+    /// A legacy transparent address of the account.
+    fn legacy_address(&self) -> TransparentAddress {
+        *self
+            .db()
+            .get_transparent_receivers(self.account, true, false)
+            .expect("receivers")
+            .keys()
+            .find_map(|receiver| receiver.legacy())
+            .expect("a legacy transparent receiver")
+    }
+}
+
+/// A `TransactionsInvolvingAddress` request as `zcashlc_transaction_data_requests` returns it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListedRequest {
+    address: CString,
+    receiver_kind: ffi::TransparentReceiverKind,
+    block_range_start: u32,
+    block_range_end: i64,
+    request_at: i64,
+    tx_status_filter: ffi::TransactionStatusFilter,
+    output_status_filter: ffi::OutputStatusFilter,
+}
+
+/// A version 5 transaction with one transparent output of `value` to `to`, encoded. It spends an
+/// output of a transaction the wallet does not know, so the wallet cannot compute its fee.
+fn payment(to: TransparentAddress, value: u64, expiry_height: u32) -> (TxId, Vec<u8>) {
+    let bundle = TransparentBundle::<TransparentAuthorized, Zatoshis>::from_parts(
+        vec![TxIn::from_parts(
+            OutPoint::new([3; 32], 0),
+            Script(zcash_script::script::Code(vec![])),
+            u32::MAX,
+        )],
+        vec![TxOut::new(
+            Zatoshis::const_from_u64(value),
+            to.script().into(),
+        )],
+        vec![],
+        vec![],
+        TransparentAuthorized,
+    );
+    let tx: Transaction = TransactionData::<Authorized>::from_parts(
+        TxVersion::V5,
+        BranchId::Nu5,
+        0,
+        BlockHeight::from_u32(expiry_height),
+        Some(bundle),
+        None,
+        None,
+        None,
+    )
+    .expect("a balanced transaction")
+    .freeze()
+    .expect("a valid transaction");
+    let mut bytes = vec![];
+    tx.write(&mut bytes).expect("the transaction encodes");
+    (tx.txid(), bytes)
+}
+
+// Local completion before NU8
+
+/// The pre-NU8 part of a post-quantum receiver's history is completed in one step, with no
+/// server call: afterwards the wallet's next request for the receiver starts at NU8.
+#[test]
+fn pre_upgrade_history_is_completed_in_one_step() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let before = wallet.pq_requests();
+    assert!(
+        !before.is_empty(),
+        "the wallet asks for post-quantum history"
+    );
+    for request in &before {
+        assert_eq!(request.block_range_start, BIRTHDAY);
+    }
+
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_PRE_UPGRADE_COMPLETED
+    );
+
+    let after = wallet.pq_requests();
+    assert_eq!(after.len(), before.len(), "every receiver is still watched");
+    for request in &after {
+        assert_eq!(request.block_range_start, TESTNET_NU8);
+    }
+}
+
+/// Completing again once the history before NU8 is recorded changes nothing.
+#[test]
+fn completing_pre_upgrade_history_twice_changes_nothing() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_PRE_UPGRADE_COMPLETED
+    );
+    let once = wallet.pq_requests();
+
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_PRE_UPGRADE_COMPLETED
+    );
+
+    assert_eq!(wallet.pq_requests(), once);
+}
+
+/// Where NU8's height is unknown, as on a custom network registered without one, nothing is
+/// recorded as checked, and the caller learns that it must skip post-quantum history.
+#[test]
+fn nothing_is_completed_where_the_nu8_height_is_unknown() {
+    let _custom_network = lock_custom_network();
+    assert_eq!(
+        zcashlc_set_custom_network(NETWORK_ID_TESTNET, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1),
+        CUSTOM_NETWORK_REGISTERED
+    );
+    let network = parse_network(NETWORK_ID_REGTEST).expect("network");
+    assert_eq!(network.activation_height(NetworkUpgrade::Nu8), None);
+    let wallet = Wallet::new(NETWORK_ID_REGTEST);
+    let before = wallet.pq_requests();
+    assert!(
+        !before.is_empty(),
+        "the wallet asks for post-quantum history"
+    );
+
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_NU8_HEIGHT_UNKNOWN
+    );
+
+    assert_eq!(wallet.pq_requests(), before);
+}
+
+#[test]
+fn history_before_nu8_is_empty_through_the_block_before_it() {
+    let nu8 = BlockHeight::from_u32(TESTNET_NU8);
+    let known = Nu8Height::Known(nu8);
+
+    assert_eq!(
+        empty_through(BlockHeight::from_u32(BIRTHDAY), known),
+        Some(nu8 - 1)
+    );
+    assert_eq!(empty_through(nu8 - 1, known), Some(nu8 - 1));
+    assert_eq!(empty_through(nu8, known), None);
+    assert_eq!(empty_through(nu8 + 1, known), None);
+    assert_eq!(
+        empty_through(BlockHeight::from_u32(BIRTHDAY), Nu8Height::Unknown),
+        None
+    );
+}
+
+// Requests
+
+/// A request for a post-quantum receiver names the receiver's lookup address, a Unified Address
+/// whose only receiver is that receiver, and says it is post-quantum. A request for a legacy
+/// receiver still names its transparent address.
+#[test]
+fn pq_request_is_returned_with_its_lookup_address() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let network = parse_network(NETWORK_ID_TESTNET).expect("network");
+    let receiver = wallet.first_pq_receiver();
+
+    let requests = wallet.address_requests();
+
+    let pq: Vec<&ListedRequest> = requests
+        .iter()
+        .filter(|request| request.receiver_kind == ffi::TransparentReceiverKind::PostQuantum)
+        .collect();
+    let named: Vec<UnifiedAddress> = pq
+        .iter()
+        .map(|request| {
+            let encoded = request.address.to_str().expect("UTF-8");
+            match Address::decode(&network, encoded) {
+                Some(Address::Unified(address)) => *address,
+                _ => panic!("a post-quantum request names a Unified Address"),
+            }
+        })
+        .collect();
+    let first = named
+        .iter()
+        .find(|address| address.transparent() == Some(&receiver))
+        .expect("the first receiver is asked about");
+    assert!(!first.has_orchard() && !first.has_sapling() && first.unknown().is_empty());
+    for request in &pq {
+        assert_eq!(
+            request.tx_status_filter,
+            ffi::TransactionStatusFilter::Mined
+        );
+        assert_eq!(request.output_status_filter, ffi::OutputStatusFilter::All);
+    }
+    for request in requests
+        .iter()
+        .filter(|request| request.receiver_kind == ffi::TransparentReceiverKind::Legacy)
+    {
+        let encoded = request.address.to_str().expect("UTF-8");
+        assert!(matches!(
+            Address::decode(&network, encoded),
+            Some(Address::Transparent(_))
+        ));
+    }
+}
+
+// Recording fetched history
+
+/// After a fetch, the request is recorded as checked through the last height of its range, exactly
+/// as issued, and the wallet's next request for the receiver starts after it. Any other height is
+/// refused.
+#[test]
+fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_PRE_UPGRADE_COMPLETED
+    );
+    let request = wallet.pq_requests().remove(0);
+    let end = u32::try_from(request.block_range_end).expect("a bounded range");
+    assert_eq!(request.block_range_start, TESTNET_NU8);
+    assert!(end <= TIP, "the window ends before the tip");
+
+    assert!(
+        !wallet.notify_address_checked(&request, end - 2),
+        "a height other than the last of the range is refused"
+    );
+    assert!(
+        wallet.pq_requests().iter().any(|listed| listed == &request),
+        "a refused notification records nothing"
+    );
+
+    assert!(wallet.notify_address_checked(&request, end - 1));
+
+    let next = wallet
+        .pq_requests()
+        .into_iter()
+        .find(|listed| listed.address == request.address)
+        .expect("the receiver is still watched");
+    assert_eq!(next.block_range_start, end);
+}
+
+/// A notification naming an address that is not the lookup address of a receiver is refused.
+#[test]
+fn a_notification_for_another_address_is_refused() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let mut request = wallet.pq_requests().remove(0);
+    request.address = CString::new("not an address").expect("no nul");
+    let end = u32::try_from(request.block_range_end).expect("a bounded range");
+
+    assert!(!wallet.notify_address_checked(&request, end - 1));
+}
+
+// Storing a reply
+
+/// A reply is stored as a whole: a transaction that cannot be parsed fails it with its own kind,
+/// and none of the reply's transactions is stored, not even those before it.
+#[test]
+fn a_reply_with_a_malformed_transaction_stores_nothing() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let (txid, payment) = payment(wallet.legacy_address(), 40_000, TIP + 40);
+    let mined = i64::from(TIP - 10);
+
+    assert!(!wallet.store_history(&[(payment.clone(), mined), (vec![0xFF; 12], mined)]));
+
+    let (kind, _, _, _) = take_report().expect("the failure is recorded");
+    assert_eq!(kind, ErrorKind::PqHistoryTransactionInvalid as u32);
+    assert!(
+        wallet.db().get_transaction(txid).expect("lookup").is_none(),
+        "nothing is stored"
+    );
+
+    // The same transaction alone is stored, so the failure is what kept it out.
+    assert!(wallet.store_history(&[(payment, mined)]));
+    assert!(wallet.db().get_transaction(txid).expect("lookup").is_some());
+}
+
+/// An empty reply stores nothing and succeeds.
+#[test]
+fn an_empty_reply_is_stored() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+
+    assert!(wallet.store_history(&[]));
+}
+
+/// The error kind is part of the FFI contract the Swift layer reads.
+#[test]
+fn the_malformed_reply_kind_is_38() {
+    assert_eq!(ErrorKind::PqHistoryTransactionInvalid as u32, 38);
+}
+
+/// The lengths of a reply's transactions must cover its buffer exactly: a length past its end, or
+/// bytes after the last transaction, fail the reply, and a length that cuts a transaction short
+/// leaves it unparseable.
+#[test]
+fn a_reply_whose_lengths_do_not_add_up_is_refused() {
+    let (_, payment) = payment(
+        TransparentAddress::PublicKeyHash([1; 20]),
+        1_000,
+        TESTNET_NU8,
+    );
+    let length = payment.len();
+    let mut trailing = payment.clone();
+    trailing.push(0);
+
+    assert!(matches!(
+        super::read_reply(&payment, &[(length + 1, None)]),
+        Err(ReplyError::LengthMismatch)
+    ));
+    assert!(matches!(
+        super::read_reply(&trailing, &[(length, None)]),
+        Err(ReplyError::LengthMismatch)
+    ));
+    assert!(matches!(
+        super::read_reply(&payment, &[(length - 1, None)]),
+        Err(ReplyError::InvalidTransaction(_))
+    ));
+    assert!(matches!(
+        super::read_reply(&payment, &[(length, None)]),
+        Ok(reply) if reply.len() == 1
+    ));
+}
+
+// Storage order
+
+fn txid(n: u32) -> TxId {
+    let mut bytes = [0u8; 32];
+    bytes[..4].copy_from_slice(&n.to_le_bytes());
+    TxId::from_bytes(bytes)
+}
+
+fn reply_tx(placement: Placement, n: u32, spends: &[u32]) -> ReplyTransaction<u32> {
+    ReplyTransaction {
+        placement,
+        txid: txid(n),
+        spends: spends.iter().copied().map(txid).collect(),
+        tx: n,
+    }
+}
+
+fn mined(height: u32) -> Placement {
+    Placement::Mined(BlockHeight::from_u32(height))
+}
+
+fn order(reply: Vec<ReplyTransaction<u32>>) -> Vec<u32> {
+    in_storage_order(reply)
+        .into_iter()
+        .map(|transaction| transaction.tx)
+        .collect()
+}
+
+#[test]
+fn storage_order_puts_funding_before_spends() {
+    let reply = vec![
+        reply_tx(Placement::Unmined, 5, &[4]),
+        reply_tx(mined(20), 4, &[3]),
+        reply_tx(mined(10), 3, &[2]),
+        reply_tx(mined(10), 2, &[1]),
+        reply_tx(mined(10), 1, &[9]),
+    ];
+
+    assert_eq!(order(reply), [1, 2, 3, 4, 5]);
+}
+
+/// A long chain in one block, received spender first, is ordered funding first, in time that
+/// does not grow with the square of its length.
+#[test]
+fn storage_order_handles_a_long_spender_first_chain() {
+    const LENGTH: u32 = 20_000;
+    let reply = (1..=LENGTH)
+        .rev()
+        .map(|n| reply_tx(mined(10), n, &[n - 1]))
+        .collect();
+
+    assert_eq!(order(reply), (1..=LENGTH).collect::<Vec<_>>());
+}
+
+/// Transactions in a spend cycle, which chain data cannot hold, follow the rest in the order
+/// received.
+#[test]
+fn storage_order_keeps_a_spend_cycle_in_order() {
+    let reply = vec![
+        reply_tx(mined(10), 1, &[2]),
+        reply_tx(mined(10), 2, &[1]),
+        reply_tx(mined(10), 3, &[]),
+    ];
+
+    assert_eq!(order(reply), [3, 1, 2]);
+}
+
+/// A transaction that spends several outputs of one transaction counts it once.
+#[test]
+fn storage_order_counts_a_funding_transaction_once() {
+    let reply = vec![
+        reply_tx(mined(10), 2, &[1, 1, 1]),
+        reply_tx(mined(10), 1, &[]),
+        reply_tx(mined(10), 3, &[2, 1]),
+    ];
+
+    assert_eq!(order(reply), [1, 2, 3]);
+}
+
+/// A reply that needs no reordering keeps its order.
+#[test]
+fn storage_order_keeps_an_ordered_reply() {
+    let reply = vec![
+        reply_tx(mined(10), 7, &[]),
+        reply_tx(mined(10), 3, &[]),
+        reply_tx(mined(11), 5, &[7]),
+        reply_tx(Placement::Unmined, 1, &[]),
+    ];
+
+    assert_eq!(order(reply), [7, 3, 5, 1]);
+}
+
+/// The filters of a request, passed back through the FFI, convert to those librustzcash issued.
+#[test]
+fn ffi_filters_convert_back_to_those_issued() {
+    for filter in [
+        TransactionStatusFilter::Mined,
+        TransactionStatusFilter::Mempool,
+        TransactionStatusFilter::All,
+    ] {
+        assert_eq!(
+            ffi::TransactionStatusFilter::from_rust(filter.clone()).into_rust(),
+            filter
+        );
+    }
+    for filter in [OutputStatusFilter::Unspent, OutputStatusFilter::All] {
+        assert_eq!(
+            ffi::OutputStatusFilter::from_rust(filter.clone()).into_rust(),
+            filter
+        );
+    }
+}

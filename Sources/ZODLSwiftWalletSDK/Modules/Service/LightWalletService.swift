@@ -127,6 +127,10 @@ protocol LightWalletdInfo {
 
     /// example: "/MagicBean:4.1.1/"
     var zcashdSubversion: String { get }
+
+    /// Whether the server's address RPCs accept the lookup address of a post-quantum receiver, so that it can be asked
+    /// for the receiver's history. Over a Tor connection the SDK cannot read this flag yet, and it reads `false`.
+    var pqTransparentSupport: Bool { get }
 }
 
 protocol LightWalletServiceResponse {

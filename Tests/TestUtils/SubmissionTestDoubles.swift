@@ -139,6 +139,10 @@ class RecordingCompactTxStreamerService: CompactTxStreamerProvider {
         unimplementedUnary(on: context.eventLoop)
     }
 
+    func getStandardFee(request: ZODLSwiftWalletSDK.Empty, context: StatusOnlyCallContext) -> EventLoopFuture<StandardFee> {
+        unimplementedUnary(on: context.eventLoop)
+    }
+
     private func unimplementedUnary<T>(on eventLoop: EventLoop) -> EventLoopFuture<T> {
         eventLoop.makeFailedFuture(GRPCStatus(code: .unimplemented, message: "Unused in test"))
     }

@@ -29,8 +29,16 @@ enum OutputStatusFilter: Equatable {
 }
 
 struct TransactionsInvolvingAddress: Equatable {
-    /// The address to request transactions and/or UTXOs for.
+    /// The lookup address of the receiver to request transactions and/or UTXOs for: the
+    /// transparent address of a legacy receiver, or, for a post-quantum receiver, the Unified
+    /// Address whose only receiver is that receiver.
     let address: String
+    /// Whether the request is for a post-quantum receiver. Such a request asks for the receiver's
+    /// complete mined history in the range. Only a server that advertises
+    /// `LightWalletdInfo.pqTransparentSupport` may be asked about it; its whole reply is stored with
+    /// `ZcashRustBackendWelding.storePostQuantumHistory(_:)`, and the request is then recorded as
+    /// checked with `ZcashRustBackendWelding.notifyAddressChecked(_:asOf:)`.
+    let isPostQuantum: Bool
     /// Only transactions mined at heights greater than or equal to this height should be
     /// returned.
     let blockRangeStart: UInt32
@@ -89,8 +97,29 @@ enum TransactionDataRequest: Equatable {
     /// request by detecting transactions involving the specified address within the provided block
     /// range; if using `lightwalletd` for access to chain data, this may be performed using the
     /// `GetTaddressTransactions` RPC method. It should then call `ZcashRustBackend.decryptAndStoreTransaction`
-    /// for each transaction so detected.
+    /// for each transaction so detected. A request for a post-quantum receiver is answered
+    /// differently: see `TransactionsInvolvingAddress.isPostQuantum`.
     case transactionsInvolvingAddress(TransactionsInvolvingAddress)
+}
+
+/// What `ZcashRustBackendWelding.completePreUpgradePostQuantumHistory()` did.
+enum PreUpgradePostQuantumHistory: Equatable {
+    /// Every post-quantum history request that started before NU8, if there was any, is recorded
+    /// as checked through the block before NU8, and now starts at NU8.
+    case completed
+    /// NU8's activation height on the wallet's network is unknown, as on a custom network
+    /// registered without one, so nothing was recorded. No post-quantum history request may be
+    /// answered on this network: it could not be recorded as checked.
+    case upgradeHeightUnknown
+}
+
+/// One transaction of a server's reply to a post-quantum history request.
+struct PostQuantumHistoryTransaction: Equatable {
+    /// The transaction's encoding, as the server sent it.
+    let rawTransaction: [UInt8]
+    /// The height at which the transaction was mined, or `nil` when it is in the mempool or the
+    /// height is unknown.
+    let minedHeight: UInt32?
 }
 
 /// Metadata about the status of a transaction obtained by inspecting the chain state.

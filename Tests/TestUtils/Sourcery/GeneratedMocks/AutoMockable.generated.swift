@@ -1420,6 +1420,10 @@ class LightWalletdInfoMock: LightWalletdInfo {
         get { return underlyingZcashdSubversion }
     }
     var underlyingZcashdSubversion: String!
+    var pqTransparentSupport: Bool {
+        get { return underlyingPqTransparentSupport }
+    }
+    var underlyingPqTransparentSupport: Bool!
 
 }
 class LoggerMock: Logger {
@@ -5978,6 +5982,66 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         } else {
             return transactionDataRequestsReturnValue
         }
+    }
+
+    // MARK: - completePreUpgradePostQuantumHistory
+
+    var completePreUpgradePostQuantumHistoryThrowableError: Error?
+    var completePreUpgradePostQuantumHistoryCallsCount = 0
+    var completePreUpgradePostQuantumHistoryCalled: Bool {
+        return completePreUpgradePostQuantumHistoryCallsCount > 0
+    }
+    var completePreUpgradePostQuantumHistoryReturnValue: PreUpgradePostQuantumHistory!
+    var completePreUpgradePostQuantumHistoryClosure: (() async throws -> PreUpgradePostQuantumHistory)?
+
+    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
+        if let error = completePreUpgradePostQuantumHistoryThrowableError {
+            throw error
+        }
+        completePreUpgradePostQuantumHistoryCallsCount += 1
+        if let closure = completePreUpgradePostQuantumHistoryClosure {
+            return try await closure()
+        } else {
+            return completePreUpgradePostQuantumHistoryReturnValue
+        }
+    }
+
+    // MARK: - storePostQuantumHistory
+
+    var storePostQuantumHistoryThrowableError: Error?
+    var storePostQuantumHistoryCallsCount = 0
+    var storePostQuantumHistoryCalled: Bool {
+        return storePostQuantumHistoryCallsCount > 0
+    }
+    var storePostQuantumHistoryReceivedTransactions: [PostQuantumHistoryTransaction]?
+    var storePostQuantumHistoryClosure: (([PostQuantumHistoryTransaction]) async throws -> Void)?
+
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
+        if let error = storePostQuantumHistoryThrowableError {
+            throw error
+        }
+        storePostQuantumHistoryCallsCount += 1
+        storePostQuantumHistoryReceivedTransactions = transactions
+        try await storePostQuantumHistoryClosure!(transactions)
+    }
+
+    // MARK: - notifyAddressChecked
+
+    var notifyAddressCheckedAsOfThrowableError: Error?
+    var notifyAddressCheckedAsOfCallsCount = 0
+    var notifyAddressCheckedAsOfCalled: Bool {
+        return notifyAddressCheckedAsOfCallsCount > 0
+    }
+    var notifyAddressCheckedAsOfReceivedArguments: (request: TransactionsInvolvingAddress, height: BlockHeight)?
+    var notifyAddressCheckedAsOfClosure: ((TransactionsInvolvingAddress, BlockHeight) async throws -> Void)?
+
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws {
+        if let error = notifyAddressCheckedAsOfThrowableError {
+            throw error
+        }
+        notifyAddressCheckedAsOfCallsCount += 1
+        notifyAddressCheckedAsOfReceivedArguments = (request: request, height: height)
+        try await notifyAddressCheckedAsOfClosure!(request, height)
     }
 
     // MARK: - setTransactionStatus

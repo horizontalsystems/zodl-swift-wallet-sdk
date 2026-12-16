@@ -1736,9 +1736,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                     throw ZcashError.rustTransactionDataRequests("Invalid output_status_filter")
                 }
 
+                let ffiReceiverKind = tDataRequestPtr.transactions_involving_address.receiver_kind
+                let isPostQuantum = if ffiReceiverKind == TransparentReceiverKind_Legacy {
+                    false
+                } else if ffiReceiverKind == TransparentReceiverKind_PostQuantum {
+                    true
+                } else {
+                    throw ZcashError.rustTransactionDataRequests("Invalid receiver_kind")
+                }
+
                 tDataRequest = TransactionDataRequest.transactionsInvolvingAddress(
                     TransactionsInvolvingAddress(
                         address: address,
+                        isPostQuantum: isPostQuantum,
                         blockRangeStart: tDataRequestPtr.transactions_involving_address.block_range_start,
                         blockRangeEnd: blockRangeEnd,
                         requestAt: requestAt,
@@ -1754,6 +1764,105 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         }
 
         return transactionDataRequests
+    }
+
+    @DBActor
+    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
+        let result = zcashlc_complete_pre_upgrade_pq_history(
+            dbData.0,
+            dbData.1,
+            networkType.networkId
+        )
+
+        switch result {
+        case PQ_HISTORY_PRE_UPGRADE_COMPLETED:
+            return PreUpgradePostQuantumHistory.completed
+        case PQ_HISTORY_NU8_HEIGHT_UNKNOWN:
+            return PreUpgradePostQuantumHistory.upgradeHeightUnknown
+        default:
+            throw ZcashError.rustCompletePreUpgradePostQuantumHistory(
+                lastErrorReport(fallback: "`completePreUpgradePostQuantumHistory` failed with unknown error").message
+            )
+        }
+    }
+
+    @DBActor
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
+        // The reply crosses the FFI as one buffer of encodings with one entry per transaction, so that
+        // the Rust layer orders and stores it as a whole.
+        var txBytes: [UInt8] = []
+        txBytes.reserveCapacity(transactions.reduce(0) { $0 + $1.rawTransaction.count })
+        var entries: [FfiPqHistoryTransaction] = []
+        entries.reserveCapacity(transactions.count)
+        for transaction in transactions {
+            txBytes.append(contentsOf: transaction.rawTransaction)
+            entries.append(
+                FfiPqHistoryTransaction(
+                    tx_len: UInt(transaction.rawTransaction.count),
+                    mined_height: Int64(transaction.minedHeight ?? 0)
+                )
+            )
+        }
+
+        let success = txBytes.withUnsafeBufferPointer { txBytesPtr in
+            entries.withUnsafeBufferPointer { entriesPtr in
+                zcashlc_store_pq_history(
+                    dbData.0,
+                    dbData.1,
+                    networkType.networkId,
+                    txBytesPtr.baseAddress,
+                    UInt(txBytesPtr.count),
+                    entriesPtr.baseAddress,
+                    UInt(entriesPtr.count)
+                )
+            }
+        }
+
+        guard success else {
+            let report = lastErrorReport(fallback: "`storePostQuantumHistory` failed with unknown error")
+            if report.kind == .pqHistoryTransactionInvalid {
+                throw ZcashError.rustPostQuantumHistoryTransactionInvalid
+            }
+            throw ZcashError.rustStorePostQuantumHistory(report.message)
+        }
+    }
+
+    @DBActor
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws {
+        guard let asOfHeight = UInt32(exactly: height) else {
+            throw ZcashError.rustNotifyAddressChecked("`notifyAddressChecked` was given a height out of range")
+        }
+        let blockRangeEnd = request.blockRangeEnd.map { Int64($0) } ?? -1
+        // `transactionDataRequests()` reads whole seconds, so this gives back the value it read.
+        let requestAt = request.requestAt.map { Int64($0.timeIntervalSince1970) } ?? -1
+        let txStatusFilter = switch request.txStatusFilter {
+        case .mined: TransactionStatusFilter_Mined
+        case .mempool: TransactionStatusFilter_Mempool
+        case .all: TransactionStatusFilter_All
+        }
+        let outputStatusFilter = switch request.outputStatusFilter {
+        case .unspent: OutputStatusFilter_Unspent
+        case .all: OutputStatusFilter_All
+        }
+
+        let success = zcashlc_notify_address_checked(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            [CChar](request.address.utf8CString),
+            request.blockRangeStart,
+            blockRangeEnd,
+            requestAt,
+            txStatusFilter,
+            outputStatusFilter,
+            asOfHeight
+        )
+
+        guard success else {
+            throw ZcashError.rustNotifyAddressChecked(
+                lastErrorReport(fallback: "`notifyAddressChecked` failed with unknown error").message
+            )
+        }
     }
 
     @DBActor

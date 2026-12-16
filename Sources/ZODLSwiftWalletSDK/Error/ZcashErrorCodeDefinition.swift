@@ -958,6 +958,23 @@ enum ZcashErrorDefinition {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     // sourcery: code="ZRUST0202"
     case rustCreateToAddressQuantumSafeSeedRequired
+    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    // sourcery: code="ZRUST0203"
+    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
+    /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    // sourcery: code="ZRUST0204"
+    case rustNotifyAddressChecked(_ rustError: String)
+    /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    // sourcery: code="ZRUST0205"
+    case rustStorePostQuantumHistory(_ rustError: String)
+    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, so the reply is malformed.
+    /// Nothing of the reply was stored.
+    /// Raised by ZcashRustBackend.storePostQuantumHistory.
+    // sourcery: code="ZRUST0206"
+    case rustPostQuantumHistoryTransactionInvalid
 
     // MARK: - Account DAO
 
@@ -1264,6 +1281,10 @@ enum ZcashErrorDefinition {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     // sourcery: code="ZCBPEO0025"
     case compactBlockProcessorServerBlockHeightOutOfRange
+    /// The server's reply to a post-quantum history request holds more transactions than one request can. Only a broken or
+    /// malicious server sends that. Nothing of the reply was stored.
+    // sourcery: code="ZCBPEO0026"
+    case compactBlockProcessorPostQuantumHistoryReplyTooLarge
 
     // MARK: - SDKSynchronizer
 

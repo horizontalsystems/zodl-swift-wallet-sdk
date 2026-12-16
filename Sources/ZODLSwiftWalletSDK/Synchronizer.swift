@@ -370,8 +370,8 @@ public protocol Synchronizer: AnyObject {
     /// stored and records it as issued. Once one is issued, every call returns that same address, whether or not it has
     /// been paid: this call never issues a second one. It needs no seed, because it reads the receivers from the wallet
     /// and cannot derive them. Like any transparent address, its balance and the payments to it are public on the
-    /// blockchain. The wallet does not yet detect payments to this address: they do not appear in balances or history
-    /// and cannot be spent until a later SDK version.
+    /// blockchain. The sync finds payments to this address only from a light wallet server that supports post-quantum
+    /// transparent addresses, and not over Tor yet; until then they do not appear in balances or history.
     ///
     /// Throws:
     /// - `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum

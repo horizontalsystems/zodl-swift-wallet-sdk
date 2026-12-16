@@ -8,6 +8,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_transaction_data_requests` returns the history requests of the wallet's post-quantum receivers,
+  which it left out before. The `TransactionsInvolvingAddress` variant of `FfiTransactionDataRequest` gains a
+  `receiver_kind` field, a `TransparentReceiverKind` (`TransparentReceiverKind_Legacy` or
+  `TransparentReceiverKind_PostQuantum`), after `address`. This changes the layout: code that reads the
+  request must be rebuilt against the new header. `address` is the receiver's lookup address: a transparent
+  address, as before, for a legacy receiver, and for a post-quantum receiver a unified address whose only
+  receiver is that receiver. Ask only a server whose `LightdInfo.pqTransparentSupport` is true about a
+  post-quantum request, store its whole reply with `zcashlc_store_pq_history`, and then call
+  `zcashlc_notify_address_checked`; a caller that cannot do that skips the request.
 - `zcashlc_create_proposed_transactions` takes two trailing arguments after `size_bound`:
   `seed: *const u8` and `seed_len: usize`, the seed the spending key's account was derived from, which
   signs the proposal's post-quantum transparent inputs. Null means no seed. The seed is checked against
@@ -86,6 +95,26 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_complete_pre_upgrade_pq_history(db_data, db_data_len, network_id)` records the history of the
+  wallet's post-quantum receivers before NU8 as checked, with no server call: every post-quantum
+  `TransactionsInvolvingAddress` request that starts before NU8 then starts at NU8. It returns
+  `PQ_HISTORY_PRE_UPGRADE_COMPLETED` (0), `PQ_HISTORY_NU8_HEIGHT_UNKNOWN` (1) on a custom network registered
+  without an NU8 height, where it records nothing and the caller must skip every post-quantum request, or
+  `PQ_HISTORY_PRE_UPGRADE_FAILED` (-1) with the last error set.
+- `zcashlc_store_pq_history(db_data, db_data_len, network_id, tx_bytes, tx_bytes_len, txs, txs_len)` stores a
+  server's whole reply to a post-quantum request, each transaction as `zcashlc_decrypt_and_store_transaction`
+  stores one, ordered by mined height, unmined last, and within a block each transaction after those of the
+  reply whose outputs it spends. `tx_bytes` holds the encodings one after the other; `txs` holds an
+  `FfiPqHistoryTransaction` (`tx_len`, `mined_height`, zero or less for none) for each. Every transaction is
+  parsed before any is stored. It records nothing as checked. It returns false with the last error set: the
+  new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a transaction cannot be parsed, and nothing
+  was stored; `Unclassified` when the lengths do not add up or storing fails.
+- `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
+  block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
+  `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`
+  returned, was checked through `as_of_height`, which must be `block_range_end - 1`. It returns false with
+  the last error set, `Unclassified`, for any other height, an address that is not the request's lookup
+  address, or a wallet that cannot be written.
 - `zcashlc_quote_quantum_safe_move(db_data, db_data_len, network_id, account_uuid_bytes, sources,
   confirmations_policy)` returns the fee, in zatoshis, of moving the account's funds to its
   post-quantum receiver at external index 0, or `-1` with the last error set. It writes nothing.
@@ -142,9 +171,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
   for the network. When the wallet has issued none for the account, the call issues one from the receivers
   `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address, whether
-  or not it has been paid: the call never issues a second one. It needs no seed. The wallet does not yet detect
-  payments to this address: they do not appear in balances or history and cannot be spent until a later SDK
-  version. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
+  or not it has been paid: the call never issues a second one. It needs no seed. The wallet finds payments to
+  this address through the post-quantum history requests of `zcashlc_transaction_data_requests`, once the
+  caller answers them. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
   and then issues nothing. It never creates a wallet database. Its
   error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
   no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the

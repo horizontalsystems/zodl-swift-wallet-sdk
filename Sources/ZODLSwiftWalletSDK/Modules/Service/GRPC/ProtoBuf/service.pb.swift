@@ -33,6 +33,12 @@ enum PoolType: SwiftProtobuf.Enum, Swift.CaseIterable {
   case sapling // = 2
   case orchard // = 3
   case ironwood // = 4
+
+  /// Selects `CompactTx.pqVin` and `CompactTx.pqVout` only.
+  /// If `LightdInfo.pqCompactSupport` is false, `GetBlockRange` and `GetMempoolTx`
+  /// MUST return `UNIMPLEMENTED` when the request includes `PQ_TRANSPARENT`.
+  /// Clients MUST check `pqCompactSupport`.
+  case pqTransparent // = 5
   case UNRECOGNIZED(Int)
 
   init() {
@@ -46,6 +52,7 @@ enum PoolType: SwiftProtobuf.Enum, Swift.CaseIterable {
     case 2: self = .sapling
     case 3: self = .orchard
     case 4: self = .ironwood
+    case 5: self = .pqTransparent
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -57,6 +64,7 @@ enum PoolType: SwiftProtobuf.Enum, Swift.CaseIterable {
     case .sapling: return 2
     case .orchard: return 3
     case .ironwood: return 4
+    case .pqTransparent: return 5
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -68,6 +76,7 @@ enum PoolType: SwiftProtobuf.Enum, Swift.CaseIterable {
     .sapling,
     .orchard,
     .ironwood,
+    .pqTransparent,
   ]
 
 }
@@ -135,9 +144,8 @@ struct BlockID: Sendable {
 /// behavior of returning only data relevant to the shielded (Sapling, Orchard,
 /// and Ironwood) pools; otherwise, the server should prune `CompactBlock`s
 /// returned to include only data relevant to the requested pool types. Clients MUST
-/// verify that the version of the server they are connected to are capable
-/// of returning pruned and/or transparent data before setting `poolTypes`
-/// to a non-empty value.
+/// verify server support before setting `poolTypes`, and MUST check
+/// `LightdInfo.pqCompactSupport` before naming `PQ_TRANSPARENT`.
 struct BlockRange: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -389,6 +397,18 @@ struct LightdInfo: @unchecked Sendable {
     set {_uniqueStorage()._lightwalletProtocolVersion = newValue}
   }
 
+  /// true if address RPCs accept PQ lookup addresses and set `GetAddressUtxosReply.pq`
+  var pqTransparentSupport: Bool {
+    get {_storage._pqTransparentSupport}
+    set {_uniqueStorage()._pqTransparentSupport = newValue}
+  }
+
+  /// true if compact RPCs populate `CompactTx.pqVin` and `CompactTx.pqVout`
+  var pqCompactSupport: Bool {
+    get {_storage._pqCompactSupport}
+    set {_uniqueStorage()._pqCompactSupport = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -408,7 +428,7 @@ struct TransparentAddressBlockFilter: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// t-address
+  /// legacy t-address or PQ tu-address (see `Address` for lookup rules)
   var address: String = String()
 
   /// start, end heights only
@@ -460,11 +480,43 @@ struct PingResponse: Sendable {
   init() {}
 }
 
+/// StandardFee is the reply to the GetStandardFee rpc: the ZIP 317
+/// marginal fee, in zatoshis per logical action, that wallets should
+/// pay for a transaction to be mined in the next block, as reported by
+/// the backend's `getstandardfee` RPC.
+struct StandardFee: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// standard fee in zatoshis per logical action
+  var feeZat: UInt64 = 0
+
+  /// backend fee-estimator version, 0 = static ZIP 317 marginal fee
+  var estimatorVersion: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Transparent address string: a legacy t-address or, when
+/// `LightdInfo.pqTransparentSupport` is true, a PQ lookup address.
+///
+/// A PQ lookup address is a ZIP 316 Revision 2 Unified Address (`tu`, `tutest`,
+/// or `turegtest`, max 256 chars) whose only receiver is one `0x04` receiver
+/// (33 bytes: scheme || commitment). Valid metadata items may also be present.
+/// The lookup-address rules in the draft light client PQ ZIP
+/// (https://github.com/zcash/zips/pull/1530) reject payment addresses with
+/// other receivers, including Orchard. Expiry metadata is ignored; replies
+/// return the lowercase, metadata-free string. Servers with
+/// `pqTransparentSupport == false` return `UNIMPLEMENTED` for valid PQ addresses.
 struct Address: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// legacy t-address or PQ lookup address
   var address: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -477,6 +529,7 @@ struct AddressList: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// legacy t-addresses or PQ lookup addresses
   var addresses: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -591,6 +644,26 @@ struct SubtreeRoot: Sendable {
   init() {}
 }
 
+/// Metadata for a v7 PQ transparent output (ZIP 273).
+struct PqOutputData: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Output format byte (0 for ZIP 273 format 0).
+  var format: UInt32 = 0
+
+  /// Signature scheme byte (1 for Bonsai).
+  var scheme: UInt32 = 0
+
+  /// Script body commitment bytes (32 bytes for format 0).
+  var commitment: Data = Data()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// Results are sorted by height, which makes it easy to issue another
 /// request that picks up from where the previous left off.
 struct GetAddressUtxosArg: Sendable {
@@ -598,6 +671,7 @@ struct GetAddressUtxosArg: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// legacy t-addresses or PQ lookup addresses (see `Address`)
   var addresses: [String] = []
 
   var startHeight: UInt64 = 0
@@ -615,21 +689,38 @@ struct GetAddressUtxosReply: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// t-address, or canonical PQ lookup address
   var address: String = String()
 
   var txid: Data = Data()
 
+  /// shared transparent outpoint index (0..n-1 legacy, n + j PQ)
   var index: Int32 = 0
 
+  /// legacy `scriptPubKey`; empty for PQ outputs
   var script: Data = Data()
 
   var valueZat: Int64 = 0
 
   var height: UInt64 = 0
 
+  /// Present for every PQ coin and absent for every legacy coin. Clients MUST
+  /// test message presence, not `pq.format != 0`: format 0 is valid and proto3
+  /// omits zero-valued scalar fields.
+  var pq: PqOutputData {
+    get {_pq ?? PqOutputData()}
+    set {_pq = newValue}
+  }
+  /// Returns true if `pq` has been explicitly set.
+  var hasPq: Bool {self._pq != nil}
+  /// Clears the value of `pq`. Subsequent reads from it will return its default value.
+  mutating func clearPq() {self._pq = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _pq: PqOutputData? = nil
 }
 
 struct GetAddressUtxosReplyList: Sendable {
@@ -649,7 +740,7 @@ struct GetAddressUtxosReplyList: Sendable {
 fileprivate let _protobuf_package = "cash.z.wallet.sdk.rpc"
 
 extension PoolType: SwiftProtobuf._ProtoNameProviding {
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0POOL_TYPE_INVALID\0\u{1}TRANSPARENT\0\u{1}SAPLING\0\u{1}ORCHARD\0\u{1}IRONWOOD\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0POOL_TYPE_INVALID\0\u{1}TRANSPARENT\0\u{1}SAPLING\0\u{1}ORCHARD\0\u{1}IRONWOOD\0\u{1}PQ_TRANSPARENT\0")
 }
 
 extension ShieldedProtocol: SwiftProtobuf._ProtoNameProviding {
@@ -889,7 +980,7 @@ extension Empty: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase
 
 extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".LightdInfo"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}vendor\0\u{1}taddrSupport\0\u{1}chainName\0\u{1}saplingActivationHeight\0\u{1}consensusBranchId\0\u{1}blockHeight\0\u{1}gitCommit\0\u{1}branch\0\u{1}buildDate\0\u{1}buildUser\0\u{1}estimatedHeight\0\u{1}zcashdBuild\0\u{1}zcashdSubversion\0\u{1}donationAddress\0\u{1}upgradeName\0\u{1}upgradeHeight\0\u{1}lightwalletProtocolVersion\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}vendor\0\u{1}taddrSupport\0\u{1}chainName\0\u{1}saplingActivationHeight\0\u{1}consensusBranchId\0\u{1}blockHeight\0\u{1}gitCommit\0\u{1}branch\0\u{1}buildDate\0\u{1}buildUser\0\u{1}estimatedHeight\0\u{1}zcashdBuild\0\u{1}zcashdSubversion\0\u{1}donationAddress\0\u{1}upgradeName\0\u{1}upgradeHeight\0\u{1}lightwalletProtocolVersion\0\u{1}pqTransparentSupport\0\u{1}pqCompactSupport\0")
 
   fileprivate class _StorageClass {
     var _version: String = String()
@@ -910,6 +1001,8 @@ extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
     var _upgradeName: String = String()
     var _upgradeHeight: UInt64 = 0
     var _lightwalletProtocolVersion: String = String()
+    var _pqTransparentSupport: Bool = false
+    var _pqCompactSupport: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -938,6 +1031,8 @@ extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
       _upgradeName = source._upgradeName
       _upgradeHeight = source._upgradeHeight
       _lightwalletProtocolVersion = source._lightwalletProtocolVersion
+      _pqTransparentSupport = source._pqTransparentSupport
+      _pqCompactSupport = source._pqCompactSupport
     }
   }
 
@@ -974,6 +1069,8 @@ extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
         case 16: try { try decoder.decodeSingularStringField(value: &_storage._upgradeName) }()
         case 17: try { try decoder.decodeSingularUInt64Field(value: &_storage._upgradeHeight) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._lightwalletProtocolVersion) }()
+        case 19: try { try decoder.decodeSingularBoolField(value: &_storage._pqTransparentSupport) }()
+        case 20: try { try decoder.decodeSingularBoolField(value: &_storage._pqCompactSupport) }()
         default: break
         }
       }
@@ -1036,6 +1133,12 @@ extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
       if !_storage._lightwalletProtocolVersion.isEmpty {
         try visitor.visitSingularStringField(value: _storage._lightwalletProtocolVersion, fieldNumber: 18)
       }
+      if _storage._pqTransparentSupport != false {
+        try visitor.visitSingularBoolField(value: _storage._pqTransparentSupport, fieldNumber: 19)
+      }
+      if _storage._pqCompactSupport != false {
+        try visitor.visitSingularBoolField(value: _storage._pqCompactSupport, fieldNumber: 20)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1063,6 +1166,8 @@ extension LightdInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
         if _storage._upgradeName != rhs_storage._upgradeName {return false}
         if _storage._upgradeHeight != rhs_storage._upgradeHeight {return false}
         if _storage._lightwalletProtocolVersion != rhs_storage._lightwalletProtocolVersion {return false}
+        if _storage._pqTransparentSupport != rhs_storage._pqTransparentSupport {return false}
+        if _storage._pqCompactSupport != rhs_storage._pqCompactSupport {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1171,6 +1276,41 @@ extension PingResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementat
   static func ==(lhs: PingResponse, rhs: PingResponse) -> Bool {
     if lhs.entry != rhs.entry {return false}
     if lhs.exit != rhs.exit {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension StandardFee: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".StandardFee"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}feeZat\0\u{1}estimatorVersion\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.feeZat) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.estimatorVersion) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.feeZat != 0 {
+      try visitor.visitSingularUInt64Field(value: self.feeZat, fieldNumber: 1)
+    }
+    if self.estimatorVersion != 0 {
+      try visitor.visitSingularUInt32Field(value: self.estimatorVersion, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: StandardFee, rhs: StandardFee) -> Bool {
+    if lhs.feeZat != rhs.feeZat {return false}
+    if lhs.estimatorVersion != rhs.estimatorVersion {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1441,6 +1581,46 @@ extension SubtreeRoot: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementati
   }
 }
 
+extension PqOutputData: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".PqOutputData"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}format\0\u{1}scheme\0\u{1}commitment\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.format) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.scheme) }()
+      case 3: try { try decoder.decodeSingularBytesField(value: &self.commitment) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.format != 0 {
+      try visitor.visitSingularUInt32Field(value: self.format, fieldNumber: 1)
+    }
+    if self.scheme != 0 {
+      try visitor.visitSingularUInt32Field(value: self.scheme, fieldNumber: 2)
+    }
+    if !self.commitment.isEmpty {
+      try visitor.visitSingularBytesField(value: self.commitment, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: PqOutputData, rhs: PqOutputData) -> Bool {
+    if lhs.format != rhs.format {return false}
+    if lhs.scheme != rhs.scheme {return false}
+    if lhs.commitment != rhs.commitment {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 extension GetAddressUtxosArg: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetAddressUtxosArg"
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}addresses\0\u{1}startHeight\0\u{1}maxEntries\0")
@@ -1483,7 +1663,7 @@ extension GetAddressUtxosArg: SwiftProtobuf.Message, SwiftProtobuf._MessageImple
 
 extension GetAddressUtxosReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetAddressUtxosReply"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}txid\0\u{1}index\0\u{1}script\0\u{1}valueZat\0\u{1}height\0\u{1}address\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}txid\0\u{1}index\0\u{1}script\0\u{1}valueZat\0\u{1}height\0\u{1}address\0\u{1}pq\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1497,12 +1677,17 @@ extension GetAddressUtxosReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.valueZat) }()
       case 5: try { try decoder.decodeSingularUInt64Field(value: &self.height) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.address) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._pq) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.txid.isEmpty {
       try visitor.visitSingularBytesField(value: self.txid, fieldNumber: 1)
     }
@@ -1521,6 +1706,9 @@ extension GetAddressUtxosReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if !self.address.isEmpty {
       try visitor.visitSingularStringField(value: self.address, fieldNumber: 6)
     }
+    try { if let v = self._pq {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1531,6 +1719,7 @@ extension GetAddressUtxosReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if lhs.script != rhs.script {return false}
     if lhs.valueZat != rhs.valueZat {return false}
     if lhs.height != rhs.height {return false}
+    if lhs._pq != rhs._pq {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

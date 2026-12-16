@@ -228,10 +228,21 @@ pub(crate) fn add_seed_account(
     network_id: u32,
     seed: &secrecy::SecretVec<u8>,
 ) -> zcash_client_sqlite::AccountUuid {
+    // The birthday is the block after the tree state's.
+    add_seed_account_born_after(path, network_id, seed, SYNTHETIC_SNAPSHOT_HEIGHT)
+}
+
+/// [`add_seed_account`], with the account's birthday at the block after `prior_height`.
+pub(crate) fn add_seed_account_born_after(
+    path: &str,
+    network_id: u32,
+    seed: &secrecy::SecretVec<u8>,
+    prior_height: u64,
+) -> zcash_client_sqlite::AccountUuid {
     let network = crate::parse_network(network_id).expect("network");
     let mut db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
     let treestate = zcash_client_backend::proto::service::TreeState::decode(
-        synthetic_tree_state(SYNTHETIC_SNAPSHOT_HEIGHT).as_slice(),
+        synthetic_tree_state(prior_height).as_slice(),
     )
     .expect("tree state");
     let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");

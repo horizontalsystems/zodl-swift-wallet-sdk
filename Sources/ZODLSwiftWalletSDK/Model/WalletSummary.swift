@@ -52,8 +52,9 @@ public struct AccountBalance: Equatable {
     /// holds for the account.
     ///
     /// The SDK cannot spend these coins yet, so all of their value is `valuePendingSpendability` and the
-    /// other fields are zero. Until this SDK detects payments to post-quantum receivers, the value stays
-    /// zero in practice. The coins are not part of `unshielded`. A post-quantum coin worth no more than
+    /// other fields are zero. The sync finds post-quantum coins only from a light wallet server that supports
+    /// post-quantum transparent addresses, and not over Tor yet; coins it has not found are not in the value.
+    /// The coins are not part of `unshielded`. A post-quantum coin worth no more than
     /// the ZIP 317 marginal fee (5,000 zatoshis today) is not counted here, and is counted in
     /// `unshielded` when the coins it is grouped with together exceed that fee, until librustzcash
     /// reports post-quantum balances itself. Neither shielding nor any proposal spends them. A Quantum Safe

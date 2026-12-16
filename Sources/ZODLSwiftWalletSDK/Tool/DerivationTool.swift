@@ -200,7 +200,8 @@ extension DerivationTool: KeyValidation {
     ///   zatoshis.
     /// - A Keystone or Ledger account cannot pay it yet: `createPCZTFromProposal` throws
     ///   `ZcashError.rustCreatePCZTFromProposal`.
-    /// - The recipient's wallet cannot see or spend the funds until upstream post-quantum wallet support lands.
+    /// - The recipient's wallet finds the funds only through a light wallet server that supports post-quantum
+    ///   transparent addresses.
     @_spi(QuantumSafe)
     public func isPostQuantumTransparentAddress(_ recipient: Recipient) -> Bool {
         switch recipient {

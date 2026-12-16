@@ -8,13 +8,25 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
+- The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
+  for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. It asks
+  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0), and only
+  without Tor for now: over Tor the SDK cannot read that support yet. With any other server, or on a custom
+  network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
+  supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
+  asking about a transparent address does. The sync logs and does not throw the five new errors of this
+  work: `ZcashError.rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked`
+  (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
+  (`ZRUST0206`, a reply with a transaction that cannot be parsed) and
+  `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply of more than 12,100
+  transactions). None of the reply is stored after either of the last two.
 - `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`
   the app pays and tells whether paying it goes to a post-quantum transparent output: a unified recipient
   of the tool's network with a post-quantum P2SH receiver and no Orchard or Sapling one. A transparent,
   Sapling or TEX recipient is never post-quantum. It reads no wallet and does not say whether
   NU8 is active. Such a payment needs NU8 and cannot carry a memo, and its amount must be at least 57
-  zatoshis. A Keystone or Ledger account cannot pay it yet, and the recipient's wallet cannot see or
-  spend the funds until upstream post-quantum wallet support lands.
+  zatoshis. A Keystone or Ledger account cannot pay it yet. The recipient's wallet finds the funds only through
+  a light wallet server that supports post-quantum transparent addresses.
 - `ZcashError.customNetworkActivationOrder` (`ZINIT0007`) is the error of a custom network whose
   activation heights go backwards, an upgrade's height below an earlier upgrade's. The Rust core
   refuses such a network. `SDKSynchronizer.prepare` and `SlipstreamSynchronizer.prepare` throw it,
@@ -78,8 +90,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     post-quantum transparent balance, from the same snapshot as the other pools: the value of the
     post-quantum coins the wallet holds for the account, split into spendable and pending values as
     librustzcash reports them. A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
-    zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. Until this SDK detects payments
-    to post-quantum receivers, the value stays zero in practice. Shielding never spends it, and it is not
+    zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
+    only from a light wallet server that supports post-quantum transparent addresses, and not over Tor yet;
+    coins it has not found are not in the value. Shielding never spends it, and it is not
     part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
@@ -96,8 +109,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one
     is issued, every call returns that same address, whether or not it has been paid: the call never issues a
     second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
-    on the blockchain. The wallet does not yet detect payments to this address: they do not appear in balances
-    or history and cannot be spent until a later SDK version. It throws
+    on the blockchain. The sync finds payments to this address only from a light wallet server that supports
+    post-quantum transparent addresses, and not over Tor yet; until then they do not appear in balances or
+    history. It throws
     `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
     receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`, then try again;
     `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as

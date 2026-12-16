@@ -141,6 +141,7 @@ mod pczt_txid;
 #[cfg(test)]
 mod pczt_validation_tests;
 mod pool_selection;
+mod pq_history;
 mod pq_recipient;
 mod quantum_safe;
 mod retained_marks;
@@ -853,8 +854,9 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 /// account, it issues one now, from the receivers `zcashlc_provision_pq_receivers` stored, and
 /// records it as issued at the wallet's chain tip. Once one is issued, every call returns that same
 /// address, whether or not it has been paid: this call never issues a second one. No seed is needed:
-/// the receivers are read from the wallet. The wallet does not yet detect payments to this address:
-/// they do not appear in balances or history and cannot be spent until a later SDK version.
+/// the receivers are read from the wallet. The wallet finds payments to this address through the
+/// post-quantum history requests of [`zcashlc_transaction_data_requests`], once the caller answers
+/// them from a server that supports post-quantum transparent addresses.
 ///
 /// Returns null on failure, with the error report's kind set to:
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
@@ -4714,16 +4716,10 @@ where
         .map_err(|e| anyhow!("Error setting the trust status of txid {}: {}", txid, e))
 }
 
-/// The encoded address a lightwalletd request names for `receiver`, or `None` for a receiver that
-/// has no legacy transparent address (a post-quantum receiver).
-pub(crate) fn legacy_request_address(
-    receiver: &TransparentReceiver,
-    network: &impl Parameters,
-) -> Option<String> {
-    receiver.legacy().map(|address| address.encode(network))
-}
-
 /// Returns a list of transaction data requests that the network client should satisfy.
+///
+/// A `TransactionsInvolvingAddress` request names the lookup address of its receiver and the kind
+/// of receiver it is: see [`ffi::TransparentReceiverKind`].
 ///
 /// # Safety
 ///
@@ -4749,19 +4745,20 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
             db_data
                 .transaction_data_requests()?
                 .into_iter()
-                .filter_map(|req| match req {
+                .map(|req| match req {
                     TransactionDataRequest::GetStatus(txid) => {
-                        Some(ffi::TransactionDataRequest::GetStatus(txid.into()))
+                        Ok(ffi::TransactionDataRequest::GetStatus(txid.into()))
                     }
                     TransactionDataRequest::Enhancement(txid) => {
-                        Some(ffi::TransactionDataRequest::Enhancement(txid.into()))
+                        Ok(ffi::TransactionDataRequest::Enhancement(txid.into()))
                     }
                     TransactionDataRequest::TransactionsInvolvingAddress(v) => {
-                        // The wallet only requests legacy receivers: a post-quantum receiver
-                        // has no address a lightwalletd server could be asked about.
-                        let address = legacy_request_address(&v.address(), &network)?;
-                        Some(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
-                            address: CString::new(address).unwrap().into_raw(),
+                        // A server is asked about every receiver by its lookup address, which for
+                        // a post-quantum receiver is a Unified Address holding only that receiver.
+                        let address = CString::new(v.lookup_address(&network).encode())?;
+                        Ok(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
+                            address: address.into_raw(),
+                            receiver_kind: ffi::TransparentReceiverKind::of(&v.address()),
                             block_range_start: v.block_range_start().into(),
                             block_range_end: v
                                 .block_range_end()
@@ -4782,10 +4779,223 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
                         })
                     }
                 })
-                .collect(),
+                .collect::<anyhow::Result<Vec<_>>>()?,
         ))
     });
     unwrap_exc_or_null(res)
+}
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: every post-quantum history request that
+/// starts before NU8, if there was any, is recorded as checked through the block before NU8.
+pub const PQ_HISTORY_PRE_UPGRADE_COMPLETED: i32 = 0;
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: NU8's height on the network is unknown,
+/// as on a custom network registered without one, so nothing is recorded. The caller must not ask
+/// a server for post-quantum history on this network either, nor record any of it as checked: it
+/// skips every post-quantum history request.
+pub const PQ_HISTORY_NU8_HEIGHT_UNKNOWN: i32 = 1;
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: the call failed, and the last error is
+/// set.
+pub const PQ_HISTORY_PRE_UPGRADE_FAILED: i32 = -1;
+
+/// Records the history of the wallet's post-quantum receivers before NU8 as checked, with no
+/// server call.
+///
+/// librustzcash asks for a post-quantum receiver's history from the account's birthday on, one
+/// range of blocks at a time. No post-quantum transparent output can exist before NU8,
+/// so for every `TransactionsInvolvingAddress` request of a post-quantum receiver that starts
+/// before NU8, this records the receiver's history as checked through the block before NU8, in one
+/// step: the request rebuilt to end right after that block (same receiver, start, request time and
+/// filters) is passed to `notify_address_checked` with that block's height. The request time is
+/// ignored, as no server is asked. Afterwards the wallet's next request for such a receiver starts
+/// at NU8. Requests that start at or after NU8, and every legacy request, are left alone.
+///
+/// Returns:
+/// - [`PQ_HISTORY_PRE_UPGRADE_COMPLETED`] when every such request is recorded, or there is none;
+/// - [`PQ_HISTORY_NU8_HEIGHT_UNKNOWN`] when NU8's height on the network is unknown, which happens
+///   on a custom network registered through [`zcashlc_set_custom_network`] without an NU8 height.
+///   Nothing is recorded: recording history as checked is permanent, and the chain may activate
+///   NU8 at a height the SDK is not told. The caller skips every post-quantum history request;
+/// - [`PQ_HISTORY_PRE_UPGRADE_FAILED`] on error, with the last error set.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_complete_pre_upgrade_pq_history(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+) -> i32 {
+    // UPSTREAM(lrz): the wallet issues post-quantum history requests from the birthday even before NU8 activation; it should start them at NU8, and this local completion then goes away.
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        match pq_history::complete_pre_upgrade_history(
+            &mut db_data,
+            pq_history::Nu8Height::of(&network),
+        )? {
+            pq_history::PreUpgradeHistory::Completed => Ok(PQ_HISTORY_PRE_UPGRADE_COMPLETED),
+            pq_history::PreUpgradeHistory::Nu8HeightUnknown => Ok(PQ_HISTORY_NU8_HEIGHT_UNKNOWN),
+        }
+    });
+    unwrap_exc_or(res, PQ_HISTORY_PRE_UPGRADE_FAILED)
+}
+
+/// Records that the caller checked the transactions involving the receiver of a
+/// `TransactionsInvolvingAddress` request through `as_of_height`, the last height of the request's
+/// range.
+///
+/// The request is rebuilt from the fields `zcashlc_transaction_data_requests` returned for it:
+/// `address`, `block_range_start`, `block_range_end` and `request_at` (both `-1` when absent),
+/// `tx_status_filter` and `output_status_filter`. `address` must be the request's lookup address
+/// exactly as returned.
+///
+/// For a post-quantum receiver, call it only after the server's whole reply to the request is
+/// stored with [`zcashlc_store_pq_history`], even when the reply was empty, with `as_of_height`
+/// the request's `block_range_end - 1`. Never call it after a request the server cannot serve, a
+/// partial or failed reply, or a failed store.
+///
+/// Returns `true` on success. Returns `false`, with the last error set, when the fields are not
+/// those of a request (an address that is not a lookup address, an end or a request time out of
+/// range), or when the wallet refuses the notification, as it does for an `as_of_height` other
+/// than the last height of the request's range, or fails to record it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `address` must be non-null and must point to a null-terminated UTF-8 string.
+/// - The memory referenced by `address` must not be mutated for the duration of the function call.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the wallet, then the fields of the request it names
+pub unsafe extern "C" fn zcashlc_notify_address_checked(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    address: *const c_char,
+    block_range_start: u32,
+    block_range_end: i64,
+    request_at: i64,
+    tx_status_filter: ffi::TransactionStatusFilter,
+    output_status_filter: ffi::OutputStatusFilter,
+    as_of_height: u32,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let address = unsafe { CStr::from_ptr(address) }.to_str()?;
+        let fields = pq_history::RequestFields::from_ffi(
+            block_range_start,
+            block_range_end,
+            request_at,
+            tx_status_filter.into_rust(),
+            output_status_filter.into_rust(),
+        )?;
+        let as_of_height = BlockHeight::from_u32(as_of_height);
+        let request = pq_history::address_request(&network, address, fields)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        db_data.notify_address_checked(request, as_of_height)?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Stores the server's reply to a post-quantum history request, each transaction the way
+/// [`zcashlc_decrypt_and_store_transaction`] stores one, in the order librustzcash requires for
+/// post-quantum history: increasing mined height, transactions with no mined height last, and
+/// within one block each transaction after the transactions of the reply whose outputs it spends.
+/// The server chooses the order of its reply, and ordering it takes O(n log n) time for its `n`
+/// transactions and their inputs, whatever that order.
+///
+/// The reply is passed as one buffer, `tx_bytes`, holding the encodings of its transactions one
+/// after the other, and `txs`, one entry per transaction in the same order, giving the length of
+/// its encoding and its mined height. Every transaction is parsed before any is stored, so a reply
+/// with a transaction that cannot be parsed stores nothing. An empty reply stores nothing and
+/// succeeds.
+///
+/// Nothing is recorded as checked: on success, call [`zcashlc_notify_address_checked`] for the
+/// request. The caller bounds the reply before calling this.
+///
+/// Returns `true` on success. Returns `false` on error, with the last error set; the error report's
+/// kind is:
+/// - [`ErrorKind::PqHistoryTransactionInvalid`](error_report::ErrorKind::PqHistoryTransactionInvalid)
+///   when a transaction of the reply cannot be parsed. Nothing was stored.
+/// - `Unclassified` when the lengths in `txs` do not add up to `tx_bytes_len`, a mined height is
+///   above the largest block height, or storing a transaction fails. In the last case the
+///   transactions stored before it stay stored, which does no harm.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `tx_bytes` must be valid for reads for `tx_bytes_len` bytes, and it must have an alignment of
+///   `1`; it may be null when `tx_bytes_len` is zero.
+/// - `txs` must be valid for reads for `txs_len` values of [`ffi::PqHistoryTransaction`], and it
+///   must be properly aligned; it may be null when `txs_len` is zero.
+/// - The memory referenced by `tx_bytes` and `txs` must not be mutated for the duration of the
+///   function call.
+/// - The total sizes `tx_bytes_len` and `txs_len * mem::size_of::<PqHistoryTransaction>()` must be
+///   no larger than `isize::MAX`. See the safety documentation of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_store_pq_history(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    tx_bytes: *const u8,
+    tx_bytes_len: usize,
+    txs: *const ffi::PqHistoryTransaction,
+    txs_len: usize,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let tx_bytes: &[u8] = if tx_bytes_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(tx_bytes, tx_bytes_len) }
+        };
+        let txs: &[ffi::PqHistoryTransaction] = if txs_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(txs, txs_len) }
+        };
+        let txs = txs
+            .iter()
+            .map(|tx| {
+                Ok((
+                    tx.tx_len,
+                    pq_history::mined_height_from_ffi(tx.mined_height)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, pq_history::ReplyError>>()
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+
+        // Parsed in full before the wallet is opened, so that a malformed reply touches nothing.
+        let reply = pq_history::read_reply(tx_bytes, &txs)
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+        if reply.is_empty() {
+            return Ok(true);
+        }
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        pq_history::store_history(&network, &mut db_data, reply)?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
 }
 
 /// Detects notes with corrupt witnesses, and adds the block ranges corresponding to the corrupt

@@ -6,7 +6,11 @@ use std::ptr;
 use anyhow::{Context, anyhow};
 use bytes::Bytes;
 use transparent::address::TransparentAddress;
-use zcash_client_backend::{address::UnifiedAddress, data_api, encoding::AddressCodec as _};
+use zcash_client_backend::{
+    address::{TransparentReceiver, UnifiedAddress},
+    data_api,
+    encoding::AddressCodec as _,
+};
 use zcash_client_sqlite::AccountUuid;
 use zcash_protocol::{consensus::Parameters, value::ZatBalance};
 use zip32::DiversifierIndex;
@@ -1112,6 +1116,7 @@ pub enum TransactionStatus {
 ///
 /// cbindgen:prefix-with-name
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionStatusFilter {
     /// Only mined transactions should be returned.
     Mined,
@@ -1129,6 +1134,14 @@ impl TransactionStatusFilter {
             data_api::TransactionStatusFilter::All => Self::All,
         }
     }
+
+    pub(crate) fn into_rust(self) -> data_api::TransactionStatusFilter {
+        match self {
+            Self::Mined => data_api::TransactionStatusFilter::Mined,
+            Self::Mempool => data_api::TransactionStatusFilter::Mempool,
+            Self::All => data_api::TransactionStatusFilter::All,
+        }
+    }
 }
 
 /// A type used to filter transactions to be returned in response to a [`TransactionDataRequest`],
@@ -1136,6 +1149,7 @@ impl TransactionStatusFilter {
 ///
 /// cbindgen:prefix-with-name
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputStatusFilter {
     /// Only transactions that have currently-unspent transparent outputs should be returned.
     Unspent,
@@ -1151,6 +1165,55 @@ impl OutputStatusFilter {
             data_api::OutputStatusFilter::All => Self::All,
         }
     }
+
+    pub(crate) fn into_rust(self) -> data_api::OutputStatusFilter {
+        match self {
+            Self::Unspent => data_api::OutputStatusFilter::Unspent,
+            Self::All => data_api::OutputStatusFilter::All,
+        }
+    }
+}
+
+/// The kind of transparent receiver a [`TransactionDataRequest::TransactionsInvolvingAddress`]
+/// request asks about.
+///
+/// cbindgen:prefix-with-name
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransparentReceiverKind {
+    /// A P2PKH or P2SH receiver. The request names its transparent address, and the caller
+    /// answers it as it always has.
+    Legacy,
+    /// A post-quantum P2SH receiver. The request names its lookup address, a Unified Address
+    /// whose only receiver is that receiver. Only a server that advertises
+    /// `LightdInfo.pqTransparentSupport` may be asked about it, the reply is stored with
+    /// `zcashlc_store_pq_history`, and the request is then recorded as checked with
+    /// `zcashlc_notify_address_checked`.
+    PostQuantum,
+}
+
+impl TransparentReceiverKind {
+    pub(crate) fn of(receiver: &TransparentReceiver) -> Self {
+        match receiver {
+            TransparentReceiver::Legacy(_) => Self::Legacy,
+            TransparentReceiver::PqP2sh(_) => Self::PostQuantum,
+        }
+    }
+}
+
+/// One transaction of the reply to a post-quantum history request, as passed to
+/// `zcashlc_store_pq_history`.
+///
+/// The encodings of the reply's transactions sit one after the other in one buffer; this entry
+/// gives the length of one of them and where the transaction was mined.
+#[repr(C)]
+pub struct PqHistoryTransaction {
+    /// The length in bytes of the transaction's encoding.
+    pub(crate) tx_len: usize,
+    /// The height at which the transaction was mined. Following the conventions of
+    /// `zcashlc_decrypt_and_store_transaction`, zero or a negative value means that the mined
+    /// height is unknown: the transaction is in the mempool, or was mined in a fork of the chain.
+    pub(crate) mined_height: i64,
 }
 
 /// A request for transaction data enhancement, spentness check, or discovery
@@ -1195,10 +1258,18 @@ pub enum TransactionDataRequest {
     /// [`GetTaddressTxids`] RPC method. It should then call [`wallet::decrypt_and_store_transaction`]
     /// for each transaction so detected.
     ///
+    /// A request for a post-quantum receiver ([`TransparentReceiverKind::PostQuantum`]) asks for
+    /// the receiver's complete mined history in the range, and is answered differently: see
+    /// [`TransparentReceiverKind::PostQuantum`].
+    ///
     /// [`GetTaddressTxids`]: crate::proto::service::compact_tx_streamer_client::CompactTxStreamerClient::get_taddress_txids
     TransactionsInvolvingAddress {
-        /// The address to request transactions and/or UTXOs for.
+        /// The lookup address of the receiver to request transactions and/or UTXOs for: the
+        /// transparent address of a legacy receiver, or the Unified Address whose only receiver is
+        /// a post-quantum receiver.
         address: *mut c_char,
+        /// The kind of receiver `address` names.
+        receiver_kind: TransparentReceiverKind,
         /// Only transactions mined at heights greater than or equal to this height should be
         /// returned.
         block_range_start: u32,
@@ -1252,6 +1323,16 @@ impl TransactionDataRequests {
     pub fn ptr_from_vec(v: Vec<TransactionDataRequest>) -> *mut Self {
         let (ptr, len) = ptr_from_vec(v);
         Box::into_raw(Box::new(TransactionDataRequests { ptr, len }))
+    }
+
+    /// The requests.
+    ///
+    /// # Safety
+    ///
+    /// `self` must have been built by [`TransactionDataRequests::ptr_from_vec`] and not freed.
+    #[cfg(test)]
+    pub(crate) unsafe fn as_slice(&self) -> &[TransactionDataRequest] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
 

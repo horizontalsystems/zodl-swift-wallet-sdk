@@ -118,6 +118,11 @@ internal protocol CompactTxStreamerClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Empty, LightdInfo>
 
+  func getStandardFee(
+    _ request: Empty,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Empty, StandardFee>
+
   func ping(
     _ request: Duration,
     callOptions: CallOptions?
@@ -150,7 +155,10 @@ extension CompactTxStreamerClientProtocol {
   /// Return the compact block corresponding to the given block identifier.
   ///
   /// The returned `CompactBlock` includes transaction data for all value
-  /// pools, including transparent inputs (`vin`) and outputs (`vout`). This
+  /// pools, including transparent inputs (`vin`) and outputs (`vout`).
+  /// It includes post-quantum transparent inputs (`pqVin`) and outputs
+  /// (`pqVout`) when `LightdInfo.pqCompactSupport` is true. Clients MUST
+  /// check that flag before treating empty PQ fields as complete. This
   /// differs from `GetBlockRange`, which supports filtering by pool type and
   /// defaults to returning only shielded (Sapling, Orchard, and Ironwood)
   /// data. Clients that require only data for specific pools should use
@@ -231,8 +239,8 @@ extension CompactTxStreamerClientProtocol {
   /// (Sapling spend nullifiers, Orchard action nullifiers, and Ironwood action
   /// nullifiers). Transparent transaction data, Sapling outputs, full
   /// Orchard/Ironwood action data, and commitment tree sizes are not included.
-  /// Implementations MUST ignore any
-  /// `PoolType::TRANSPARENT` member of the `poolTypes` field of the request.
+  /// Implementations MUST ignore `PoolType::TRANSPARENT` and
+  /// `PoolType::PQ_TRANSPARENT`, even when `pqCompactSupport` is false.
   ///
   /// Note: this method is deprecated; use `GetBlockRange` with the
   /// appropriate `poolTypes` instead.
@@ -292,7 +300,12 @@ extension CompactTxStreamerClientProtocol {
     )
   }
 
-  /// Return RawTransactions that match the given transparent address filter.
+  /// Return RawTransactions that match the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   ///
   /// Note: This function is misnamed, it returns complete `RawTransaction` values, not TxIds.
   /// NOTE: this method is deprecated, please use GetTaddressTransactions instead.
@@ -316,8 +329,12 @@ extension CompactTxStreamerClientProtocol {
     )
   }
 
-  /// Return the transactions corresponding to the given t-address within the given block range.
-  /// Mempool transactions are not included in the results.
+  /// Return mined transactions for the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetTaddressTransactions.
@@ -338,7 +355,7 @@ extension CompactTxStreamerClientProtocol {
     )
   }
 
-  /// Unary call to GetTaddressBalance
+  /// Return the total balance of the given transparent or PQ lookup addresses (see `Address`).
   ///
   /// - Parameters:
   ///   - request: Request to send to GetTaddressBalance.
@@ -489,7 +506,7 @@ extension CompactTxStreamerClientProtocol {
     )
   }
 
-  /// Unary call to GetAddressUtxos
+  /// Return unspent outputs of the given transparent or PQ lookup addresses (see `Address`).
   ///
   /// - Parameters:
   ///   - request: Request to send to GetAddressUtxos.
@@ -543,6 +560,28 @@ extension CompactTxStreamerClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeGetLightdInfoInterceptors() ?? []
+    )
+  }
+
+  /// Return the standard fee (the ZIP 317 marginal fee, in zatoshis per
+  /// logical action) that the backend recommends wallets pay for a
+  /// transaction to be mined in the next block. Requires a backend that
+  /// implements the `getstandardfee` RPC. Backends that lack it return
+  /// Unimplemented.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to GetStandardFee.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func getStandardFee(
+    _ request: Empty,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Empty, StandardFee> {
+    return self.makeUnaryCall(
+      path: CompactTxStreamerClientMetadata.Methods.getStandardFee.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetStandardFeeInterceptors() ?? []
     )
   }
 
@@ -720,6 +759,11 @@ internal protocol CompactTxStreamerAsyncClientProtocol: GRPCClient {
     _ request: Empty,
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Empty, LightdInfo>
+
+  func makeGetStandardFeeCall(
+    _ request: Empty,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Empty, StandardFee>
 
   func makePingCall(
     _ request: Duration,
@@ -960,6 +1004,18 @@ extension CompactTxStreamerAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeGetLightdInfoInterceptors() ?? []
+    )
+  }
+
+  internal func makeGetStandardFeeCall(
+    _ request: Empty,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Empty, StandardFee> {
+    return self.makeAsyncUnaryCall(
+      path: CompactTxStreamerClientMetadata.Methods.getStandardFee.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetStandardFeeInterceptors() ?? []
     )
   }
 
@@ -1218,6 +1274,18 @@ extension CompactTxStreamerAsyncClientProtocol {
     )
   }
 
+  internal func getStandardFee(
+    _ request: Empty,
+    callOptions: CallOptions? = nil
+  ) async throws -> StandardFee {
+    return try await self.performAsyncUnaryCall(
+      path: CompactTxStreamerClientMetadata.Methods.getStandardFee.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetStandardFeeInterceptors() ?? []
+    )
+  }
+
   internal func ping(
     _ request: Duration,
     callOptions: CallOptions? = nil
@@ -1307,6 +1375,9 @@ internal protocol CompactTxStreamerClientInterceptorFactoryProtocol: Sendable {
   /// - Returns: Interceptors to use when invoking 'getLightdInfo'.
   func makeGetLightdInfoInterceptors() -> [ClientInterceptor<Empty, LightdInfo>]
 
+  /// - Returns: Interceptors to use when invoking 'getStandardFee'.
+  func makeGetStandardFeeInterceptors() -> [ClientInterceptor<Empty, StandardFee>]
+
   /// - Returns: Interceptors to use when invoking 'ping'.
   func makePingInterceptors() -> [ClientInterceptor<Duration, PingResponse>]
 }
@@ -1335,6 +1406,7 @@ internal enum CompactTxStreamerClientMetadata {
       CompactTxStreamerClientMetadata.Methods.getAddressUtxos,
       CompactTxStreamerClientMetadata.Methods.getAddressUtxosStream,
       CompactTxStreamerClientMetadata.Methods.getLightdInfo,
+      CompactTxStreamerClientMetadata.Methods.getStandardFee,
       CompactTxStreamerClientMetadata.Methods.ping,
     ]
   )
@@ -1454,6 +1526,12 @@ internal enum CompactTxStreamerClientMetadata {
       type: GRPCCallType.unary
     )
 
+    internal static let getStandardFee = GRPCMethodDescriptor(
+      name: "GetStandardFee",
+      path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetStandardFee",
+      type: GRPCCallType.unary
+    )
+
     internal static let ping = GRPCMethodDescriptor(
       name: "Ping",
       path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/Ping",
@@ -1472,7 +1550,10 @@ internal protocol CompactTxStreamerProvider: CallHandlerProvider {
   /// Return the compact block corresponding to the given block identifier.
   ///
   /// The returned `CompactBlock` includes transaction data for all value
-  /// pools, including transparent inputs (`vin`) and outputs (`vout`). This
+  /// pools, including transparent inputs (`vin`) and outputs (`vout`).
+  /// It includes post-quantum transparent inputs (`pqVin`) and outputs
+  /// (`pqVout`) when `LightdInfo.pqCompactSupport` is true. Clients MUST
+  /// check that flag before treating empty PQ fields as complete. This
   /// differs from `GetBlockRange`, which supports filtering by pool type and
   /// defaults to returning only shielded (Sapling, Orchard, and Ironwood)
   /// data. Clients that require only data for specific pools should use
@@ -1505,8 +1586,8 @@ internal protocol CompactTxStreamerProvider: CallHandlerProvider {
   /// (Sapling spend nullifiers, Orchard action nullifiers, and Ironwood action
   /// nullifiers). Transparent transaction data, Sapling outputs, full
   /// Orchard/Ironwood action data, and commitment tree sizes are not included.
-  /// Implementations MUST ignore any
-  /// `PoolType::TRANSPARENT` member of the `poolTypes` field of the request.
+  /// Implementations MUST ignore `PoolType::TRANSPARENT` and
+  /// `PoolType::PQ_TRANSPARENT`, even when `pqCompactSupport` is false.
   ///
   /// Note: this method is deprecated; use `GetBlockRange` with the
   /// appropriate `poolTypes` instead.
@@ -1518,16 +1599,26 @@ internal protocol CompactTxStreamerProvider: CallHandlerProvider {
   /// Submit the given transaction to the Zcash network
   func sendTransaction(request: RawTransaction, context: StatusOnlyCallContext) -> EventLoopFuture<SendResponse>
 
-  /// Return RawTransactions that match the given transparent address filter.
+  /// Return RawTransactions that match the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   ///
   /// Note: This function is misnamed, it returns complete `RawTransaction` values, not TxIds.
   /// NOTE: this method is deprecated, please use GetTaddressTransactions instead.
   func getTaddressTxids(request: TransparentAddressBlockFilter, context: StreamingResponseCallContext<RawTransaction>) -> EventLoopFuture<GRPCStatus>
 
-  /// Return the transactions corresponding to the given t-address within the given block range.
-  /// Mempool transactions are not included in the results.
+  /// Return mined transactions for the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   func getTaddressTransactions(request: TransparentAddressBlockFilter, context: StreamingResponseCallContext<RawTransaction>) -> EventLoopFuture<GRPCStatus>
 
+  /// Return the total balance of the given transparent or PQ lookup addresses (see `Address`).
   func getTaddressBalance(request: AddressList, context: StatusOnlyCallContext) -> EventLoopFuture<Balance>
 
   func getTaddressBalanceStream(context: UnaryResponseCallContext<Balance>) -> EventLoopFuture<(StreamEvent<Address>) -> Void>
@@ -1562,12 +1653,20 @@ internal protocol CompactTxStreamerProvider: CallHandlerProvider {
   /// for the specified shielded protocol (Sapling, Orchard, or Ironwood).
   func getSubtreeRoots(request: GetSubtreeRootsArg, context: StreamingResponseCallContext<SubtreeRoot>) -> EventLoopFuture<GRPCStatus>
 
+  /// Return unspent outputs of the given transparent or PQ lookup addresses (see `Address`).
   func getAddressUtxos(request: GetAddressUtxosArg, context: StatusOnlyCallContext) -> EventLoopFuture<GetAddressUtxosReplyList>
 
   func getAddressUtxosStream(request: GetAddressUtxosArg, context: StreamingResponseCallContext<GetAddressUtxosReply>) -> EventLoopFuture<GRPCStatus>
 
   /// Return information about this lightwalletd instance and the blockchain
   func getLightdInfo(request: Empty, context: StatusOnlyCallContext) -> EventLoopFuture<LightdInfo>
+
+  /// Return the standard fee (the ZIP 317 marginal fee, in zatoshis per
+  /// logical action) that the backend recommends wallets pay for a
+  /// transaction to be mined in the next block. Requires a backend that
+  /// implements the `getstandardfee` RPC. Backends that lack it return
+  /// Unimplemented.
+  func getStandardFee(request: Empty, context: StatusOnlyCallContext) -> EventLoopFuture<StandardFee>
 
   /// Testing-only, requires lightwalletd --ping-very-insecure (do not enable in production)
   func ping(request: Duration, context: StatusOnlyCallContext) -> EventLoopFuture<PingResponse>
@@ -1756,6 +1855,15 @@ extension CompactTxStreamerProvider {
         userFunction: self.getLightdInfo(request:context:)
       )
 
+    case "GetStandardFee":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Empty>(),
+        responseSerializer: ProtobufSerializer<StandardFee>(),
+        interceptors: self.interceptors?.makeGetStandardFeeInterceptors() ?? [],
+        userFunction: self.getStandardFee(request:context:)
+      )
+
     case "Ping":
       return UnaryServerHandler(
         context: context,
@@ -1786,7 +1894,10 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
   /// Return the compact block corresponding to the given block identifier.
   ///
   /// The returned `CompactBlock` includes transaction data for all value
-  /// pools, including transparent inputs (`vin`) and outputs (`vout`). This
+  /// pools, including transparent inputs (`vin`) and outputs (`vout`).
+  /// It includes post-quantum transparent inputs (`pqVin`) and outputs
+  /// (`pqVout`) when `LightdInfo.pqCompactSupport` is true. Clients MUST
+  /// check that flag before treating empty PQ fields as complete. This
   /// differs from `GetBlockRange`, which supports filtering by pool type and
   /// defaults to returning only shielded (Sapling, Orchard, and Ironwood)
   /// data. Clients that require only data for specific pools should use
@@ -1829,8 +1940,8 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
   /// (Sapling spend nullifiers, Orchard action nullifiers, and Ironwood action
   /// nullifiers). Transparent transaction data, Sapling outputs, full
   /// Orchard/Ironwood action data, and commitment tree sizes are not included.
-  /// Implementations MUST ignore any
-  /// `PoolType::TRANSPARENT` member of the `poolTypes` field of the request.
+  /// Implementations MUST ignore `PoolType::TRANSPARENT` and
+  /// `PoolType::PQ_TRANSPARENT`, even when `pqCompactSupport` is false.
   ///
   /// Note: this method is deprecated; use `GetBlockRange` with the
   /// appropriate `poolTypes` instead.
@@ -1852,7 +1963,12 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
     context: GRPCAsyncServerCallContext
   ) async throws -> SendResponse
 
-  /// Return RawTransactions that match the given transparent address filter.
+  /// Return RawTransactions that match the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   ///
   /// Note: This function is misnamed, it returns complete `RawTransaction` values, not TxIds.
   /// NOTE: this method is deprecated, please use GetTaddressTransactions instead.
@@ -1862,14 +1978,19 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
     context: GRPCAsyncServerCallContext
   ) async throws
 
-  /// Return the transactions corresponding to the given t-address within the given block range.
-  /// Mempool transactions are not included in the results.
+  /// Return mined transactions for the given legacy t-address or PQ tu-address (see `Address`).
+  /// For a PQ lookup address, include every mined transaction in the requested
+  /// range that creates an output to the receiver or spends an output created
+  /// to it, even when the creating transaction predates the requested range.
+  /// Return each matching transaction once. A server that cannot return the
+  /// complete result MUST fail rather than return a partial history.
   func getTaddressTransactions(
     request: TransparentAddressBlockFilter,
     responseStream: GRPCAsyncResponseStreamWriter<RawTransaction>,
     context: GRPCAsyncServerCallContext
   ) async throws
 
+  /// Return the total balance of the given transparent or PQ lookup addresses (see `Address`).
   func getTaddressBalance(
     request: AddressList,
     context: GRPCAsyncServerCallContext
@@ -1928,6 +2049,7 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
     context: GRPCAsyncServerCallContext
   ) async throws
 
+  /// Return unspent outputs of the given transparent or PQ lookup addresses (see `Address`).
   func getAddressUtxos(
     request: GetAddressUtxosArg,
     context: GRPCAsyncServerCallContext
@@ -1944,6 +2066,16 @@ internal protocol CompactTxStreamerAsyncProvider: CallHandlerProvider, Sendable 
     request: Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> LightdInfo
+
+  /// Return the standard fee (the ZIP 317 marginal fee, in zatoshis per
+  /// logical action) that the backend recommends wallets pay for a
+  /// transaction to be mined in the next block. Requires a backend that
+  /// implements the `getstandardfee` RPC. Backends that lack it return
+  /// Unimplemented.
+  func getStandardFee(
+    request: Empty,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> StandardFee
 
   /// Testing-only, requires lightwalletd --ping-very-insecure (do not enable in production)
   func ping(
@@ -2142,6 +2274,15 @@ extension CompactTxStreamerAsyncProvider {
         wrapping: { try await self.getLightdInfo(request: $0, context: $1) }
       )
 
+    case "GetStandardFee":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Empty>(),
+        responseSerializer: ProtobufSerializer<StandardFee>(),
+        interceptors: self.interceptors?.makeGetStandardFeeInterceptors() ?? [],
+        wrapping: { try await self.getStandardFee(request: $0, context: $1) }
+      )
+
     case "Ping":
       return GRPCAsyncServerHandler(
         context: context,
@@ -2235,6 +2376,10 @@ internal protocol CompactTxStreamerServerInterceptorFactoryProtocol: Sendable {
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeGetLightdInfoInterceptors() -> [ServerInterceptor<Empty, LightdInfo>]
 
+  /// - Returns: Interceptors to use when handling 'getStandardFee'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeGetStandardFeeInterceptors() -> [ServerInterceptor<Empty, StandardFee>]
+
   /// - Returns: Interceptors to use when handling 'ping'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makePingInterceptors() -> [ServerInterceptor<Duration, PingResponse>]
@@ -2264,6 +2409,7 @@ internal enum CompactTxStreamerServerMetadata {
       CompactTxStreamerServerMetadata.Methods.getAddressUtxos,
       CompactTxStreamerServerMetadata.Methods.getAddressUtxosStream,
       CompactTxStreamerServerMetadata.Methods.getLightdInfo,
+      CompactTxStreamerServerMetadata.Methods.getStandardFee,
       CompactTxStreamerServerMetadata.Methods.ping,
     ]
   )
@@ -2380,6 +2526,12 @@ internal enum CompactTxStreamerServerMetadata {
     internal static let getLightdInfo = GRPCMethodDescriptor(
       name: "GetLightdInfo",
       path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetLightdInfo",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getStandardFee = GRPCMethodDescriptor(
+      name: "GetStandardFee",
+      path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetStandardFee",
       type: GRPCCallType.unary
     )
 

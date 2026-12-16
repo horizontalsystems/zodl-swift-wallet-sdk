@@ -901,6 +901,23 @@ public enum ZcashError: Equatable, Error {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     /// ZRUST0202
     case rustCreateToAddressQuantumSafeSeedRequired
+    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    /// ZRUST0203
+    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
+    /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    /// ZRUST0204
+    case rustNotifyAddressChecked(_ rustError: String)
+    /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory
+    /// - `rustError` is the redacted message of the failure from the rust layer.
+    /// ZRUST0205
+    case rustStorePostQuantumHistory(_ rustError: String)
+    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, so the reply is malformed.
+    /// Nothing of the reply was stored.
+    /// Raised by ZcashRustBackend.storePostQuantumHistory.
+    /// ZRUST0206
+    case rustPostQuantumHistoryTransactionInvalid
     /// SQLite query failed when fetching all accounts from the database.
     /// - `sqliteError` is error produced by SQLite library.
     /// ZADAO0001
@@ -1161,6 +1178,10 @@ public enum ZcashError: Equatable, Error {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     /// ZCBPEO0025
     case compactBlockProcessorServerBlockHeightOutOfRange
+    /// The server's reply to a post-quantum history request holds more transactions than one request can. Only a broken or
+    /// malicious server sends that. Nothing of the reply was stored.
+    /// ZCBPEO0026
+    case compactBlockProcessorPostQuantumHistoryReplyTooLarge
     /// The synchronizer is unprepared.
     /// ZSYNCO0001
     case synchronizerNotPrepared
@@ -1606,6 +1627,10 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return "NU8 is not active at the next block, and the move needs a version 7 transaction."
         case .rustQuantumSafeMove: return "Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove"
         case .rustCreateToAddressQuantumSafeSeedRequired: return "The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass."
+        case .rustCompletePreUpgradePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory"
+        case .rustNotifyAddressChecked: return "Error from rust layer when calling ZcashRustBackend.notifyAddressChecked"
+        case .rustStorePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory"
+        case .rustPostQuantumHistoryTransactionInvalid: return "A transaction of the server's reply to a post-quantum history request cannot be parsed, so the reply is malformed."
         case .accountDAOGetAll: return "SQLite query failed when fetching all accounts from the database."
         case .accountDAOGetAllCantDecode: return "Fetched accounts from SQLite but can't decode them."
         case .accountDAOFindBy: return "SQLite query failed when seaching for accounts in the database."
@@ -1689,6 +1714,7 @@ public enum ZcashError: Equatable, Error {
         case .compactBlockProcessorPutIronwoodSubtreeRoots: return "Put Ironwood subtree roots to the DB failed."
         case .compactBlockProcessorServerMissingIronwoodSupport: return "The chain is past the Ironwood (NU6.3) activation but the connected server does not serve Ironwood data, which the wallet needs in order to detect its shielded transactions by scanning."
         case .compactBlockProcessorServerBlockHeightOutOfRange: return "The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that."
+        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return "The server's reply to a post-quantum history request holds more transactions than one request can. Only a broken or"
         case .synchronizerNotPrepared: return "The synchronizer is unprepared."
         case .synchronizerSendMemoToTransparentAddress: return "Memos can't be sent to transparent addresses."
         case .synchronizerShieldFundsInsuficientTransparentFunds: return "There is not enough transparent funds to cover fee for the shielding."
@@ -1998,6 +2024,10 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return .rustQuantumSafeMoveIncompatibleTxVersion
         case .rustQuantumSafeMove: return .rustQuantumSafeMove
         case .rustCreateToAddressQuantumSafeSeedRequired: return .rustCreateToAddressQuantumSafeSeedRequired
+        case .rustCompletePreUpgradePostQuantumHistory: return .rustCompletePreUpgradePostQuantumHistory
+        case .rustNotifyAddressChecked: return .rustNotifyAddressChecked
+        case .rustStorePostQuantumHistory: return .rustStorePostQuantumHistory
+        case .rustPostQuantumHistoryTransactionInvalid: return .rustPostQuantumHistoryTransactionInvalid
         case .accountDAOGetAll: return .accountDAOGetAll
         case .accountDAOGetAllCantDecode: return .accountDAOGetAllCantDecode
         case .accountDAOFindBy: return .accountDAOFindBy
@@ -2081,6 +2111,7 @@ public enum ZcashError: Equatable, Error {
         case .compactBlockProcessorPutIronwoodSubtreeRoots: return .compactBlockProcessorPutIronwoodSubtreeRoots
         case .compactBlockProcessorServerMissingIronwoodSupport: return .compactBlockProcessorServerMissingIronwoodSupport
         case .compactBlockProcessorServerBlockHeightOutOfRange: return .compactBlockProcessorServerBlockHeightOutOfRange
+        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return .compactBlockProcessorPostQuantumHistoryReplyTooLarge
         case .synchronizerNotPrepared: return .synchronizerNotPrepared
         case .synchronizerSendMemoToTransparentAddress: return .synchronizerSendMemoToTransparentAddress
         case .synchronizerShieldFundsInsuficientTransparentFunds: return .synchronizerShieldFundsInsuficientTransparentFunds

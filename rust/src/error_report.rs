@@ -143,6 +143,9 @@ pub enum ErrorKind {
     IncompatibleTxVersion = 36,
     /// The transaction spends a post-quantum transparent coin, and no seed was given to sign it.
     QuantumSafeSeedRequired = 37,
+    /// A transaction of a server's reply to a post-quantum history request cannot be parsed, so
+    /// the reply is malformed. Nothing of it was stored.
+    PqHistoryTransactionInvalid = 38,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.

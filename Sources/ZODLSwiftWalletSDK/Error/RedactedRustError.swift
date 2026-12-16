@@ -72,6 +72,9 @@ public enum RustErrorKind: UInt32, Equatable {
     /// The transaction spends post-quantum coins, which are signed with keys derived from the wallet's seed, and the call passed
     /// no seed.
     case quantumSafeSeedRequired = 37
+    /// A transaction of a server's reply to a post-quantum history request cannot be parsed. Nothing of the reply was
+    /// stored.
+    case pqHistoryTransactionInvalid = 38
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

@@ -111,6 +111,7 @@ final class BlockEnhancerImplTests: XCTestCase {
             .transactionsInvolvingAddress(
                 TransactionsInvolvingAddress(
                     address: "tmExampleTransparentAddress",
+                    isPostQuantum: false,
                     blockRangeStart: 663_000,
                     blockRangeEnd: 664_000,
                     requestAt: nil,

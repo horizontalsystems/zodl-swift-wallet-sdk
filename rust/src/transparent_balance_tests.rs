@@ -266,37 +266,6 @@ fn listing_transparent_receivers_returns_legacy_receivers_only() {
     }
 }
 
-/// A request for a post-quantum receiver names no address; one for a legacy receiver names its
-/// encoding.
-#[test]
-fn a_request_for_a_pq_receiver_names_no_address() {
-    use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
-    use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver};
-    use zcash_protocol::consensus::Parameters as _;
-
-    let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
-    let origin = PqKeyOrigin::zip333(
-        network.network_type(),
-        zip32::AccountId::ZERO,
-        zip32::Scope::External,
-        PqKeyIndex::from_u32(0).expect("a key index"),
-        Scheme::BONSAI,
-        KeyMode::default(),
-    );
-    let public_key = SeedPqSigner::new(secrecy::SecretVec::new(vec![0xA5; 32]))
-        .expect("a ZIP 32 seed")
-        .public_key(&origin)
-        .expect("a derivable key");
-    let pq = TransparentReceiver::from(pq_receiver(&public_key));
-    let legacy = TransparentAddress::PublicKeyHash([7; 20]);
-
-    assert_eq!(crate::legacy_request_address(&pq, &network), None);
-    assert_eq!(
-        crate::legacy_request_address(&TransparentReceiver::from(legacy), &network),
-        Some(legacy.encode(&network)),
-    );
-}
-
 /// A testnet wallet whose account has its post-quantum receivers provisioned, holding one legacy
 /// UTXO of `LEGACY_VALUE` and one post-quantum coin of `PQ_VALUE`, depending on the test.
 struct PqFixture {
