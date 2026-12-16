@@ -373,6 +373,12 @@ fn fallback_policy_leaves_account_without_pq_coins_unchanged() {
 
 // Creating
 
+/// The error kind is part of the FFI contract the Swift layer reads.
+#[test]
+fn the_seed_required_kind_is_37() {
+    assert_eq!(ErrorKind::QuantumSafeSeedRequired as u32, 37);
+}
+
 /// Without the seed, creating a transaction that spends a post-quantum coin fails with its own
 /// kind, and stores nothing.
 #[test]

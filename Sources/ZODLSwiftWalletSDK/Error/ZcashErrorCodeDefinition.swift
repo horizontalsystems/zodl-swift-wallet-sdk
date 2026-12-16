@@ -482,8 +482,8 @@ enum ZcashErrorDefinition {
     // sourcery: code="ZRUST0185"
     case rustProvisionQuantumSafeReceiversDerivationRefused
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
-    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read or
-    ///   receivers that cannot be stored.
+    /// - `rustError` is the redacted message of the failure from the rust layer, such as a wallet that cannot be read,
+    ///   receivers that cannot be stored or a key that cannot be registered.
     // sourcery: code="ZRUST0186"
     case rustProvisionQuantumSafeReceivers(_ rustError: String)
     /// The wallet has no such account when calling ZcashRustBackend.quantumSafeAddress.

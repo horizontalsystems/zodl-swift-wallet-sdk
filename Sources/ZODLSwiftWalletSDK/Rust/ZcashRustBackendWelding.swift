@@ -542,8 +542,10 @@ protocol ZcashRustBackendWelding {
     /// Throws when the wallet has no such account or cannot be read.
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
 
-    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks.
-    /// A second call stores only what is missing, and nothing when nothing is.
+    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks,
+    /// then registers the spending key of every receiver the account has, so that their coins can be spent.
+    /// A second call stores only what is missing, and nothing when nothing is, and registers every key again. A failure to
+    /// register a key leaves the receivers stored, and the next call registers it.
     /// - Parameters:
     ///   - accountUUID: the account to set up.
     ///   - seed: the seed the account was derived from. It is lent to the rust layer for this call only.

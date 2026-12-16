@@ -437,13 +437,16 @@ public protocol Synchronizer: AnyObject {
     ) async throws -> Zatoshi
 
     /// Derives the account's post-quantum receivers from its seed, as ZIP 333 specifies, and stores in the wallet those it
-    /// does not have yet.
+    /// does not have yet, then registers with the wallet the spending key of every receiver the account has.
     ///
     /// Only the holder of the seed can derive these receivers: none can be derived from public data, so the wallet cannot
-    /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. Call this before the first
+    /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. The registered keys are what make
+    /// the post-quantum coins those receivers receive spendable. Call this before the first
     /// `quantumSafeAddress(accountUUID:)`, and again whenever that call throws
-    /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Calling it again is harmless: it stores
-    /// only the receivers the wallet does not have yet, and nothing when it has them all.
+    /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Call it again, too, for an account whose
+    /// receivers an earlier SDK version set up: that version stored the receivers without registering their keys. Calling
+    /// it again is harmless: it stores only the receivers the wallet does not have yet, and nothing when it has them all,
+    /// and registers every key again.
     ///
     /// The seed must be the one the account was derived from: it is checked against the account before anything is derived,
     /// and nothing is stored when it does not match. It is used for the derivation only, and it is never logged or put in
@@ -456,7 +459,10 @@ public protocol Synchronizer: AnyObject {
     /// - `ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when `seed` is not the account's seed;
     /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses the derivation;
     /// - `ZcashError.rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
-    ///   read or the receivers cannot be stored.
+    ///   read, the receivers cannot be stored or a key cannot be registered.
+    ///
+    /// A call that throws before the receivers are stored stores nothing. A call that throws because a key cannot be
+    /// registered leaves the receivers stored; calling it again is safe, and registers the keys.
     ///
     /// - Parameter accountUUID: the account to set up.
     /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receivers and is not kept.
