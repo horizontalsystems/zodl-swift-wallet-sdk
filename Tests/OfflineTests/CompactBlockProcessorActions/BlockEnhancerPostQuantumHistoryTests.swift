@@ -144,11 +144,21 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
     }
 
     private static func minedTransaction(at height: UInt64) -> RawTransaction {
+        minedTransaction(at: height, data: Data([0x07, 0x00, 0x00, 0x80]))
+    }
+
+    /// A transaction mined at `height` whose encoding is `data`. The transactions of a long reply share one `data`, so the
+    /// reply costs the test only the memory the enhancer keeps of it.
+    private static func minedTransaction(at height: UInt64, data: Data) -> RawTransaction {
         var transaction = RawTransaction()
-        transaction.data = Data([0x07, 0x00, 0x00, 0x80])
+        transaction.data = data
         transaction.height = height
         return transaction
     }
+
+    /// How many transactions as long as the largest block a reply holds within the byte budget.
+    private static let longestTransactionsWithinTheBudget =
+        BlockEnhancerImpl.maxPostQuantumHistoryBytes / BlockEnhancerImpl.maxTransactionBytes
 
     private static let oneMinedTransaction: @Sendable (AsyncThrowingStream<RawTransaction, Error>.Continuation) -> Void = { continuation in
         continuation.yield(BlockEnhancerPostQuantumHistoryTests.minedTransaction(at: UInt64(nu8 + 5)))
@@ -233,7 +243,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         let rustBackend = rustBackend(for: wallet)
         let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
         let failing = first
-        let asked = OSAllocatedUnfairLock(initialState: [String]())
+        let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
         service.getTaddressTransactionsModeClosure = { filter, _ in
             asked.withLock { $0.append(filter.address) }
             return AsyncThrowingStream { continuation in
@@ -284,6 +294,65 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
         XCTAssertEqual(wallet.recorded.stored.map(\.count), [BlockEnhancerImpl.maxPostQuantumHistoryTransactions])
+        XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 100)])
+    }
+
+    /// A transaction longer than the largest block fails the request before it is kept: nothing of the reply is stored,
+    /// not even the transaction before it, and nothing is recorded.
+    func testTransactionLongerThanABlockFailsTheRequest() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let oversized = Data(count: BlockEnhancerImpl.maxTransactionBytes + 1)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 6), data: oversized))
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(BlockEnhancerImpl.maxTransactionBytes, 2_000_000)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// A reply whose transactions together pass the byte budget fails the request, although each fits in a block and
+    /// there are far fewer of them than the most one request can hold: nothing of it is stored, and nothing is recorded.
+    func testReplyOverTheByteBudgetIsNeitherStoredNorRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let longest = Data(count: BlockEnhancerImpl.maxTransactionBytes)
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ..< Self.longestTransactionsWithinTheBudget {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5), data: longest))
+            }
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 6)))
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(BlockEnhancerImpl.maxPostQuantumHistoryBytes, 242_000_000)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// A reply of exactly the byte budget, in transactions as long as the largest block, is stored and recorded.
+    func testReplyAtTheByteBudgetIsStoredAndRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 100)
+        let rustBackend = rustBackend(for: wallet)
+        let longest = Data(count: BlockEnhancerImpl.maxTransactionBytes)
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ..< Self.longestTransactionsWithinTheBudget {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5), data: longest))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(Self.longestTransactionsWithinTheBudget, 121)
+        XCTAssertEqual(wallet.recorded.stored.map(\.count), [Self.longestTransactionsWithinTheBudget])
         XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 100)])
     }
 

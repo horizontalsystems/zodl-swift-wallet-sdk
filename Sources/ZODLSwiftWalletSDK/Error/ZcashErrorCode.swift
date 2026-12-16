@@ -465,7 +465,7 @@ public enum ZcashErrorCode: String {
     case rustNotifyAddressChecked = "ZRUST0204"
     /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory
     case rustStorePostQuantumHistory = "ZRUST0205"
-    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, so the reply is malformed.
+    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, or is longer than the
     case rustPostQuantumHistoryTransactionInvalid = "ZRUST0206"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
@@ -633,8 +633,10 @@ public enum ZcashErrorCode: String {
     case compactBlockProcessorServerMissingIronwoodSupport = "ZCBPEO0024"
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     case compactBlockProcessorServerBlockHeightOutOfRange = "ZCBPEO0025"
-    /// The server's reply to a post-quantum history request holds more transactions than one request can. Only a broken or
+    /// The server's reply to a post-quantum history request holds more transactions, or more bytes of them, than one
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge = "ZCBPEO0026"
+    /// The server's reply to a post-quantum history request holds a transaction longer than the largest block, which no
+    case compactBlockProcessorPostQuantumHistoryTransactionTooLarge = "ZCBPEO0027"
     /// The synchronizer is unprepared.
     case synchronizerNotPrepared = "ZSYNCO0001"
     /// Memos can't be sent to transparent addresses.

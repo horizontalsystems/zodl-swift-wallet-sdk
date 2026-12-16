@@ -62,6 +62,19 @@ struct BlockEnhancerImpl {
     /// fails the request, and nothing of it is stored.
     static let maxPostQuantumHistoryTransactions = 12_100
 
+    /// The longest transaction the consensus rules allow, in bytes. A transaction must fit in a block, and a block holds at
+    /// most 2,000,000 bytes: `MAX_BLOCK_SIZE` in § 7.6 of the Zcash protocol specification, which librustzcash names
+    /// `zcash_protocol::constants::MAX_BLOCK_BYTES`. A longer transaction in a reply comes only from a broken or malicious
+    /// server; it fails the request before it is kept.
+    static let maxTransactionBytes = 2_000_000
+
+    /// The most bytes of transactions kept from a server's reply to one post-quantum history request: the whole block space
+    /// of the widest range the wallet asks about at once, 121 blocks of at most `maxTransactionBytes` each. A post-quantum
+    /// history request asks only for mined transactions, so every transaction kept from an honest reply was mined in one of
+    /// those blocks, and no honest reply is longer. Without this budget, `maxPostQuantumHistoryTransactions` transactions of
+    /// the longest kind would be 24.2 GB. A longer reply fails the request, and nothing of it is stored.
+    static let maxPostQuantumHistoryBytes = 242_000_000
+
     /// The most rounds of post-quantum history requests one enhance pass answers. A request the server answers is issued
     /// again for the next range of blocks, so a wallet far behind the chain tip would otherwise answer requests for as
     /// long as it is behind; the next pass picks up where this one stopped.
@@ -378,8 +391,9 @@ extension BlockEnhancerImpl {
         }
     }
 
-    /// Fetches the server's whole reply to `request`, bounded by `maxPostQuantumHistoryTransactions`, stores it, and records
-    /// the request as checked through the last height of its range, the block before `blockRangeEnd`.
+    /// Fetches the server's whole reply to `request`, bounded by `maxPostQuantumHistoryTransactions`, `maxTransactionBytes` and
+    /// `maxPostQuantumHistoryBytes`, stores it, and records the request as checked through the last height of its range, the
+    /// block before `blockRangeEnd`.
     private func answerPostQuantumHistoryRequest(_ request: TransactionsInvolvingAddress, blockRangeEnd: UInt32) async throws {
         var filter = TransparentAddressBlockFilter()
         filter.address = request.address
@@ -390,10 +404,14 @@ extension BlockEnhancerImpl {
 
         var reply: [PostQuantumHistoryTransaction] = []
         var received = 0
+        var keptBytes = 0
         for try await rawTransaction in stream {
             received += 1
             guard received <= Self.maxPostQuantumHistoryTransactions else {
                 throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
+            }
+            guard rawTransaction.data.count <= Self.maxTransactionBytes else {
+                throw ZcashError.compactBlockProcessorPostQuantumHistoryTransactionTooLarge
             }
 
             let minedHeight: UInt32?
@@ -409,6 +427,12 @@ extension BlockEnhancerImpl {
             // Ignore transactions that don't match the status filter.
             if (request.txStatusFilter == .mined && minedHeight == nil) || (request.txStatusFilter == .mempool && minedHeight != nil) {
                 continue
+            }
+
+            // Counted before the transaction is copied, so that what the reply keeps never passes the budget.
+            keptBytes += rawTransaction.data.count
+            guard keptBytes <= Self.maxPostQuantumHistoryBytes else {
+                throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
             }
 
             reply.append(PostQuantumHistoryTransaction(rawTransaction: rawTransaction.data.bytes, minedHeight: minedHeight))

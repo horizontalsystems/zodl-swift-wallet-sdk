@@ -21,7 +21,10 @@ use zcash_client_backend::{
     },
 };
 use zcash_primitives::transaction::{Transaction, TxId};
-use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters};
+use zcash_protocol::{
+    consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters},
+    constants::MAX_BLOCK_BYTES,
+};
 
 use crate::error_report::{ClassifiedError, ErrorKind};
 
@@ -335,12 +338,16 @@ pub(crate) enum ReplyError {
     /// A transaction cannot be parsed.
     #[error("a transaction of the reply cannot be parsed: {0}")]
     InvalidTransaction(std::io::Error),
+    /// A transaction is longer than the largest block, which no valid transaction is.
+    #[error("a transaction of the reply is longer than the largest block")]
+    TransactionTooLarge,
 }
 
 impl ReplyError {
-    /// The error `zcashlc_store_pq_history` reports: a transaction that cannot be parsed as
-    /// [`ErrorKind::PqHistoryTransactionInvalid`], which a server's malformed reply causes, and
-    /// every other failure, which only a caller's mistake causes, unclassified.
+    /// The error `zcashlc_store_pq_history` reports: a transaction that cannot be parsed, or that
+    /// is longer than the largest block, as [`ErrorKind::PqHistoryTransactionInvalid`], which a
+    /// server's malformed reply causes, and every other failure, which only a caller's mistake
+    /// causes, unclassified.
     pub(crate) fn into_ffi_error(self) -> anyhow::Error {
         match self {
             ReplyError::InvalidTransaction(e) => {
@@ -352,6 +359,11 @@ impl ReplyError {
                     "a transaction of the post-quantum history reply cannot be parsed; nothing was stored",
                 ))
             }
+            ReplyError::TransactionTooLarge => anyhow::Error::from(ClassifiedError::new(
+                STORE_CONTEXT,
+                ErrorKind::PqHistoryTransactionInvalid,
+                "a transaction of the post-quantum history reply is longer than the largest block; nothing was stored",
+            )),
             other => anyhow::Error::from(other),
         }
     }
@@ -374,7 +386,9 @@ pub(crate) fn mined_height_from_ffi(mined_height: i64) -> Result<Option<BlockHei
 /// transaction was mined.
 ///
 /// Every transaction is parsed before any is returned, so a reply with one that cannot be parsed
-/// yields none.
+/// yields none. A transaction longer than the largest block is refused before it is parsed: the
+/// consensus rules admit no such transaction, since every transaction must fit in a block. The
+/// caller bounds the reply first; this refusal holds whatever it passes.
 pub(crate) fn read_reply(
     encodings: &[u8],
     transactions: &[(usize, Option<BlockHeight>)],
@@ -382,6 +396,9 @@ pub(crate) fn read_reply(
     let mut rest = encodings;
     let mut reply = Vec::with_capacity(transactions.len());
     for (length, mined_height) in transactions {
+        if *length > MAX_BLOCK_BYTES {
+            return Err(ReplyError::TransactionTooLarge);
+        }
         let (encoding, after) = rest
             .split_at_checked(*length)
             .ok_or(ReplyError::LengthMismatch)?;

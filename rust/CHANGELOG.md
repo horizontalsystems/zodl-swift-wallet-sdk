@@ -107,8 +107,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reply whose outputs it spends. `tx_bytes` holds the encodings one after the other; `txs` holds an
   `FfiPqHistoryTransaction` (`tx_len`, `mined_height`, zero or less for none) for each. Every transaction is
   parsed before any is stored. It records nothing as checked. It returns false with the last error set: the
-  new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a transaction cannot be parsed, and nothing
-  was stored; `Unclassified` when the lengths do not add up or storing fails.
+  new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a transaction cannot be parsed or is longer
+  than the largest block (2,000,000 bytes), and nothing was stored; `Unclassified` when the lengths do not add
+  up or storing fails.
 - `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
   block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
   `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`

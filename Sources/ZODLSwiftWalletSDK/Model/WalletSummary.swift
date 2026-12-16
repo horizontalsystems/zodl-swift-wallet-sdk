@@ -49,15 +49,17 @@ public struct AccountBalance: Equatable {
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
     /// The account's post-quantum transparent balance: the value of the post-quantum coins the wallet
-    /// holds for the account.
+    /// holds for the account, split into spendable and pending values as librustzcash reports them.
     ///
-    /// The SDK cannot spend these coins yet, so all of their value is `valuePendingSpendability` and the
-    /// other fields are zero. The sync finds post-quantum coins only from a light wallet server that supports
+    /// librustzcash does not count a post-quantum coin as spendable yet, so a confirmed coin is in
+    /// `valuePendingSpendability`, not `spendableValue`, even though the SDK spends it. A transfer or a
+    /// payment URI proposal spends these coins after the account's shielded funds, once
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` has registered the keys of the receivers that
+    /// hold them, and creating its transactions takes the wallet's seed. `proposeSendMax` and shielding
+    /// never spend them. The sync finds post-quantum coins only from a light wallet server that supports
     /// post-quantum transparent addresses, and not over Tor yet; coins it has not found are not in the value.
-    /// The coins are not part of `unshielded`. A post-quantum coin worth no more than
-    /// the ZIP 317 marginal fee (5,000 zatoshis today) is not counted here, and is counted in
-    /// `unshielded` when the coins it is grouped with together exceed that fee, until librustzcash
-    /// reports post-quantum balances itself. Neither shielding nor any proposal spends them. A Quantum Safe
+    /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317 marginal
+    /// fee (5,000 zatoshis today) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
     /// the moved value never leaves the account's total. It comes from the same snapshot as the other
@@ -65,10 +67,9 @@ public struct AccountBalance: Equatable {
     /// balance in one shielded pool, post-quantum coins included, and this balance is zero.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
-    /// The account's transparent balance. It leaves out post-quantum transparent funds, which
-    /// `quantumSafeBalance` reports, except that a post-quantum coin worth no more than the ZIP 317
-    /// marginal fee (5,000 zatoshis today) is counted here when the coins it is grouped with together
-    /// exceed that fee, until librustzcash reports post-quantum balances itself.
+    /// The account's transparent balance. It leaves out every post-quantum transparent coin:
+    /// `quantumSafeBalance` reports them, except a coin worth no more than the ZIP 317 marginal fee
+    /// (5,000 zatoshis today), which neither reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.

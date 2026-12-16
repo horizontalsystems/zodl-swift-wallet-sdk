@@ -37,7 +37,7 @@ and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have thirty-two new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have thirty-three new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
 Public API throws four of them:
@@ -63,10 +63,11 @@ Public API throws four of them:
   Create the transactions with the `seed:` overload instead. See
   [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
 
-The sync logs five of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
+The sync logs six of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
 `rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked` (`ZRUST0204`),
-`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`) and
-`compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`).
+`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
+`compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
+`compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`).
 
 Only `@_spi(QuantumSafe)` members throw the other twenty-three:
 

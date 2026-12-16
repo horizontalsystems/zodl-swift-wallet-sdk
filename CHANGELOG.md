@@ -14,12 +14,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without Tor for now: over Tor the SDK cannot read that support yet. With any other server, or on a custom
   network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
-  asking about a transparent address does. The sync logs and does not throw the five new errors of this
+  asking about a transparent address does. The sync logs and does not throw the six new errors of this
   work: `ZcashError.rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked`
   (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
-  (`ZRUST0206`, a reply with a transaction that cannot be parsed) and
+  (`ZRUST0206`, a reply with a transaction that cannot be parsed),
   `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply of more than 12,100
-  transactions). None of the reply is stored after either of the last two.
+  transactions or more than 242,000,000 bytes of them) and
+  `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`, a reply with a transaction
+  longer than the largest block, 2,000,000 bytes). None of the reply is stored after any of the last three.
 - `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`
   the app pays and tells whether paying it goes to a post-quantum transparent output: a unified recipient
   of the tool's network with a post-quantum P2SH receiver and no Orchard or Sapling one. A transparent,

@@ -22,6 +22,7 @@ use zcash_keys::{
 use zcash_primitives::transaction::{Authorized, Transaction, TransactionData, TxId, TxVersion};
 use zcash_protocol::{
     consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters as _},
+    constants::MAX_BLOCK_BYTES,
     value::Zatoshis,
 };
 
@@ -517,6 +518,54 @@ fn a_reply_whose_lengths_do_not_add_up_is_refused() {
         super::read_reply(&payment, &[(length, None)]),
         Ok(reply) if reply.len() == 1
     ));
+}
+
+/// `encoding` followed by zeros, to `length` bytes in all. A transaction is read from the start of
+/// its encoding, so the padded encoding still parses as the same transaction.
+fn padded(encoding: &[u8], length: usize) -> Vec<u8> {
+    let mut padded = encoding.to_vec();
+    padded.resize(length, 0);
+    padded
+}
+
+/// A transaction must fit in a block, so a reply's transaction longer than the largest block is
+/// refused before it is parsed, even one that would parse. One of exactly that length is parsed.
+#[test]
+fn a_transaction_longer_than_a_block_is_refused_before_it_is_parsed() {
+    let (_, payment) = payment(
+        TransparentAddress::PublicKeyHash([1; 20]),
+        1_000,
+        TESTNET_NU8,
+    );
+    let oversized = padded(&payment, MAX_BLOCK_BYTES + 1);
+    let largest = padded(&payment, MAX_BLOCK_BYTES);
+
+    assert!(matches!(
+        super::read_reply(&oversized, &[(oversized.len(), None)]),
+        Err(ReplyError::TransactionTooLarge)
+    ));
+    assert!(matches!(
+        super::read_reply(&largest, &[(largest.len(), None)]),
+        Ok(reply) if reply.len() == 1
+    ));
+}
+
+/// A reply with a transaction longer than the largest block fails as a malformed one does: with
+/// the same kind, and with nothing of it stored, although that transaction would parse.
+#[test]
+fn a_reply_with_a_transaction_longer_than_a_block_stores_nothing() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let (txid, payment) = payment(wallet.legacy_address(), 40_000, TIP + 40);
+    let mined = i64::from(TIP - 10);
+
+    assert!(!wallet.store_history(&[(padded(&payment, MAX_BLOCK_BYTES + 1), mined)]));
+
+    let (kind, _, _, _) = take_report().expect("the failure is recorded");
+    assert_eq!(kind, ErrorKind::PqHistoryTransactionInvalid as u32);
+    assert!(
+        wallet.db().get_transaction(txid).expect("lookup").is_none(),
+        "nothing is stored"
+    );
 }
 
 // Storage order
