@@ -616,6 +616,30 @@ class BroadcasterMock: Broadcaster {
         }
     }
 
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: [CreatedTransaction]!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> [CreatedTransaction])?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> [CreatedTransaction] {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
+        }
+    }
+
     // MARK: - createTransactionFromPCZT
 
     var createTransactionFromPCZTPcztWithProofsPcztWithSigsThrowableError: Error?
@@ -2221,6 +2245,30 @@ class SynchronizerMock: Synchronizer {
             return try await closure(proposal, spendingKey, ovkPolicy, sizeBound)
         } else {
             return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundReturnValue
+        }
+    }
+
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: AsyncThrowingStream<TransactionSubmitResult, Error>!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>)?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
         }
     }
 
@@ -5622,25 +5670,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createProposedTransactions
 
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError: Error?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount = 0
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCalled: Bool {
-        return createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount > 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount > 0
     }
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound)?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue: [Data]!
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound) async throws -> [Data])?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?)?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue: [Data]!
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed?) async throws -> [Data])?
 
-    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound) async throws -> [Data] {
-        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError {
+    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?) async throws -> [Data] {
+        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError {
             throw error
         }
-        createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount += 1
-        createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound)
-        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundClosure {
-            return try await closure(proposal, usk, ovkPolicy, sizeBound)
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, usk, ovkPolicy, sizeBound, seed)
         } else {
-            return createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue
+            return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue
         }
     }
 

@@ -407,6 +407,23 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
         }
     }
 
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.createProposedTransactions(
+                proposal: proposal,
+                spendingKey: spendingKey,
+                ovkPolicy: .sender,
+                sizeBound: sizeBound,
+                seed: seed
+            )
+        }
+    }
+
     public func createPCZTFromProposal(
         accountUUID: AccountUUID,
         proposal: Proposal,

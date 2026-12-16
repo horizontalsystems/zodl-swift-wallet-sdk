@@ -252,6 +252,12 @@ public protocol Synchronizer: AnyObject {
 
     /// Creates a proposal for transferring funds to the given recipient.
     ///
+    /// The proposal spends the account's shielded funds first. When they do not cover the payment, it spends the
+    /// account's Quantum Safe funds for the rest. Creating the transactions of a proposal that spends Quantum Safe
+    /// funds needs the wallet's seed: pass it to `createProposedTransactions(proposal:spendingKey:seed:)`. The seedless
+    /// overloads throw `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) for it. A Quantum Safe coin
+    /// can be spent only after the account's receivers have been provisioned with `provisionQuantumSafeReceivers`.
+    ///
     /// - Parameter accountUUID: the account from which to transfer funds.
     /// - Parameter recipient: the recipient's address.
     /// - Parameter amount: the amount to send in Zatoshi.
@@ -269,7 +275,8 @@ public protocol Synchronizer: AnyObject {
     /// Creates a proposal for transferring funds to the given recipient, held to `sizeBound`.
     ///
     /// `proposeTransfer(accountUUID:recipient:amount:memo:)` is this call with
-    /// ``TransactionSizeBound/consensus``. A proposal that exceeds `sizeBound` throws
+    /// ``TransactionSizeBound/consensus``. Like it, the proposal spends Quantum Safe funds after shielded funds, and
+    /// creating its transactions then needs the seed. A proposal that exceeds `sizeBound` throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), as one too large for a block does.
     /// A conformer that does not override this throws for any bound other than
     /// ``TransactionSizeBound/consensus`` rather than ignore it.
@@ -288,7 +295,8 @@ public protocol Synchronizer: AnyObject {
     /// the recipient actually receives is `proposal.totalSpendValue() - proposal.totalFeeRequired()`.
     ///
     /// The proposal draws on shielded funds only (Sapling, Orchard, Ironwood); transparent balance is never
-    /// selected and must be shielded first — see `proposeShielding`.
+    /// selected and must be shielded first — see `proposeShielding`. It still never spends Quantum Safe funds, so
+    /// creating its transactions never needs a seed.
     ///
     /// When the account has no spendable balance, or its balance cannot cover the fee, this method throws
     /// `ZcashError.rustProposalInsufficientFunds(available:required:)` (`ZRUST0154`), carrying both amounts;
@@ -570,8 +578,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
-    // UPSTREAM(lrz): spend post-quantum transparent coins (COR-3360)
-    // Signing them will need post-quantum keys derived from the seed (ZIP 333), which a `UnifiedSpendingKey` does not carry.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
@@ -598,6 +608,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
@@ -613,6 +627,10 @@ public protocol Synchronizer: AnyObject {
     /// made under, so that a proposal held across a change of bound is checked again. A conformer
     /// that does not override this throws for any bound other than
     /// ``TransactionSizeBound/consensus`` rather than ignore it.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
@@ -620,7 +638,43 @@ public protocol Synchronizer: AnyObject {
         sizeBound: TransactionSizeBound
     ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>
 
+    /// Creates and submits the transactions in the given proposal, as
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)` does, signing the proposal's Quantum Safe
+    /// inputs with keys derived from `seed`.
+    ///
+    /// A proposal made by `proposeTransfer` or `proposefulfillingPaymentURI` spends Quantum Safe funds when the account's
+    /// shielded funds do not cover the payment, and only this overload, `createProposedTransactions(proposal:spendingKey:seed:)`
+    /// and `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` can create its transactions. The seed is
+    /// used for this call only and is never stored, logged or put in an error. A proposal that spends no Quantum Safe funds is
+    /// created as without a seed.
+    ///
+    /// The account's receivers must have been provisioned with `provisionQuantumSafeReceivers(accountUUID:seed:)`,
+    /// again for an account an earlier SDK version provisioned, so that the wallet holds the keys that spend them.
+    ///
+    /// - Parameter proposal: the proposal for which to create transactions.
+    /// - Parameter spendingKey: the `UnifiedSpendingKey` associated with the account for which the proposal was created.
+    /// - Parameter ovkPolicy: the outgoing viewing key policy for the created transactions.
+    /// - Parameter sizeBound: the bound the proposal is checked against. See
+    ///   `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)`.
+    /// - Parameter seed: the seed the spending key's account was derived from. A seed that is not the account's throws
+    ///   `ZcashError.rustCreateToAddress` and stores nothing.
+    ///
+    /// If `prepare()` hasn't already been called since creation of the synchronizer instance
+    /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    ///
+    /// Unlike the overloads above, a conformer must implement this one: it has no default.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>
+
     /// Attempts to propose fulfilling a [ZIP-321](https://zips.z.cash/zip-0321) payment URI by spending from the ZIP 32 account with the given index.
+    ///
+    /// As `proposeTransfer(accountUUID:recipient:amount:memo:)` does, the proposal spends the account's Quantum Safe
+    /// funds after its shielded funds, and creating its transactions then needs the seed.
     ///  - Parameter uri: a valid ZIP-321 payment URI
     ///  - Parameter accountUUID: the account providing spend authority.
     ///
@@ -635,7 +689,8 @@ public protocol Synchronizer: AnyObject {
     /// `sizeBound`.
     ///
     /// `proposefulfillingPaymentURI(_:accountUUID:)` is this call with
-    /// ``TransactionSizeBound/consensus``. A proposal that exceeds `sizeBound` throws
+    /// ``TransactionSizeBound/consensus``. Like it, the proposal spends Quantum Safe funds after shielded funds. A
+    /// proposal that exceeds `sizeBound` throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`). A conformer that does not override
     /// this throws for any bound other than ``TransactionSizeBound/consensus`` rather than ignore it.
     func proposefulfillingPaymentURI(
@@ -2360,6 +2415,29 @@ public extension Synchronizer {
         return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy)
     }
 
+    /// Creates the transactions in the given proposal with ``OvkPolicy/sender`` and ``TransactionSizeBound/consensus``,
+    /// signing the proposal's Quantum Safe inputs with keys derived from `seed`. See
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: .sender, sizeBound: .consensus, seed: seed)
+    }
+
+    /// Creates the transactions in the given proposal with ``TransactionSizeBound/consensus``, signing the proposal's
+    /// Quantum Safe inputs with keys derived from `seed`. See
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: .consensus, seed: seed)
+    }
+
     func createPCZTFromProposal(
         accountUUID: AccountUUID,
         proposal: Proposal,
@@ -2853,6 +2931,16 @@ public extension ClosureSynchronizer {
         createProposedTransactions(proposal: proposal, spendingKey: spendingKey, completion: completion)
     }
 
+    /// Closure counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    ) {
+        createProposedTransactions(proposal: proposal, spendingKey: spendingKey, sizeBound: .consensus, seed: seed, completion: completion)
+    }
+
     func createPCZTFromProposal(
         accountUUID: AccountUUID,
         proposal: Proposal,
@@ -3058,6 +3146,15 @@ public extension CombineSynchronizer {
             return Fail(error: SizeBoundUnsupported(member: "CombineSynchronizer.createProposedTransactions(...sizeBound:)")).eraseToAnyPublisher()
         }
         return createProposedTransactions(proposal: proposal, spendingKey: spendingKey)
+    }
+
+    /// Combine counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> {
+        createProposedTransactions(proposal: proposal, spendingKey: spendingKey, sizeBound: .consensus, seed: seed)
     }
 
     func createPCZTFromProposal(

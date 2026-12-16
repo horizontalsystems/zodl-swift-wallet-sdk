@@ -32,15 +32,15 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain twenty-six cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain twenty-seven cases, listed in the next section,
 and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have twenty-six new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have twenty-seven new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
-Public API throws three of them:
+Public API throws four of them:
 
 - `customNetworkActivationOrder` (`ZINIT0007`): `prepare` of `SDKSynchronizer` and
   `SlipstreamSynchronizer`, and each throwing method of `OrchardMigration` built for that network, throw
@@ -57,6 +57,11 @@ Public API throws three of them:
   A `catch` keyed on `rustGetSingleUseTransparentAddress` no longer sees this failure. It carries no
   payload. Tell the user to wait for earlier deposits to confirm, then try again: a paid address
   frees its place once its payment has 100 confirmations.
+
+- `rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`): `createProposedTransactions(proposal:spendingKey:)`
+  and the other seedless overloads throw it when the proposal spends Quantum Safe funds. It carries no payload.
+  Create the transactions with the `seed:` overload instead. See
+  [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
 
 Only `@_spi(QuantumSafe)` members throw the other twenty-three:
 
@@ -216,9 +221,51 @@ let conditions = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: tru
 let offered = conditions.allHold
 ```
 
+## Sends may spend Quantum Safe funds, and creating them takes the seed
+
+`proposeTransfer(accountUUID:recipient:amount:memo:)`, `proposefulfillingPaymentURI(_:accountUUID:)` and their
+`sizeBound:` variants now fall back to the account's Quantum Safe funds when its shielded funds do not cover the
+payment. `proposeSendMax` still never spends them. A proposal that spends Quantum Safe funds can only be turned
+into transactions with the wallet's seed, which signs those inputs. The seedless overloads of
+`createProposedTransactions` throw the new `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`)
+for such a proposal before anything is stored; a proposal that spends none is created as before.
+
+Three things change:
+
+- `Synchronizer` gains one requirement,
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`, with `seed: WalletSeed`, and the
+  two conveniences `createProposedTransactions(proposal:spendingKey:seed:)` (`.sender`, `.consensus`) and
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` (`.consensus`).
+  `ClosureSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:completion:)`,
+  `CombineSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:)`, each with a
+  convenience without `sizeBound:`. The requirements have no default, so a conformer or test double of
+  `Synchronizer`, `ClosureSynchronizer` or `CombineSynchronizer` stops compiling until it provides them.
+  `Broadcaster` gains the same overload as `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`
+  with a default that throws, so its conformers keep compiling.
+- An app that sends to a recipient, or fulfils a payment URI, passes the seed when it creates the transactions.
+- An account whose Quantum Safe receivers an earlier version provisioned has no registered spending keys, so its
+  Quantum Safe coins cannot be spent until `provisionQuantumSafeReceivers(accountUUID:seed:)` runs again for it.
+
+Before:
+
+```swift
+let proposal = try await synchronizer.proposeTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: nil)
+let results = try await synchronizer.createProposedTransactions(proposal: proposal, spendingKey: key)
+```
+
+After:
+
+```swift
+// Once for an account provisioned by an earlier version, so that its spending keys get registered.
+try await synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+
+let proposal = try await synchronizer.proposeTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: nil)
+let results = try await synchronizer.createProposedTransactions(proposal: proposal, spendingKey: key, seed: seed)
+```
+
 ## `RustErrorKind` gained cases — `gapLimitReached` and the post-quantum receiver and address refusals
 
-`RustErrorKind`, the type of `RedactedRustError.kind`, has thirteen new cases:
+`RustErrorKind`, the type of `RedactedRustError.kind`, has fourteen new cases:
 
 - `gapLimitReached` (24): the account has reached its gap limit of single-use transparent addresses.
   `getSingleUseTransparentAddress(accountUUID:)` throws
@@ -237,6 +284,9 @@ let offered = conditions.allHold
   and `incompatibleTxVersion` (36): `quantumSafeMoveFee(accountUUID:sources:)` or
   `proposeQuantumSafeMove(accountUUID:sources:)` refused the move. They throw `rustQuantumSafeMoveNoReceiver`
   (`ZRUST0194`) to `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`) for them, in that order.
+- `quantumSafeSeedRequired` (37): the transaction spends Quantum Safe funds and the call passed no seed. The
+  seedless `createProposedTransactions` overloads throw `rustCreateToAddressQuantumSafeSeedRequired`
+  (`ZRUST0202`) for it.
 
 The SDK does not hand any of them out in a `RedactedRustError` today. An exhaustive `switch` over
 `RustErrorKind` stops compiling until the new cases are handled. Treat `gapLimitReached` as "wait for

@@ -66,7 +66,7 @@ final class QuantumSafeMoveTests: ZcashTestCase {
                 XCTAssertEqual(error as? ZcashError, .quantumSafeMoveProposalNotSubmittable)
             }
         }
-        XCTAssertEqual(backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 0)
+        XCTAssertEqual(backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 0)
     }
 
     func testTheNotSubmittableErrorHasItsCodeAndMessage() {

@@ -1572,7 +1572,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         proposal: FfiProposal,
         usk: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [Data] {
         let proposalBytes = try proposal.serializedData(partial: false).bytes
 
@@ -1580,27 +1581,39 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // and cannot be rolled back, so cancellation must be checked here, before it starts.
         try Task.checkCancellation()
         try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
-        let txIdsPtr = proposalBytes.withUnsafeBufferPointer { proposalPtr in
-            usk.bytes.withUnsafeBufferPointer { uskPtr in
-                zcashlc_create_proposed_transactions(
-                    dbData.0,
-                    dbData.1,
-                    proposalPtr.baseAddress,
-                    UInt(proposalBytes.count),
-                    uskPtr.baseAddress,
-                    UInt(usk.bytes.count),
-                    spendParamsPath.0,
-                    spendParamsPath.1,
-                    outputParamsPath.0,
-                    outputParamsPath.1,
-                    networkType.networkId,
-                    ovkPolicy.ffiValue,
-                    sizeBound.ffiValue,
-                    // No seed: a proposal that spends post-quantum funds is refused.
-                    nil,
-                    0
-                )
+        let create: (UnsafePointer<UInt8>?, UInt) -> UnsafeMutablePointer<FfiTxIds>? = { seedPtr, seedLen in
+            proposalBytes.withUnsafeBufferPointer { proposalPtr in
+                usk.bytes.withUnsafeBufferPointer { uskPtr in
+                    zcashlc_create_proposed_transactions(
+                        dbData.0,
+                        dbData.1,
+                        proposalPtr.baseAddress,
+                        UInt(proposalBytes.count),
+                        uskPtr.baseAddress,
+                        UInt(usk.bytes.count),
+                        spendParamsPath.0,
+                        spendParamsPath.1,
+                        outputParamsPath.0,
+                        outputParamsPath.1,
+                        networkType.networkId,
+                        ovkPolicy.ffiValue,
+                        sizeBound.ffiValue,
+                        seedPtr,
+                        seedLen
+                    )
+                }
             }
+        }
+
+        // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns. Without a
+        // seed, a proposal that spends post-quantum funds is refused.
+        let txIdsPtr: UnsafeMutablePointer<FfiTxIds>?
+        if let seed {
+            txIdsPtr = seed.withBytes { bytes in
+                bytes.withUnsafeBufferPointer { create($0.baseAddress, UInt($0.count)) }
+            }
+        } else {
+            txIdsPtr = create(nil, 0)
         }
 
         guard let txIdsPtr else {
@@ -3420,6 +3433,9 @@ nonisolated func proposalError(
 
     case .transparentMemo:
         return .rustProposalTransparentMemo
+
+    case .quantumSafeSeedRequired:
+        return .rustCreateToAddressQuantumSafeSeedRequired
 
     default:
         return wrap(report)

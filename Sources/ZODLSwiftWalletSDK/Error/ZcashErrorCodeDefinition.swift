@@ -953,6 +953,11 @@ enum ZcashErrorDefinition {
     /// - `rustError` is the redacted message of the failure from the rust layer.
     // sourcery: code="ZRUST0201"
     case rustQuantumSafeMove(_ rustError: String)
+    /// The proposal spends post-quantum (Quantum Safe) coins, which are signed with keys derived from the wallet's seed, and
+    /// the call passed no seed.
+    /// Raised by ZcashRustBackend.createProposedTransactions.
+    // sourcery: code="ZRUST0202"
+    case rustCreateToAddressQuantumSafeSeedRequired
 
     // MARK: - Account DAO
 

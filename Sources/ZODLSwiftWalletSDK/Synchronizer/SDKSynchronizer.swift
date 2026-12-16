@@ -681,6 +681,25 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        let transactions = try await sdkBroadcaster.createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed,
+            recordingPlans: false
+        )
+
+        return submitTransactions(transactions)
+    }
+
     func submitTransactions(_ transactions: [CreatedTransaction]) -> AsyncThrowingStream<TransactionSubmitResult, Error> {
         let health = OHTTPHealthFailureOwner()
         var iterator = transactions.makeIterator()

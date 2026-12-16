@@ -385,14 +385,17 @@ protocol ZcashRustBackendWelding {
     /// - Parameter usk: `UnifiedSpendingKey` for the account that controls the funds to be spent.
     /// - Parameter ovkPolicy: the outgoing viewing key the transactions' outputs are encrypted to.
     /// - Parameter sizeBound: checked before anything is built; exceeding it throws `rustProposalTransactionTooLarge`.
+    /// - Parameter seed: the wallet's seed, which signs the proposal's post-quantum inputs. Pass `nil` for a proposal that
+    ///   spends none; one that does then throws `rustCreateToAddressQuantumSafeSeedRequired`.
     /// - Returns: The ids of the created transactions.
-    /// - Throws: `rustCreateToAddress`, `rustProposalScanRequired`, `rustProposalInsufficientFunds`, or
-    ///   `rustProposalTransactionTooLarge`.
+    /// - Throws: `rustCreateToAddress`, `rustCreateToAddressQuantumSafeSeedRequired`, `rustProposalScanRequired`,
+    ///   `rustProposalInsufficientFunds`, or `rustProposalTransactionTooLarge`.
     func createProposedTransactions(
         proposal: FfiProposal,
         usk: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [Data]
 
     /// Returns the wallet-store data available for the given transaction, or `nil` if the

@@ -69,6 +69,9 @@ public enum RustErrorKind: UInt32, Equatable {
     case shieldingIncomplete = 35
     /// NU8 is not active at the next block, and the move needs a version 7 transaction.
     case incompatibleTxVersion = 36
+    /// The transaction spends post-quantum coins, which are signed with keys derived from the wallet's seed, and the call passed
+    /// no seed.
+    case quantumSafeSeedRequired = 37
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

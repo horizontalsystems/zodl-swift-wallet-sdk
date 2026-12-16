@@ -260,6 +260,27 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Changed
 
+- `proposeTransfer(accountUUID:recipient:amount:memo:)`, `proposefulfillingPaymentURI(_:accountUUID:)` and their
+  `sizeBound:` variants now spend the account's Quantum Safe funds after its shielded funds, where they spent shielded
+  funds only. `proposeSendMax` still never spends them. Creating the transactions of a proposal that spends Quantum Safe
+  funds needs the wallet's seed. `Synchronizer` gains the requirement
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`, with `seed: WalletSeed`, and the
+  conveniences `createProposedTransactions(proposal:spendingKey:seed:)` and
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)`, which use `.sender` and `.consensus`.
+  `ClosureSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:completion:)` and
+  `CombineSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:)`, each with a
+  convenience without `sizeBound:`. `Broadcaster` gains
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`, whose default throws. Any conformer or
+  test double of `Synchronizer`, `ClosureSynchronizer` or `CombineSynchronizer` must now provide the new requirement,
+  and stops compiling until it does. The seedless overloads throw the new
+  `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) for a proposal that spends Quantum Safe funds,
+  before anything is stored; a proposal that spends none is created as before. `RustErrorKind` gains
+  `quantumSafeSeedRequired` (37), and an exhaustive `switch` over it, over `ZcashError` or over `ZcashErrorCode`
+  stops compiling until the new case is handled. The seed is used for the call only and is never stored. A
+  seed that is not the account's throws `ZcashError.rustCreateToAddress`. An app passes the seed when it creates
+  the transactions, and calls `provisionQuantumSafeReceivers(accountUUID:seed:)` again for an account an earlier
+  version provisioned, so that the wallet registers the keys that spend its Quantum Safe coins; until it does, those
+  coins are not spent. See [MIGRATING.md](MIGRATING.md).
 - A memo to a recipient that is paid only through a transparent output fails with
   `ZcashError.rustProposalTransparentMemo` where it failed with the call's own error case. For a
   payment URI it applies to a transparent, TEX or post-quantum-only unified address:

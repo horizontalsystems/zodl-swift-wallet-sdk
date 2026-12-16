@@ -94,9 +94,12 @@ protocol TransactionEncoder {
     /// - Parameter proposal: the proposal for which to create transactions.
     /// - Parameter spendingKey: the `UnifiedSpendingKey` associated with the account for which the proposal was created.
     /// - Parameter ovkPolicy: the outgoing viewing key the transactions' outputs are encrypted to.
+    /// - Parameter seed: the wallet's seed, which signs the proposal's Quantum Safe inputs; `nil` for a call that must not
+    ///   spend them.
     /// - Throws:
     ///     - `walletTransEncoderCreateTransactionMissingSaplingParams` if the proposal needs the sapling parameters
     ///       (see `requiresSaplingParameters(for:)`) and they aren't downloaded.
+    ///     - `rustCreateToAddressQuantumSafeSeedRequired` if the proposal spends Quantum Safe funds and `seed` is `nil`.
     ///     - Some `ZcashError.rust*` if the creation of transaction(s) fails.
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance or since the last wipe then this method throws
@@ -105,7 +108,8 @@ protocol TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [CreatedTransaction]
 
     /// Whether creating the transactions of `proposal` needs the Sapling proving parameters on disk.
@@ -211,7 +215,17 @@ extension TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
     ) async throws -> [CreatedTransaction] {
-        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: .sender, sizeBound: .consensus)
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: .sender, sizeBound: .consensus, seed: nil)
+    }
+
+    /// Creates the transactions in the given proposal without a seed, so one that spends Quantum Safe funds is refused.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound
+    ) async throws -> [CreatedTransaction] {
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: nil)
     }
 
     /// Conservative default for encoders that cannot inspect a proposal: assume the Sapling

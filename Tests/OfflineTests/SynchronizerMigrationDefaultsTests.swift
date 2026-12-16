@@ -450,6 +450,14 @@ private final class NonMigratingSynchronizer: Synchronizer {
         spendingKey: UnifiedSpendingKey
     ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> { Self.unused() }
 
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> { Self.unused() }
+
     func proposefulfillingPaymentURI(_ uri: String, accountUUID: AccountUUID) async throws -> Proposal { Self.unused() }
 
     func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal) async throws -> Pczt { Self.unused() }
@@ -609,6 +617,14 @@ private final class ClosureSynchronizerWithoutRestartSync: ClosureSynchronizer {
         completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
     ) { Self.unused() }
 
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    ) { Self.unused() }
+
     func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal, completion: @escaping (Result<Pczt, Error>) -> Void) { Self.unused() }
     func redactPCZTForSigner(pczt: Pczt, completion: @escaping (Result<Pczt, Error>) -> Void) { Self.unused() }
     func PCZTRequiresSaplingProofs(pczt: Pczt, completion: @escaping (Bool) -> Void) { Self.unused() }
@@ -740,6 +756,13 @@ private final class CombineSynchronizerWithoutRestartSync: CombineSynchronizer {
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> { Self.unused() }
+
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
     ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> { Self.unused() }
 
     func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal) -> SinglePublisher<Pczt, Error> { Self.unused() }

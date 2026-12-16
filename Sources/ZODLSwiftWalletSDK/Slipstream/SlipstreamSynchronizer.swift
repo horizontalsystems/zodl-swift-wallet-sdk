@@ -2261,6 +2261,23 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        let transactions = try await broadcaster.createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed
+        )
+        return submitTransactions(transactions)
+    }
+
     // ── PCZT ──────────────────────────────────────────────────────────────────
 
     public func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal) async throws -> Pczt {
