@@ -9604,7 +9604,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream"
 version = "0.8.0"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=7fba3395bbcf50dc2e6daaf3b83e2b51960ca33e#7fba3395bbcf50dc2e6daaf3b83e2b51960ca33e"
+source = "git+https://github.com/zodl-inc/slipstream-internal?rev=6c24caa330289aa20983fa949bfc6c1ff974bbf1#6c24caa330289aa20983fa949bfc6c1ff974bbf1"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -9662,7 +9662,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=7fba3395bbcf50dc2e6daaf3b83e2b51960ca33e#7fba3395bbcf50dc2e6daaf3b83e2b51960ca33e"
+source = "git+https://github.com/zodl-inc/slipstream-internal?rev=6c24caa330289aa20983fa949bfc6c1ff974bbf1#6c24caa330289aa20983fa949bfc6c1ff974bbf1"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",

@@ -324,9 +324,9 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "794d6269c812870
 # built against the same librustzcash revision as everything above; the crates.io releases
 # (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The pczt-ledger revision is the head
 # of pczt-ledger's feature/nu8, which builds on librustzcash 794d6269 (the `nu8-optimistic` branch). The Slipstream revision is
-# the head of slipstream-internal pull request #124, which moves Slipstream to librustzcash
-# 794d6269; take the merged revision once that pull request lands. The Slipstream revision also
-# carries the
+# the head of slipstream-internal pull request #124 at this revision, which moves Slipstream to
+# librustzcash 794d6269 and also splits busy post-quantum history windows; take the merged
+# revision once that pull request lands. The Slipstream revision also carries the
 # post-quantum engine of slipstream-internal `main` (not released yet, and no release is planned
 # before NU8): the TLS provider with X25519MLKEM768 (`tls::install_default_crypto_provider`), the
 # version 2 envelope installation this package hands its verifiers to
@@ -335,7 +335,7 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "794d6269c812870
 # features as this package, so the graph keeps one copy of that crate. Remove these with the
 # librustzcash pins, once releases of both build against a librustzcash release and a
 # zodl-slipstream release carries the post-quantum engine.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "7fba3395bbcf50dc2e6daaf3b83e2b51960ca33e" }
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "6c24caa330289aa20983fa949bfc6c1ff974bbf1" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "56b71f9cd0f3062a7136e1ec5aac32bcf301b7b0" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
