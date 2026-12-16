@@ -362,6 +362,59 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(wallet.recorded.fetched.count, 1)
     }
 
+    /// A reply of one block has no count limit, but every transaction costs at least `minTransactionBytes` of its budget, so
+    /// a reply of empty transactions fails past 100,000 of them: nothing is stored, and nothing is recorded.
+    func testOneBlockReplyOfTooManyEmptyTransactionsIsNeitherStoredNorRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ... 100_000 {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8), data: Data()))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(BlockEnhancerImpl.minTransactionBytes, 20)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// A reply of one block of exactly 100,000 empty transactions is stored and recorded.
+    func testOneBlockReplyOfTheMostEmptyTransactionsIsStoredAndRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ..< 100_000 {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8), data: Data()))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(wallet.recorded.stored.map(\.count), [100_000])
+        XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8)])
+    }
+
+    /// Transactions the status filter drops are charged too, so a server cannot stream them without end.
+    func testOneBlockReplyOfTooManyDroppedTransactionsIsNeitherStoredNorRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ... 100_000 {
+                continuation.yield(Self.minedTransaction(at: 0, data: Data()))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
     /// A reply of exactly the most transactions one request can hold is stored and recorded.
     func testReplyAtTheLimitIsStoredAndRecorded() async throws {
         let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 100)

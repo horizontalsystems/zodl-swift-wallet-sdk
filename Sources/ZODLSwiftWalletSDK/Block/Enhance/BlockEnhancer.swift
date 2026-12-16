@@ -77,7 +77,13 @@ struct BlockEnhancerImpl {
     /// server; it fails the request before it is kept.
     static let maxTransactionBytes = 2_000_000
 
-    /// The most bytes of transactions kept from a server's reply to a post-quantum history request over `blocks` blocks: the
+    /// The fewest bytes charged to a reply's byte budget for each transaction the reply delivers, kept or dropped, whatever
+    /// its length. No transaction format mined since Sapling is shorter: a v4 transaction with no inputs or outputs is 29
+    /// bytes, and a v5 one is 25 bytes (ZIP 225). So no honest reply is affected, while a reply of one block, which has no
+    /// count limit, holds at most 100,000 transactions (`maxTransactionBytes` / 20).
+    static let minTransactionBytes = 20
+
+    /// The most bytes of transactions charged for a server's reply to a post-quantum history request over `blocks` blocks: the
     /// whole block space of those blocks, at most `maxTransactionBytes` each. A post-quantum history request asks only for
     /// mined transactions, so every transaction kept from an honest reply was mined in one of those blocks, and no honest
     /// reply is longer. For the widest range the wallet asks about at once, 121 blocks, this is 242,000,000 bytes. Without
@@ -326,8 +332,8 @@ extension BlockEnhancerImpl {
     /// of each account's single post-quantum address, so the rest of a long history continues on the next pass.
     ///
     /// A request is recorded as checked only after the server's whole reply to it is stored. A request the server cannot
-    /// serve, whose reply fails or holds more bytes than its blocks can, or whose `requestAt` is still ahead of `now` is left for a later pass, and
-    /// nothing of it is recorded. Log lines name no address.
+    /// serve, whose reply fails or holds more bytes than its blocks can, or whose `requestAt` is still ahead of `now` is
+    /// left for a later pass, and nothing of it is recorded. Log lines name no address.
     private func answerPostQuantumHistoryRequests(cycleID: String, now: Date) async throws {
         do {
             switch try await rustBackend.completePreUpgradePostQuantumHistory() {
@@ -455,7 +461,7 @@ extension BlockEnhancerImpl {
 
         var reply: [PostQuantumHistoryTransaction] = []
         var received = 0
-        var keptBytes = 0
+        var chargedBytes = 0
         for try await rawTransaction in stream {
             received += 1
             if blocks > 1 && received > Self.maxPostQuantumHistoryTransactions {
@@ -463,6 +469,13 @@ extension BlockEnhancerImpl {
             }
             guard rawTransaction.data.count <= Self.maxTransactionBytes else {
                 throw ZcashError.compactBlockProcessorPostQuantumHistoryTransactionTooLarge
+            }
+
+            // Every transaction the reply delivers is charged, whether it is kept or dropped below, and before it is copied, so
+            // that neither what the reply keeps nor the work it costs passes the budget, whatever the transaction's length.
+            chargedBytes += max(rawTransaction.data.count, Self.minTransactionBytes)
+            guard chargedBytes <= byteBudget else {
+                throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
             }
 
             let minedHeight: UInt32?
@@ -478,12 +491,6 @@ extension BlockEnhancerImpl {
             // Ignore transactions that don't match the status filter.
             if (request.txStatusFilter == .mined && minedHeight == nil) || (request.txStatusFilter == .mempool && minedHeight != nil) {
                 continue
-            }
-
-            // Counted before the transaction is copied, so that what the reply keeps never passes the budget.
-            keptBytes += rawTransaction.data.count
-            guard keptBytes <= byteBudget else {
-                throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
             }
 
             reply.append(PostQuantumHistoryTransaction(rawTransaction: rawTransaction.data.bytes, minedHeight: minedHeight))
