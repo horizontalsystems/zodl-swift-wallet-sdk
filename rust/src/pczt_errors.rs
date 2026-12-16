@@ -73,6 +73,21 @@ impl<E: fmt::Display> fmt::Display for PcztCreationError<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for PcztCreationError<E> {}
 
+/// Refuses a PCZT that carries a post-quantum transparent output, with the error librustzcash
+/// gave before it could build one.
+///
+/// A PCZT is signed on a hardware wallet, and nothing is stored or returned on this path.
+pub(crate) fn refuse_post_quantum_outputs<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
+    pczt: pczt::Pczt,
+) -> Result<pczt::Pczt, WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>> {
+    // UPSTREAM(firmware): Keystone and Ledger cannot sign post-quantum transparent payments yet
+    if pczt.transparent().pq_outputs().is_empty() {
+        Ok(pczt)
+    } else {
+        Err(WalletError::Pczt(PcztError::PqReceiverNotSupported))
+    }
+}
+
 /// The [`PcztCreationError`] for `e`, which `create_pczt_from_proposal` returned.
 ///
 /// Only the refusal of a payment to a post-quantum receiver is classified. Every other failure

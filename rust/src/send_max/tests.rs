@@ -55,10 +55,15 @@ const CONTEXT: &str = "propose_send_max_transfer";
 const NOTE_VALUE: u64 = 100_000;
 
 /// The ZIP 317 fee of a single-transaction send-max whose inputs and output all fit in the
-/// grace actions' minimum of one Orchard bundle: librustzcash's `MINIMUM_FEE`, the marginal fee
-/// times the grace actions, so no fee literal is restated here.
+/// grace actions' minimum of one Orchard bundle: librustzcash's `minimum_fee`, the marginal fee
+/// times the grace actions, so no fee literal is restated here. It is taken on mainnet below the
+/// ZIP 2009 fee reduction, where the marginal fee is the one the test networks charge.
 fn minimum_fee() -> u64 {
-    zcash_primitives::transaction::fees::zip317::MINIMUM_FEE.into_u64()
+    zcash_primitives::transaction::fees::zip317::minimum_fee(
+        &zcash_protocol::consensus::MAIN_NETWORK,
+        zcash_protocol::consensus::BlockHeight::from_u32(3_000_000),
+    )
+    .into_u64()
 }
 
 /// Received funds need ten confirmations under the default confirmations policy.

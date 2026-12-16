@@ -130,6 +130,7 @@ fn a_pczt_for_a_post_quantum_payment_is_refused_as_no_supported_receiver() {
         target_expiry_height,
         zcash_primitives::transaction::builder::BundlePadding::DEFAULT,
     )
+    .and_then(crate::pczt_errors::refuse_post_quantum_outputs)
     .expect_err("a PCZT cannot carry a post-quantum output");
 
     let mapped = crate::pczt_errors::pczt_creation_error(refusal);

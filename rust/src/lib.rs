@@ -4040,6 +4040,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
+            .and_then(pczt_errors::refuse_post_quantum_outputs)
             .map_err(|e| pczt_errors::pczt_creation_error(e).into_ffi_error())?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {

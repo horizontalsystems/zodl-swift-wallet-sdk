@@ -3133,7 +3133,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                         pcztsPtr.baseAddress,
                         lensPtr.baseAddress,
                         responseBytes,
-                        UInt(responseBytes.count)
+                        UInt(responseBytes.count),
+                        networkType.networkId
                     )
                 }
             }

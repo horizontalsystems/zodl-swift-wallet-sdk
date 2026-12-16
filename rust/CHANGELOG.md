@@ -1334,12 +1334,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash revision 46dd0a78 (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash revision 3479db43 (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
   `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
   `zcash_script` 0.7), with `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
   (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
   0.1.0-rc9.6) on the same librustzcash revision.
+  `zcashlc_migration_keystone_apply_batch_signatures` takes a new last argument, `network_id` (`u32`,
+  the wallet's network id like every other entry point's), and fails for a PCZT of another network's
+  coin type. Callers must rebuild against the new header and pass the network. It also fails for a
+  PCZT whose output carries a ZIP 374 `user_address` and a note commitment that does not match the
+  output's recipient, value and seed.
   Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
   schema upgrades the first time.
   - A Bech32-encoded string with invalid trailing padding is rejected by `zcashlc_get_address_metadata`,
