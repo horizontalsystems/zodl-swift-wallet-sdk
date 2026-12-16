@@ -318,9 +318,11 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "3479db432b4bf51
 
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above; the crates.io releases
-# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. These revisions are the heads of open
-# pull requests that move slipstream-internal and pczt-ledger to librustzcash 3479db43, so move
-# them to the merged revisions once those land. The Slipstream revision also carries the
+# (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The pczt-ledger revision is merged
+# into pczt-ledger's feature/nu8. The Slipstream revision is the reviewed head of the
+# slipstream-internal pull request that moves Slipstream to librustzcash 3479db43; that branch
+# has since moved on to a newer librustzcash, so take the merged revision when the SDK moves to
+# it. The Slipstream revision also carries the
 # post-quantum engine of slipstream-internal `main` (not released yet, and no release is planned
 # before NU8): the TLS provider with X25519MLKEM768 (`tls::install_default_crypto_provider`), the
 # version 2 envelope installation this package hands its verifiers to
@@ -330,15 +332,15 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "3479db432b4bf51
 # librustzcash pins, once releases of both build against a librustzcash release and a
 # zodl-slipstream release carries the post-quantum engine.
 zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "6d9a01f8ab34a5e2fc7cbf547c9190613ebc281a" }
-pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "215c31a823d41b33b3bee7657f381ac3144769e9" }
+pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "fc13885f9aaa6fa24853368b0bd8c160f6ce4e1c" }
 
 # The coinholder voting stack, built against the same librustzcash revision. The crates.io
 # releases (zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
 # zakura-wallet-lib 0.1.0-rc9.6) take the stable librustzcash generation, orchard 0.16 among
 # it, which cannot share a build with the pins above. These revisions move their `lrz` backend
-# to this generation with no version change; they are the heads of open pull requests that move
-# each of them to librustzcash 3479db43, so move them to the merged revisions once those land. Remove them with the librustzcash pins, once
-# releases of the voting stack build against a librustzcash release.
+# to this generation with no version change; these revisions are merged into each repository's
+# feature/librustzcash-nu8-pre branch. Remove them with the librustzcash pins, once releases of
+# the voting stack build against a librustzcash release.
 zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "33409a9fa9d88eb19a8246767c185d26a12e3ce7" }
 voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "8c4bf79ee2002208dd4fd8b296f750f6b1ac5f30" }
 voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "8c4bf79ee2002208dd4fd8b296f750f6b1ac5f30" }

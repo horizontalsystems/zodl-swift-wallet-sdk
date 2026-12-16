@@ -4350,7 +4350,7 @@ dependencies = [
 [[package]]
 name = "pczt_ledger"
 version = "0.1.0-pre.0"
-source = "git+https://github.com/zodl-inc/pczt-ledger?rev=215c31a823d41b33b3bee7657f381ac3144769e9#215c31a823d41b33b3bee7657f381ac3144769e9"
+source = "git+https://github.com/zodl-inc/pczt-ledger?rev=fc13885f9aaa6fa24853368b0bd8c160f6ce4e1c#fc13885f9aaa6fa24853368b0bd8c160f6ce4e1c"
 dependencies = [
  "blake2b_simd",
  "ff 0.14.0",
