@@ -5,9 +5,8 @@
 //! is active, and the network is not mainnet. This module computes them from the wallet database
 //! and the network parameters. [`provision_pq_receivers`] sets up an account's post-quantum
 //! receivers from its seed, and [`quantum_safe_address`] returns the account's post-quantum address,
-//! which the wallet issues from those receivers. [`pq_totals_at_tip`] reads the value of each
-//! account's post-quantum coins, which the wallet summary reports apart from its unshielded
-//! balance. None of them builds the move.
+//! which the wallet issues from those receivers. Neither builds the move. The value of an
+//! account's post-quantum coins comes from librustzcash's wallet summary, not from this module.
 
 use std::fmt;
 
@@ -15,11 +14,9 @@ use zcash_client_backend::data_api::{Account, AccountSource, WalletRead};
 use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
 
 mod address;
-mod balance;
 mod receivers;
 
 pub(crate) use address::{QuantumSafeAddressError, quantum_safe_address};
-pub(crate) use balance::{PqBalanceError, pq_totals_at_tip, without_pq};
 pub(crate) use receivers::{ProvisionOutcome, ProvisionReceiversError, provision_pq_receivers};
 
 #[cfg(test)]

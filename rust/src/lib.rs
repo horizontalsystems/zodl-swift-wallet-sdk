@@ -2413,14 +2413,11 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
-        // Read before the summary: a post-quantum coin stored in between can then only leave
-        // `unshielded` briefly high, never make it underflow.
-        let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, confirmations_policy)?;
         match db_data
             .get_wallet_summary(confirmations_policy)
             .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?
         {
-            Some(summary) => ffi::WalletSummary::some(summary, &pq_totals),
+            Some(summary) => ffi::WalletSummary::some(summary),
             None => Ok(ffi::WalletSummary::none()),
         }
     });
@@ -9574,9 +9571,6 @@ struct SummaryCacheEntry {
     /// [#1806] `None` = a walked "no balance data yet" result, cached like any other so a
     /// fresh / just-imported wallet does not re-walk synchronously on every poll tick.
     summary: Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-    /// Each account's post-quantum value, read by the same walk just before `summary`, which
-    /// counts it in `unshielded`. A cache hit serves the pair without reading the wallet again.
-    pq_totals: std::collections::BTreeMap<AccountUuid, Zatoshis>,
     /// [#1806] The `is_recovering` flag captured when THIS entry's walk STARTED. A `Some`
     /// walked while recovering predates the `is_recovering 1→0` flip, so it is a STALE pre-flip
     /// summary (see [`classify_upstream`] / C1): the post-restore hold must not release on it or
@@ -11181,16 +11175,14 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                 ranges_completed: e.ranges_completed,
                 state: e.state,
                 summary: e.summary.clone(),
-                pq_totals: e.pq_totals.clone(),
                 walked_while_recovering: e.walked_while_recovering,
             })
         };
 
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
         // stale (pre-flip) cached `Some` can be told from a fresh (post-flip) one below.
-        let (resolved, resolved_pq_totals, walked_while_recovering): (
+        let (resolved, walked_while_recovering): (
             Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-            std::collections::BTreeMap<AccountUuid, Zatoshis>,
             bool,
         ) = match cached {
             None => {
@@ -11209,9 +11201,6 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     )?
                 };
                 let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-                // Read before the summary: a post-quantum coin stored in between can then only
-                // leave `unshielded` briefly high, never make it underflow.
-                let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, policy)?;
                 let walked = db_data
                     .get_wallet_summary(policy)
                     .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
@@ -11224,10 +11213,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     ranges_completed: snap.ranges_completed,
                     state: snap.state,
                     summary: walked.clone(),
-                    pq_totals: pq_totals.clone(),
                     walked_while_recovering: recovering_at,
                 });
-                (walked, pq_totals, recovering_at)
+                (walked, recovering_at)
             }
             Some(entry) => {
                 let boundary_crossed =
@@ -11246,10 +11234,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     let (ranges_at, state_at, recovering_at) =
                         (snap.ranges_completed, snap.state, snap.is_recovering == 1);
                     std::thread::spawn(move || {
-                        let walk = || -> anyhow::Result<(
+                        let walk = || -> anyhow::Result<
                             Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-                            std::collections::BTreeMap<AccountUuid, Zatoshis>,
-                        )> {
+                        > {
                             let path_bytes = thread_db_path.as_os_str().as_bytes();
                             let db_data = unsafe {
                                 wallet_db(
@@ -11261,26 +11248,22 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                             };
                             let policy =
                                 wallet::ConfirmationsPolicy::try_from(thread_policy)?;
-                            // Read before the summary: a post-quantum coin stored in between can
-                            // then only leave `unshielded` briefly high, never make it underflow.
-                            let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, policy)?;
                             let walked = db_data
                                 .get_wallet_summary(policy)
                                 .map_err(|e| anyhow!("summary refresh: {}", e))?;
-                            Ok((walked, pq_totals))
+                            Ok(walked)
                         };
                         // [#1806] Store the whole walked Option: a refresh that walks to None
                         // caches None (later ticks then serve that cached None). Only an Err
                         // leaves the cache untouched — a contended refresh must not clobber a
                         // good entry with nothing.
-                        if let Ok((walked, pq_totals)) = walk() {
+                        if let Ok(walked) = walk() {
                             *cache.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(SummaryCacheEntry {
                                     captured_at: std::time::Instant::now(),
                                     ranges_completed: ranges_at,
                                     state: state_at,
                                     summary: walked,
-                                    pq_totals,
                                     walked_while_recovering: recovering_at,
                                 });
                         }
@@ -11288,11 +11271,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                         inflight.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
-                (
-                    entry.summary,
-                    entry.pq_totals,
-                    entry.walked_while_recovering,
-                )
+                (entry.summary, entry.walked_while_recovering)
             }
         };
 
@@ -11339,7 +11318,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
             &db_path,
             &handle.recovery_nets_cache,
             || match resolved {
-                Some(s) => ffi::WalletSummary::some(s, &resolved_pq_totals),
+                Some(s) => ffi::WalletSummary::some(s),
                 None => Ok(ffi::WalletSummary::none()),
             },
         )?;

@@ -75,12 +75,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
     post-quantum transparent balance, from the same snapshot as the other pools: the value of the
-    post-quantum coins the wallet holds for the account, all of it `valuePendingSpendability` because
-    the SDK cannot spend them yet. Until this SDK detects payments to post-quantum receivers, the value
-    stays zero in practice. Shielding never spends it, and it is not part of `AccountBalance.unshielded`.
-    A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000 zatoshis today) is not
-    counted in `quantumSafeBalance`, and is counted in `unshielded` when the coins it is grouped with
-    together exceed that fee, until librustzcash reports post-quantum balances itself. A Quantum Safe move counts in it as `valuePendingSpendability` from the
+    post-quantum coins the wallet holds for the account, split into spendable and pending values as
+    librustzcash reports them. A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
+    zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. Until this SDK detects payments
+    to post-quantum receivers, the value stays zero in practice. Shielding never spends it, and it is not
+    part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
     for the shielded pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's
@@ -142,9 +141,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and where change goes are decided by librustzcash's coin selection, and
     `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
     asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
-    reported by `AccountBalance.quantumSafeBalance`, not in `AccountBalance.unshielded` (apart from
-    a coin worth no more than the ZIP 317 marginal fee, as described under `quantumSafeBalance`
-    above), and shielding never spends them.
+    reported by `AccountBalance.quantumSafeBalance`, not in `AccountBalance.unshielded`, and shielding
+    never spends them.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
   sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a

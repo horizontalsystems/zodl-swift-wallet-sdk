@@ -230,6 +230,19 @@ impl Wallet {
 }
 
 #[test]
+fn pq_coin_is_reported_once_in_quantum_safe_balance_not_in_unshielded() {
+    let wallet = Wallet::new();
+    wallet.store_pq_coin(wallet.account, Zatoshis::const_from_u64(50_000));
+    wallet.store_legacy_utxo(wallet.account, Zatoshis::const_from_u64(30_000));
+
+    let reported = wallet.summary();
+
+    let account = &reported[&wallet.account];
+    assert_eq!(account.quantum_safe.iter().sum::<i64>(), 50_000);
+    assert_eq!(account.unshielded, 30_000);
+}
+
+#[test]
 fn summary_reports_pq_coins_in_quantum_safe_balance_not_unshielded() {
     let wallet = Wallet::new();
     wallet.store_legacy_utxo(wallet.account, LEGACY_VALUE);
@@ -245,10 +258,12 @@ fn summary_reports_pq_coins_in_quantum_safe_balance_not_unshielded() {
             quantum_safe: [0, 0, zat_i64(PQ_VALUE), 0],
         }
     );
-    // Upstream counts the post-quantum coin in `unshielded`: the split moves it, and loses nothing.
-    let upstream = wallet.upstream_unshielded(wallet.account);
-    assert_eq!(upstream, 120_000);
-    assert_eq!(account.unshielded + account.quantum_safe[2], upstream);
+    // Upstream no longer counts the post-quantum coin in its unshielded balance, so the report
+    // carries that balance as is.
+    assert_eq!(
+        wallet.upstream_unshielded(wallet.account),
+        zat_i64(LEGACY_VALUE)
+    );
 }
 
 #[test]
@@ -280,14 +295,11 @@ fn pq_coins_count_only_for_their_account() {
     assert_eq!(reported[&other], Reported::NOTHING);
 }
 
-/// librustzcash reads the post-quantum total coin by coin and leaves out a coin worth no more than
-/// the ZIP 317 marginal fee, but compares that threshold with the sum of each group of coins (same
-/// account, lock expiry, coinbase flag and maturity) in its unshielded balance. A dust
-/// post-quantum coin whose group exceeds the threshold is therefore counted in `unshielded` and
-/// not in `quantum_safe_balance`, even when every coin of the group is dust. This pins that gap,
-/// which stays until librustzcash reports post-quantum balances itself.
+/// librustzcash leaves a post-quantum coin worth no more than the ZIP 317 marginal fee out of
+/// `pq_balance` and out of `unshielded_balance`, even when it is grouped with larger coins, so the
+/// dust coin is counted in neither field.
 #[test]
-fn a_dust_pq_coin_grouped_with_larger_ones_stays_in_unshielded() {
+fn a_dust_pq_coin_grouped_with_larger_ones_is_in_neither_field() {
     let network = parse_network(NETWORK_ID_TESTNET).expect("network");
     let target = BlockHeight::from_u32(CHAIN_TIP + 1);
     assert!(
@@ -300,17 +312,11 @@ fn a_dust_pq_coin_grouped_with_larger_ones_stays_in_unshielded() {
 
     let reported = wallet.summary();
 
-    assert_eq!(
-        reported[&wallet.account],
-        Reported {
-            unshielded: zat_i64(DUST_PQ_VALUE),
-            quantum_safe: [0, 0, zat_i64(PQ_VALUE), 0],
-        }
-    );
+    assert_eq!(reported[&wallet.account], Reported::pending_pq(PQ_VALUE));
     assert_eq!(
         wallet.upstream_unshielded(wallet.account),
-        zat_i64(PQ_VALUE) + zat_i64(DUST_PQ_VALUE),
-        "librustzcash counts both coins in its unshielded balance"
+        0,
+        "librustzcash's unshielded balance holds legacy funds only"
     );
 }
 

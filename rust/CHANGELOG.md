@@ -12,11 +12,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
   field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
-  post-quantum coins there, all of their value as `value_pending_spendability`, and `unshielded`
-  counts legacy transparent outputs. A post-quantum coin worth no more than the ZIP 317 marginal fee
-  (5,000 zatoshis today) is not counted in `quantum_safe_balance`, and is counted in `unshielded`
-  when the coins it is grouped with together exceed that fee, until librustzcash reports
-  post-quantum balances itself. While `zcashlc_slipstream_wallet_summary` serves the restore
+  post-quantum coins there, split into spendable and pending values as librustzcash reports them,
+  and `unshielded` counts legacy transparent outputs. A post-quantum coin worth no more than the
+  ZIP 317 marginal fee (5,000 zatoshis today) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
   balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
   post-quantum coins.
 - `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only, and

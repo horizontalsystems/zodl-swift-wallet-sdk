@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::convert::TryInto;
 use std::ffi::CString;
 use std::os::raw::c_char;
@@ -9,17 +8,10 @@ use bytes::Bytes;
 use transparent::address::TransparentAddress;
 use zcash_client_backend::{address::UnifiedAddress, data_api, encoding::AddressCodec as _};
 use zcash_client_sqlite::AccountUuid;
-use zcash_protocol::{
-    consensus::Parameters,
-    value::{ZatBalance, Zatoshis},
-};
+use zcash_protocol::{consensus::Parameters, value::ZatBalance};
 use zip32::DiversifierIndex;
 
-use crate::{
-    free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec,
-    quantum_safe::{PqBalanceError, without_pq},
-    zcashlc_string_free,
-};
+use crate::{free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec, zcashlc_string_free};
 
 pub(crate) mod sys;
 
@@ -504,16 +496,6 @@ impl Balance {
             locked_value: 0,
         }
     }
-
-    /// A pool balance whose whole `value` is pending spendability.
-    fn from_pending_spendability(value: Zatoshis) -> Self {
-        Self {
-            spendable_value: 0,
-            change_pending_confirmation: 0,
-            value_pending_spendability: ZatBalance::from(value).into(),
-            locked_value: 0,
-        }
-    }
 }
 
 /// Balance information for a single account.
@@ -533,18 +515,11 @@ pub struct AccountBalance {
     ironwood_balance: Balance,
 
     /// The value of the account's unspent post-quantum transparent coins, which `unshielded`
-    /// leaves out. The wallet cannot spend them yet, so all of it is `value_pending_spendability`.
-    /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the target height (5,000
-    /// zatoshis today) is not counted here. It is counted in `unshielded` instead when the coins
-    /// it is grouped with (same account, lock expiry, coinbase flag and maturity) together exceed
-    /// that fee, until librustzcash reports post-quantum balances itself.
+    /// leaves out, as librustzcash reports it.
     quantum_safe_balance: Balance,
 
     /// The value of all unspent legacy transparent outputs belonging to the account,
-    /// irrespective of confirmation depth. Post-quantum coins are in `quantum_safe_balance`,
-    /// except that one worth no more than the ZIP 317 marginal fee can still be counted here
-    /// when the coins it is grouped with together exceed that fee, until librustzcash reports
-    /// post-quantum balances itself.
+    /// irrespective of confirmation depth. Post-quantum coins are in `quantum_safe_balance`.
     ///
     /// Unshielded balances are not subject to confirmation-depth constraints, because the
     /// only possible operation on a transparent balance is to shield it, it is possible
@@ -554,32 +529,17 @@ pub struct AccountBalance {
 }
 
 impl AccountBalance {
-    /// The FFI view of `balance`, with `pq`, the value of the account's post-quantum coins that
-    /// librustzcash counts in its unshielded balance, moved out of `unshielded` into
-    /// `quantum_safe_balance`.
-    ///
-    /// Fails when `pq` exceeds the unshielded balance that should include it.
-    pub(crate) fn new(
-        (account_uuid, balance): (&AccountUuid, &data_api::AccountBalance),
-        pq: Zatoshis,
-    ) -> Result<Self, PqBalanceError> {
-        // UPSTREAM(lrz): read AccountBalance::pq_balance once librustzcash reports it (#3541)
-        // That also closes the dust gap: `pq` leaves out each post-quantum coin at or below the
-        // dust threshold, the ZIP 317 marginal fee, because librustzcash compares the threshold
-        // with each coin on its own when it lists balances. The unshielded balance compares it
-        // with the sum of each group of coins (same account, lock expiry, coinbase flag and
-        // maturity), so a dust post-quantum coin stays in `unshielded` whenever its group
-        // exceeds the threshold. Two 3,000-zatoshi post-quantum coins alone give `unshielded`
-        // 6,000 and a post-quantum total of 0.
-        let unshielded = without_pq(balance.unshielded_balance().total(), pq)?;
-        Ok(Self {
+    /// The FFI view of `balance`.
+    pub(crate) fn new((account_uuid, balance): (&AccountUuid, &data_api::AccountBalance)) -> Self {
+        Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),
             sapling_balance: Balance::new(balance.sapling_balance()),
             orchard_balance: Balance::new(balance.orchard_balance()),
             ironwood_balance: Balance::new(balance.ironwood_balance()),
-            quantum_safe_balance: Balance::from_pending_spendability(pq),
-            unshielded: ZatBalance::from(unshielded).into(),
-        })
+            // UPSTREAM(lrz): a confirmed post-quantum coin counts as spendable once its key is registered (zcash/librustzcash#3705)
+            quantum_safe_balance: Balance::new(balance.pq_balance()),
+            unshielded: ZatBalance::from(balance.unshielded_balance().total()).into(),
+        }
     }
 
     /// [Slipstream API v2 §0-5] The account's UUID bytes, for matching against
@@ -690,21 +650,14 @@ pub struct WalletSummary {
 }
 
 impl WalletSummary {
-    /// The FFI view of `summary`, with each account's post-quantum value, its entry in `pq` (zero
-    /// when it has none), reported in `quantum_safe_balance` instead of `unshielded`.
-    pub(crate) fn some(
-        summary: data_api::WalletSummary<AccountUuid>,
-        pq: &BTreeMap<AccountUuid, Zatoshis>,
-    ) -> anyhow::Result<*mut Self> {
+    /// The FFI view of `summary`.
+    pub(crate) fn some(summary: data_api::WalletSummary<AccountUuid>) -> anyhow::Result<*mut Self> {
         let (account_balances, account_balances_len) = {
             let account_balances: Vec<AccountBalance> = summary
                 .account_balances()
                 .iter()
-                .map(|(account_uuid, balance)| {
-                    let account_pq = pq.get(account_uuid).copied().unwrap_or(Zatoshis::ZERO);
-                    AccountBalance::new((account_uuid, balance), account_pq)
-                })
-                .collect::<Result<_, _>>()?;
+                .map(AccountBalance::new)
+                .collect();
 
             ptr_from_vec(account_balances)
         };
