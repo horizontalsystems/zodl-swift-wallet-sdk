@@ -341,6 +341,31 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 
+    /// Over OHTTP, a reply stops being read where it passes a bound: the failed request stops the gateway's reply, whose
+    /// rest is never read, and nothing of it is stored or recorded.
+    func testReplyOverOHTTPIsReadNoFurtherThanTheBound() async throws {
+        OHTTPTestSupport.installExampleConfiguration()
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let oversized = Self.minedTransaction(at: UInt64(nu8 + 5), data: Data(count: BlockEnhancerImpl.maxTransactionBytes + 1))
+        let rest = (0 ..< 500).map { _ in Self.minedTransaction(at: UInt64(nu8 + 6)) }
+        let reply = PacedTaddressReply(transactions: [oversized] + rest, ending: .afterTheLastFrame)
+        let ohttp = reply.service()
+        let service = service(for: wallet, supported: true) { _ in }
+        service.getTaddressTransactionsModeClosure = { filter, mode in
+            wallet.fetched(filter)
+            return try ohttp.getTaddressTransactions(filter, mode: mode)
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        await fulfillment(of: [reply.stopped], timeout: 5)
+        XCTAssertLessThan(try XCTUnwrap(reply.sentWhenStopped), rest.count + 1)
+        XCTAssertEqual(wallet.recorded.fetched.count, 1)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
     /// A reply whose transactions together pass the byte budget fails the request, although each fits in a block and
     /// there are far fewer of them than the most one request can hold: nothing of it is stored, and nothing is recorded.
     func testReplyOverTheByteBudgetIsNeitherStoredNorRecorded() async throws {

@@ -53,6 +53,9 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
     var testTorStreamSender: ((TorClient) -> OHTTPTransport.StreamSender)?
     /// Test-only: verifies the key configuration instead of the native code.
     var testKeyVerifier: OHTTPTransport.KeyVerifier?
+    /// Test-only: decodes the sealed answers of streaming calls instead of the native code, since no test gateway seals
+    /// them.
+    var testStreamDecoderFactory: OHTTPTransport.StreamDecoderFactory?
 
     // `init(endpoint:tor:)` is inherited from the superclass: this class overrides its only
     // designated initializer, so the superclass convenience initializers come along.
@@ -251,6 +254,7 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
             testKeyVerifier: testKeyVerifier,
             viaTor: viaTor,
             streamSender: effectiveStreamSender,
+            streamDecoderFactory: testStreamDecoderFactory ?? { try $0.streamDecoder() },
             httpSender: httpSender
         )
 
@@ -585,12 +589,20 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
                         return
                     }
 
-                    let transactions: [RawTransaction] = try await client.serverStreaming(
-                        path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTaddressTxids",
-                        request: request
-                    )
+                    // Each transaction is passed on as it is decoded, so a reader that stops reading, as the post-quantum
+                    // history does at its bounds, stops the reply instead of having it read whole first.
+                    let transactions: AsyncThrowingStream<RawTransaction, Error>
+                    do {
+                        transactions = try await client.serverStreamingIncremental(
+                            path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTaddressTxids",
+                            request: request
+                        )
+                    } catch {
+                        // The same error as a failed exchange, as when the reply was read whole.
+                        throw OHTTPGRPCClient.serviceError(for: error)
+                    }
 
-                    for tx in transactions {
+                    for try await tx in transactions {
                         continuation.yield(tx)
                     }
                     continuation.finish()
