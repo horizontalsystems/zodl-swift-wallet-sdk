@@ -22,7 +22,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply of more than 12,100
   transactions or more than 242,000,000 bytes of them) and
   `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`, a reply with a transaction
-  longer than the largest block, 2,000,000 bytes). None of the reply is stored after any of the last three.
+  longer than the largest block, 2,000,000 bytes). None of the reply is stored after any of the last four.
 - `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`
   the app pays and tells whether paying it goes to a post-quantum transparent output: a unified recipient
   of the tool's network with a post-quantum P2SH receiver and no Orchard or Sapling one. A transparent,

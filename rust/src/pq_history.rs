@@ -422,8 +422,9 @@ pub(crate) fn read_reply(
 /// post-quantum history ([`in_storage_order`]).
 ///
 /// Nothing is recorded as checked: the caller records the request as checked once this succeeds.
-/// When storing a transaction fails, the transactions before it in that order stay stored, which
-/// does no harm, as storing a transaction again changes nothing.
+/// When storing a transaction fails, this returns at once, leaving the transactions before it in
+/// that order written, so a caller that must store all of `reply` or none of it passes a handle
+/// on one database transaction, as `zcashlc_store_pq_history` does.
 pub(crate) fn store_history<P, W>(
     network: &P,
     db: &mut W,

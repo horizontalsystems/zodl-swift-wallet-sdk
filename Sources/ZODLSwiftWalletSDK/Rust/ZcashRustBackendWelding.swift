@@ -528,8 +528,9 @@ protocol ZcashRustBackendWelding {
     /// mined height, unmined transactions last, and within one block each transaction after those of the reply whose
     /// outputs it spends. Every transaction is parsed before any is stored. Nothing is recorded as checked.
     /// - Parameter transactions: the reply, which the caller has already bounded.
-    /// - Throws: `rustPostQuantumHistoryTransactionInvalid` when a transaction cannot be parsed, and nothing was
-    ///   stored; `rustStorePostQuantumHistory` with a redacted message for any other failure.
+    /// - Throws: `rustPostQuantumHistoryTransactionInvalid` when a transaction cannot be parsed or is longer than the
+    ///   largest block; `rustStorePostQuantumHistory` with a redacted message for any other failure, storing a
+    ///   transaction included. Either way nothing of the reply is stored.
     func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws
 
     /// Records that the transactions involving the receiver of `request` were checked through `height`, which must be

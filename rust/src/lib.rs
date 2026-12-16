@@ -4931,10 +4931,12 @@ pub unsafe extern "C" fn zcashlc_notify_address_checked(
 /// Returns `true` on success. Returns `false` on error, with the last error set; the error report's
 /// kind is:
 /// - [`ErrorKind::PqHistoryTransactionInvalid`](error_report::ErrorKind::PqHistoryTransactionInvalid)
-///   when a transaction of the reply cannot be parsed. Nothing was stored.
+///   when a transaction of the reply cannot be parsed or is longer than the largest block.
 /// - `Unclassified` when the lengths in `txs` do not add up to `tx_bytes_len`, a mined height is
-///   above the largest block height, or storing a transaction fails. In the last case the
-///   transactions stored before it stay stored, which does no harm.
+///   above the largest block height, or storing a transaction fails.
+///
+/// In every case nothing of the reply is stored: the reply is parsed whole before the wallet is
+/// opened, and stored in one database transaction.
 ///
 /// # Safety
 ///
@@ -4992,7 +4994,11 @@ pub unsafe extern "C" fn zcashlc_store_pq_history(
             return Ok(true);
         }
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
-        pq_history::store_history(&network, &mut db_data, reply)?;
+        // One database transaction for the whole reply, so that a failure partway stores none of
+        // it, and the reply is written once instead of once per transaction.
+        db_data.transactionally::<_, _, SqliteClientError>(|wdb| {
+            pq_history::store_history(&network, wdb, reply)
+        })?;
         Ok(true)
     });
     unwrap_exc_or(res, false)

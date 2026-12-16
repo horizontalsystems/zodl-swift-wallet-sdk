@@ -11,7 +11,8 @@ use transparent::{
 use zcash_client_backend::{
     address::{Address, TransparentReceiver},
     data_api::{
-        Account as _, AccountSource, OutputStatusFilter, TransactionStatusFilter, WalletRead as _,
+        Account as _, AccountSource, InputSource as _, OutputStatusFilter, TransactionStatusFilter,
+        WalletRead as _, wallet::TargetHeight,
     },
 };
 use zcash_client_sqlite::{AccountUuid, WalletDb, util::SystemClock};
@@ -230,9 +231,20 @@ struct ListedRequest {
 /// A version 5 transaction with one transparent output of `value` to `to`, encoded. It spends an
 /// output of a transaction the wallet does not know, so the wallet cannot compute its fee.
 fn payment(to: TransparentAddress, value: u64, expiry_height: u32) -> (TxId, Vec<u8>) {
+    payment_from(OutPoint::new([3; 32], 0), to, value, expiry_height)
+}
+
+/// A version 5 transaction that spends `coin` and has one transparent output of `value` to `to`,
+/// encoded.
+fn payment_from(
+    coin: OutPoint,
+    to: TransparentAddress,
+    value: u64,
+    expiry_height: u32,
+) -> (TxId, Vec<u8>) {
     let bundle = TransparentBundle::<TransparentAuthorized, Zatoshis>::from_parts(
         vec![TxIn::from_parts(
-            OutPoint::new([3; 32], 0),
+            coin,
             Script(zcash_script::script::Code(vec![])),
             u32::MAX,
         )],
@@ -472,6 +484,118 @@ fn a_reply_with_a_malformed_transaction_stores_nothing() {
     // The same transaction alone is stored, so the failure is what kept it out.
     assert!(wallet.store_history(&[(payment, mined)]));
     assert!(wallet.db().get_transaction(txid).expect("lookup").is_some());
+}
+
+/// Makes storing the transaction `txid` in `wallet` fail, as a failing database would, until
+/// [`allow_storing`] is called.
+fn refuse_to_store(wallet: &Wallet, txid: TxId) {
+    rusqlite::Connection::open(&wallet.path)
+        .expect("open")
+        .execute_batch(&format!(
+            "CREATE TRIGGER refuse_to_store BEFORE INSERT ON transactions
+             WHEN NEW.txid = X'{}'
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+            hex::encode(txid.as_ref())
+        ))
+        .expect("the refusal is installed");
+}
+
+/// Undoes [`refuse_to_store`].
+fn allow_storing(wallet: &Wallet) {
+    rusqlite::Connection::open(&wallet.path)
+        .expect("open")
+        .execute_batch("DROP TRIGGER refuse_to_store;")
+        .expect("the refusal is removed");
+}
+
+/// A reply is stored in one database transaction: when storing a later transaction of it fails,
+/// the transactions stored before it are rolled back, so none of the reply is stored.
+#[test]
+fn a_reply_whose_later_transaction_fails_to_store_stores_none_of_it() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let (first, first_payment) = payment(wallet.legacy_address(), 40_000, TIP + 40);
+    let (later, later_payment) = payment(wallet.legacy_address(), 50_000, TIP + 40);
+    // Stored by increasing mined height, so `later` is stored after `first`.
+    let reply = [
+        (later_payment, i64::from(TIP - 5)),
+        (first_payment, i64::from(TIP - 10)),
+    ];
+    refuse_to_store(&wallet, later);
+
+    assert!(!wallet.store_history(&reply));
+
+    assert!(
+        wallet
+            .db()
+            .get_transaction(first)
+            .expect("lookup")
+            .is_none(),
+        "the transaction stored before the failure is rolled back"
+    );
+    assert!(
+        wallet
+            .db()
+            .get_transaction(later)
+            .expect("lookup")
+            .is_none()
+    );
+
+    // Without the refusal the same reply is stored whole, so the refusal is what kept it out.
+    allow_storing(&wallet);
+    assert!(wallet.store_history(&reply));
+    assert!(
+        wallet
+            .db()
+            .get_transaction(first)
+            .expect("lookup")
+            .is_some()
+    );
+    assert!(
+        wallet
+            .db()
+            .get_transaction(later)
+            .expect("lookup")
+            .is_some()
+    );
+}
+
+/// A coin funded and spent in one block, the spend sent first, is stored as spent: its funding is
+/// stored before the spend, within the reply's one database transaction. Another coin of that
+/// block, left unspent, reads as unspent, so the lookup is not empty for every coin.
+#[test]
+fn a_coin_funded_and_spent_in_one_block_is_stored_as_spent() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    let (funding, funding_payment) = payment(wallet.legacy_address(), 40_000, TIP + 40);
+    let (unspent, unspent_payment) = payment(wallet.legacy_address(), 50_000, TIP + 40);
+    let (_, spend) = payment_from(
+        OutPoint::new(*funding.as_ref(), 0),
+        TransparentAddress::PublicKeyHash([1; 20]),
+        30_000,
+        TIP + 40,
+    );
+    let mined = i64::from(TIP - 10);
+
+    assert!(wallet.store_history(&[
+        (spend, mined),
+        (funding_payment, mined),
+        (unspent_payment, mined),
+    ]));
+
+    let db = wallet.db();
+    let target = TargetHeight::from(BlockHeight::from_u32(TIP + 1));
+    assert!(db.get_transaction(funding).expect("lookup").is_some());
+    assert!(
+        db.get_unspent_transparent_output(&OutPoint::new(*funding.as_ref(), 0), target)
+            .expect("lookup")
+            .is_none(),
+        "the coin is spent"
+    );
+    assert!(
+        db.get_unspent_transparent_output(&OutPoint::new(*unspent.as_ref(), 0), target)
+            .expect("lookup")
+            .is_some(),
+        "the coin left unspent reads as unspent"
+    );
 }
 
 /// An empty reply stores nothing and succeeds.
