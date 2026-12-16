@@ -297,6 +297,9 @@ extension BlockEnhancerImpl: BlockEnhancer {
                             }
                             retry = false
                         }
+                    } catch let error as CancellationError {
+                        // A stop is not a failed attempt, so it is not retried.
+                        throw error
                     } catch {
                         retries += 1
                         logger.error("BlockEnhancer [\(reqID)] type=\(typeName) attempt=\(retries) error_type=\(String(describing: type(of: error)))")
@@ -313,6 +316,8 @@ extension BlockEnhancerImpl: BlockEnhancer {
             }
 
             logger.info("BlockEnhancer cycle complete [\(cycleID)]")
+        } catch let error as CancellationError {
+            throw error
         } catch {
             logger.error("error enhancing transactions! \(error)")
             throw error
@@ -329,7 +334,8 @@ extension BlockEnhancerImpl: BlockEnhancer {
 extension BlockEnhancerImpl {
     /// Answers the wallet's post-quantum history requests: the part before NU8 locally, and the rest from the server, in
     /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round serves one 121-block slice
-    /// of each account's single post-quantum address, so the rest of a long history continues on the next pass.
+    /// of each account's single post-quantum address, so the rest of a long history continues on the next pass. A stopped
+    /// sync records nothing of the request it was reading and ends the pass.
     ///
     /// A request is recorded as checked only after the server's whole reply to it is stored. A request the server cannot
     /// serve, whose reply fails or holds more bytes than its blocks can, or whose `requestAt` is still ahead of `now` is
@@ -386,6 +392,8 @@ extension BlockEnhancerImpl {
                     try await answerPostQuantumHistoryRequest(request, blockRangeEnd: blockRangeEnd)
                     advanced = true
                     logger.info("BlockEnhancer [\(reqID)] post-quantum history recorded")
+                } catch let error as CancellationError {
+                    throw error
                 } catch {
                     failed.insert(request.address)
                     logger.error("BlockEnhancer [\(reqID)] post-quantum history not recorded: \(Self.addressFreeDescription(of: error))")
@@ -444,7 +452,8 @@ extension BlockEnhancerImpl {
 
     /// Fetches the server's reply to `request` over `[blockRangeStart, blockRangeEnd)`, bounded by
     /// `maxPostQuantumHistoryTransactions` (when more than one block is asked about), `maxTransactionBytes` and
-    /// `postQuantumHistoryByteBudget(blocks:)`.
+    /// `postQuantumHistoryByteBudget(blocks:)`. Throws `CancellationError` when its task is cancelled before the reply's end,
+    /// however the stream ended.
     private func fetchPostQuantumHistory(
         _ request: TransactionsInvolvingAddress,
         blockRangeEnd: UInt32
@@ -496,6 +505,9 @@ extension BlockEnhancerImpl {
             reply.append(PostQuantumHistoryTransaction(rawTransaction: rawTransaction.data.bytes, minedHeight: minedHeight))
         }
 
+        // A stream ends without an error when its reader is cancelled, so a reply that a stop cut short would otherwise read
+        // as whole and be recorded.
+        try Task.checkCancellation()
         return .complete(reply)
     }
 

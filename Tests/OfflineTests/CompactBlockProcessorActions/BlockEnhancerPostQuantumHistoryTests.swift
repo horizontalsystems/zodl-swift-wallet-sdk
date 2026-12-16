@@ -312,6 +312,61 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(wallet.recorded.notified[second]?.count, 3)
     }
 
+    /// Stopping the sync while a reply is still streaming stores nothing of it and records nothing, so the unread part of
+    /// the window is asked again on the next pass.
+    func testStoppingTheSyncWhileAReplyStreamsStoresAndRecordsNothing() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let (signal, signalContinuation) = AsyncStream.makeStream(of: Void.self)
+        let open = OSAllocatedUnfairLock<AsyncThrowingStream<RawTransaction, Error>.Continuation?>(initialState: nil)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
+            // The reply stays open until the test finishes it, as a reply a stop interrupts does.
+            open.withLock { $0 = continuation }
+            signalContinuation.yield()
+        }
+        let enhancer = makeEnhancer(rustBackend: rustBackend, service: service)
+
+        let task = Task { try await enhancer.enhance(at: 0...1) { _ in } }
+        for await _ in signal {
+            break
+        }
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("a stopped sync must throw CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+        open.withLock { $0?.finish() }
+
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// A reply that reports the sync stopped ends the pass. Its request is neither stored, recorded nor counted as failed,
+    /// and no other receiver is asked.
+    func testAStoppedReplyEndsThePassAndRecordsNothing() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first, second], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
+            continuation.finish(throwing: CancellationError())
+        }
+
+        do {
+            _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+            XCTFail("a stopped reply must end the pass with CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        XCTAssertEqual(service.getTaddressTransactionsModeCallsCount, 1)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
     /// A window whose reply passes the count limit is not stored: the server is asked again about its first half, and the
     /// rest of the window is asked as the wallet's next request. Each piece that fits is stored and recorded through its
     /// own last height.

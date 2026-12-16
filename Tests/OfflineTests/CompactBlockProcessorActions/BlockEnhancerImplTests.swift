@@ -277,4 +277,68 @@ final class BlockEnhancerImplTests: XCTestCase {
             "a failing status write is retried up to maxRetries within the cycle before being logged as exhausted"
         )
     }
+
+    /// A transparent-address reply that reports the sync stopped is not retried: the stop goes straight up.
+    func testAStoppedTransparentAddressReplyIsNotRetried() async throws {
+        let rustBackend = ZcashRustBackendWeldingMock()
+        let downloader = BlockDownloaderServiceMock()
+        let repository = TransactionRepositoryMock()
+        let service = LightWalletServiceMock()
+
+        service.getTaddressTransactionsModeClosure = { _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.finish(throwing: CancellationError())
+            }
+        }
+        rustBackend.transactionDataRequestsReturnValue = [
+            .transactionsInvolvingAddress(
+                TransactionsInvolvingAddress(
+                    address: "tmExampleTransparentAddress",
+                    isPostQuantum: false,
+                    blockRangeStart: 663_000,
+                    blockRangeEnd: 664_000,
+                    requestAt: nil,
+                    txStatusFilter: .all,
+                    outputStatusFilter: .all
+                )
+            )
+        ]
+        repository.findInLimitKindReturnValue = []
+
+        do {
+            _ = try await makeEnhancer(rustBackend: rustBackend, downloader: downloader, repository: repository, service: service)
+                .enhance(at: 663_100...663_200) { _ in }
+            XCTFail("a stopped reply must be passed up as CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        XCTAssertEqual(service.getTaddressTransactionsModeCallsCount, 1)
+    }
+
+    /// A transaction fetch that reports the sync stopped is not retried either.
+    func testAStoppedTransactionFetchIsNotRetried() async throws {
+        let rustBackend = ZcashRustBackendWeldingMock()
+        let downloader = BlockDownloaderServiceMock()
+        let repository = TransactionRepositoryMock()
+
+        rustBackend.transactionDataRequestsReturnValue = [.enhancement(rawID.bytes)]
+        // The generated mock throws its `ThrowableError` before it counts the call, so a closure counts the attempts.
+        let attempts = CallCounter()
+        downloader.fetchTransactionTxIdModeClosure = { _, _ in
+            _ = attempts.next()
+            throw CancellationError()
+        }
+        repository.findInLimitKindReturnValue = []
+
+        do {
+            _ = try await makeEnhancer(rustBackend: rustBackend, downloader: downloader, repository: repository)
+                .enhance(at: 663_100...663_200) { _ in }
+            XCTFail("a stopped fetch must be passed up as CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        XCTAssertEqual(attempts.next(), 2, "the fetch is attempted once, so the next count is 2")
+    }
 }
