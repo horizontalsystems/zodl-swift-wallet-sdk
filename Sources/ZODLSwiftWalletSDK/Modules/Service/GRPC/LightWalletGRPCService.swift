@@ -427,32 +427,33 @@ class LightWalletGRPCService: LightWalletService {
             throw ZcashError.grpcServiceCalledWithTorMode
         }
 
-        // Dropping a response stream does not cancel its call, so the call is kept and cancelled when the reader stops,
-        // whether it stops early or the stream ends. Otherwise a busy reply keeps downloading until the server is done
-        // or the streaming deadline passes.
-        let call = compactTxStreamer.makeGetTaddressTransactionsCall(
-            request,
-            callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+        // Dropping a response stream does not cancel its call, so the call is kept in a holder that cancels it when the
+        // stream is released, whether the reader stops early or reads to the end. Otherwise a busy reply keeps
+        // downloading until the server is done or the streaming deadline passes. The stream pulls one message at a time, so
+        // it adds no buffer of its own to the one grpc-swift keeps.
+        let holder = CancellingCall(
+            compactTxStreamer.makeGetTaddressTransactionsCall(
+                request,
+                callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+            )
         )
+        var iterator = holder.call.responseStream.makeAsyncIterator()
 
-        return AsyncThrowingStream { continuation in
-            let reader = Task {
-                do {
-                    for try await rawTransaction in call.responseStream {
-                        continuation.yield(rawTransaction)
-                    }
-                    continuation.finish()
-                } catch is CancellationError {
-                    // The reader stopped, so nobody is left to see an error.
-                    continuation.finish()
-                } catch {
-                    let serviceError = error.mapToServiceError()
-                    continuation.finish(throwing: ZcashError.serviceGetTaddressTxidsFailed(serviceError))
+        return AsyncThrowingStream() {
+            do {
+                guard let rawTransaction = try await iterator.next() else {
+                    holder.call.cancel()
+                    return nil
                 }
-            }
-            continuation.onTermination = { _ in
-                reader.cancel()
-                call.cancel()
+                return rawTransaction
+            } catch is CancellationError {
+                // The reader stopped, so nobody is left to see an error.
+                holder.call.cancel()
+                return nil
+            } catch {
+                holder.call.cancel()
+                let serviceError = error.mapToServiceError()
+                throw ZcashError.serviceGetTaddressTxidsFailed(serviceError)
             }
         }
     }
@@ -563,5 +564,19 @@ class ConnectionStatusManager: ConnectivityStateDelegate {
 
     func connectivityStateDidChange(from oldState: ConnectivityState, to newState: ConnectivityState) {
         connectionStateChange?(oldState.toConnectionState(), newState.toConnectionState())
+    }
+}
+
+/// Keeps a `getTaddressTransactions` call and cancels it when the last reference goes, which is when the stream reading it
+/// is released.
+private final class CancellingCall: Sendable {
+    let call: GRPCAsyncServerStreamingCall<TransparentAddressBlockFilter, RawTransaction>
+
+    init(_ call: GRPCAsyncServerStreamingCall<TransparentAddressBlockFilter, RawTransaction>) {
+        self.call = call
+    }
+
+    deinit {
+        call.cancel()
     }
 }
