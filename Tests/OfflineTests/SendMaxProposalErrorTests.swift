@@ -98,6 +98,27 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure))
     }
 
+    // MARK: - ZIP 218 action limits
+
+    /// Every call that classifies a proposal types a transaction over a ZIP 218 limit, and the case
+    /// carries nothing of the transaction.
+    func testAShieldedActionLimitIsTypedOnEveryProposalCall() {
+        let failure = report(.shieldedActionLimitExceeded)
+
+        XCTAssertEqual(
+            proposalError(for: failure, wrap: ZcashError.rustProposeTransfer),
+            .rustProposalShieldedActionLimitExceeded
+        )
+        XCTAssertEqual(pcztProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(sendMaxProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(ZcashError.rustProposalShieldedActionLimitExceeded.code.rawValue, "ZRUST0207")
+        XCTAssertNil(ZcashError.rustProposalShieldedActionLimitExceeded.detail)
+    }
+
+    func testRustErrorKindDecodesTheShieldedActionLimit() {
+        XCTAssertEqual(RustErrorKind(ffiValue: 39), .shieldedActionLimitExceeded)
+    }
+
     // MARK: - Codes and messages
 
     func testNewCasesHaveTheirOwnCodesAndNoDetail() {

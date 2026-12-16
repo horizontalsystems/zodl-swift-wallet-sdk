@@ -331,6 +331,43 @@ case .quantumSafeAccountNotSeedDerived, .quantumSafeDerivationRefused:
 }
 ```
 
+## `ZcashError.rustProposalShieldedActionLimitExceeded` — a transaction over a ZIP 218 action limit
+
+A transaction that exceeds a shielded action limit of ZIP 218 cannot be included in any block. It used to
+reach the wallet as the call site's own case (`rustProposeTransfer`, `rustCreateToAddress`,
+`rustCreatePCZTFromProposal` and the like) with an unclassified, redacted message. It is now
+`ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and `RustErrorKind` gains
+`shieldedActionLimitExceeded` (39) in the report of the cases it replaces.
+
+It is thrown when a transfer is proposed, when a proposal is turned into transactions or into a PCZT, and for
+a send-max or a Quantum Safe move whose transaction is created over the limits. A send-max proposal or a
+Quantum Safe move proposal over the limits is not refused when it is proposed, so `proposeSendMax`
+and `proposeQuantumSafeMove` still return it, and the failure comes when its transaction is created.
+The shielding proposals keep throwing their own case for it.
+
+Before:
+
+```swift
+do {
+    _ = try await synchronizer.proposeTransfer(accountUUID: account, recipient: recipient, amount: amount, memo: nil)
+} catch ZcashError.rustProposeTransfer {
+    // Could be anything, including a transaction over the limits.
+}
+```
+
+After:
+
+```swift
+do {
+    _ = try await synchronizer.proposeTransfer(accountUUID: account, recipient: recipient, amount: amount, memo: nil)
+} catch ZcashError.rustProposalShieldedActionLimitExceeded {
+    // Pay in several smaller transactions, or consolidate small notes first.
+}
+```
+
+An exhaustive `switch` over `ZcashError`, `ZcashErrorCode` or `RustErrorKind` stops compiling until the new case
+is handled.
+
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 
 `UnifiedAddress.ReceiverTypecodes` has a new case for the receiver typecode `0x04`. Before, that

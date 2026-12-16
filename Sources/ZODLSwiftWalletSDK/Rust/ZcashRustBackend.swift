@@ -3543,6 +3543,9 @@ nonisolated func proposalError(
     case .transparentMemo:
         return .rustProposalTransparentMemo
 
+    case .shieldedActionLimitExceeded:
+        return .rustProposalShieldedActionLimitExceeded
+
     case .quantumSafeSeedRequired:
         return .rustCreateToAddressQuantumSafeSeedRequired
 

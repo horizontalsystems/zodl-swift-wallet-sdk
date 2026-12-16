@@ -77,6 +77,9 @@ public enum RustErrorKind: UInt32, Equatable {
     /// A transaction of a server's reply to a post-quantum history request cannot be parsed, or is longer than the
     /// largest block. Nothing of the reply was stored.
     case pqHistoryTransactionInvalid = 38
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include it. Paying in several
+    /// smaller transactions, or consolidating small notes first, spends fewer notes in each.
+    case shieldedActionLimitExceeded = 39
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

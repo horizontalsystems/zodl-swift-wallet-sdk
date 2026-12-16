@@ -6,6 +6,7 @@ use std::convert::Infallible;
 use zcash_client_backend::data_api::error::PcztError;
 use zcash_client_backend::zip321::TransactionRequest;
 use zcash_primitives::transaction::TxVersion;
+use zcash_protocol::zip218::ShieldedCounts;
 
 type TestError = WalletError<Infallible, Infallible, Infallible, Infallible, Infallible, u32>;
 
@@ -192,6 +193,46 @@ fn any_other_proposal_error_is_still_an_invalid_proposal() {
 /// own kind, with a constant message that carries neither the amount nor the version.
 ///
 /// `PqReceiverRequiresV7` is not reached from any SDK path today: upstream raises it only once
+/// The refusal `zcash_client_backend` reports for a transaction over a ZIP 218 limit, built from
+/// counts since `ShieldedLimitExceeded` has no public constructor.
+fn over_the_action_limit(counts: ShieldedCounts) -> ProposalError {
+    match counts.check_transaction_limits() {
+        Err(exceeded) => ProposalError::ShieldedActionLimitExceeded(exceeded),
+        Ok(()) => panic!("the counts are within every ZIP 218 limit"),
+    }
+}
+
+/// A transaction over a ZIP 218 limit is its own kind, whichever limit it exceeds, and the
+/// message names the limit without reporting the counts of the transaction.
+#[test]
+fn a_transaction_over_a_zip_218_limit_is_classified_and_names_the_limit() {
+    let cases = [
+        (ShieldedCounts::new(0, 0, 4_321, 0, 0), "Orchard action"),
+        (ShieldedCounts::new(0, 0, 0, 4_321, 0), "Ironwood action"),
+        (ShieldedCounts::new(2_000, 2_000, 0, 0, 0), "Sapling"),
+        (ShieldedCounts::new(0, 0, 0, 0, 7_654), "Sprout"),
+    ];
+    for (counts, named) in cases {
+        let proposal = over_the_action_limit(counts);
+        let from_wallet = ClassifiedError::classify_proposing(
+            "propose_transfer",
+            &TestError::Proposal(proposal.clone()),
+        );
+        let from_check = ClassifiedError::classify_proposal("propose_transfer", &proposal);
+
+        for e in [from_wallet, from_check] {
+            assert_eq!(e.kind(), ErrorKind::ShieldedActionLimitExceeded);
+            assert_eq!(e.kind() as u32, 39);
+            assert_eq!(e.amounts(), None);
+            let rendered = e.to_string();
+            assert!(rendered.contains(named), "{rendered}");
+            for digit_run in ["4321", "2000", "7654"] {
+                assert!(!rendered.contains(digit_run), "{rendered}");
+            }
+        }
+    }
+}
+
 /// NU8 is active and a proposal is pinned to a version other than 7, and the SDK never pins one.
 /// Before NU8 the input selector refuses the address instead, which proposing classifies as
 /// `NoSupportedReceivers` too (see `pool_selection::tests` and `send_max::tests`).

@@ -284,6 +284,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app's own shares, for a diagnostics screen.
 - `api.swapkit.dev` maps to the mainnet-only gateway alias `swapkit.zodl.com`, whose credentials the
   gateway adds; its traffic counts under the `.swaps` health scope.
+- `ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`) reports a transaction over a shielded
+  action limit of ZIP 218, which no block can include. It is thrown when a transfer is proposed
+  (`proposeTransfer`), when a proposal is turned into transactions (`createProposedTransactions`) or into a
+  PCZT (`createPCZTFromProposal`), and by the shielding proposals only as the unclassified case they always
+  threw. A send-max proposal or a Quantum Safe move proposal that is over the limits is not refused when it is
+  proposed: it fails when its transaction is created, with this case. Pay in several smaller transactions, or
+  consolidate small notes first.
 
 ## Changed
 
@@ -607,6 +614,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gains `.pqHistoryTransactionInvalid` (38), a transaction of a server's reply to a post-quantum history request
   that cannot be parsed or is longer than the largest block. An exhaustive `switch` over `ZcashError`,
   `ZcashErrorCode` or `RustErrorKind` stops compiling until the new cases are handled; see `MIGRATING.md`.
+- `ZcashError` gains `.rustProposalShieldedActionLimitExceeded` and `RustErrorKind` gains
+  `.shieldedActionLimitExceeded` (39). An exhaustive `switch` over either stops compiling until the new case is
+  handled; see `MIGRATING.md`.
 
 ## Fixed
 
