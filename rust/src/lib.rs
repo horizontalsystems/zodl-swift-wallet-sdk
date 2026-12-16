@@ -894,6 +894,148 @@ pub unsafe extern "C" fn zcashlc_get_quantum_safe_address(
     unwrap_exc_or_null(res)
 }
 
+/// The result of [`zcashlc_quote_quantum_safe_move`] when it fails. The fee of a move is never
+/// negative, so the result cannot be mistaken for one.
+const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
+
+/// Prices the move of the account's funds to its post-quantum receiver: the fee, in zatoshis, of the
+/// transaction `zcashlc_propose_quantum_safe_move` proposes for the same `sources`. The move pays
+/// the account's post-quantum receiver at external index 0, which `zcashlc_provision_pq_receivers`
+/// stores, and it deducts the fee from the payment. The quote is returned even when the selected
+/// value would pay only the fee. Nothing is written.
+///
+/// Returns `-1` on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as before `zcashlc_provision_pq_receivers` has run;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
+///   smallest amount a post-quantum output may carry;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::InsufficientFunds`] when the selected value does not cover the fee and a positive
+///   payment, with its amounts;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs.
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quote_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> i64 {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        let fee = quantum_safe::quote_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+        Ok(i64::from(ZatBalance::from(fee)))
+    });
+    unwrap_exc_or(res, QUOTE_QUANTUM_SAFE_MOVE_FAILED)
+}
+
+/// Proposes the move of the account's funds to its post-quantum receiver: one version 7 transaction
+/// that pays the account's post-quantum receiver at external index 0, which
+/// `zcashlc_provision_pq_receivers` stores, from the pools `sources` chooses. The fee is deducted
+/// from the payment, and change returns as one internal Ironwood note. The proposal is returned as
+/// `zcashlc_propose_transfer` returns one, and can be authorized and made ready for submission to
+/// the network with `zcashlc_create_proposed_transaction`. The wallet is not modified.
+///
+/// Returns null on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as before `zcashlc_provision_pq_receivers` has run;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
+///   smallest amount a post-quantum output may carry;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::InsufficientFunds`] when the selected value does not cover the fee and a positive
+///   payment, with its amounts;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs.
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_propose_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> *mut ffi::BoxedSlice {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        let proposal = quantum_safe::propose_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
+    });
+    unwrap_exc_or_null(res)
+}
+
 /// Adds the next available account-level spend authority, given the current set of [ZIP 316]
 /// account identifiers known, to the wallet database.
 ///

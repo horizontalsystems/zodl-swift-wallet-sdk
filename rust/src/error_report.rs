@@ -120,6 +120,27 @@ pub enum ErrorKind {
     /// Every post-quantum receiver of the account's issue window is already used, so the wallet
     /// has none left to issue as the account's post-quantum address.
     QuantumSafeAddressWindowFull = 29,
+    /// The account's post-quantum receiver at external index 0, which the move to Quantum Safe pays,
+    /// is not stored in the wallet: set up the account's post-quantum receivers from its seed
+    /// first.
+    PqTransferNoReceiver = 30,
+    /// The move to Quantum Safe leaves change, which returns as an Ironwood note, but the account
+    /// has no Ironwood receiver to return it to.
+    PqTransferNoIronwoodReceiver = 31,
+    /// What the move to Quantum Safe would pay the account's post-quantum receiver, after the fee,
+    /// is below the smallest amount a post-quantum output may carry.
+    PqPaymentBelowDustThreshold = 32,
+    /// A shielded source of the move to Quantum Safe cannot give the requested value, or, for a
+    /// source that takes everything, holds notes that are not spendable yet.
+    PqTransferInsufficientSource = 33,
+    /// The move to Quantum Safe asked for an exact value from the legacy transparent source, which
+    /// can give only everything.
+    PqTransferExactLegacyUnsupported = 34,
+    /// The move to Quantum Safe would leave legacy transparent funds behind that are worth moving.
+    ShieldingIncomplete = 35,
+    /// NU8 is not active at the next block, and the move to Quantum Safe needs a version 7
+    /// transaction.
+    IncompatibleTxVersion = 36,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.
@@ -238,6 +259,50 @@ impl ClassifiedError {
                 "the transaction proposal was rejected as invalid",
             ),
         }
+    }
+
+    /// Classifies a failure from quoting or proposing the move to Quantum Safe.
+    ///
+    /// The refusals the move adds to `zcash_client_backend`'s proposal errors each have an
+    /// [`ErrorKind`] of their own, and a shortfall is [`ErrorKind::InsufficientFunds`] with its
+    /// amounts. Anything else is classified as [`Self::classify_greedy_proposing`] classifies it.
+    /// No message carries an amount.
+    pub fn classify_quantum_safe_move<DbE, CtE, FeeE, ChE, NoteRef>(
+        context: &'static str,
+        e: &WalletError<DbE, CtE, GreedyInputSelectorError, FeeE, ChE, NoteRef>,
+    ) -> Self {
+        let (kind, message) = match e {
+            WalletError::Proposal(ProposalError::PqTransferNoReceiver) => (
+                ErrorKind::PqTransferNoReceiver,
+                "the account's post-quantum receiver is not set up; set it up from the account's seed first",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferNoIronwoodReceiver) => (
+                ErrorKind::PqTransferNoIronwoodReceiver,
+                "the move leaves change and the account has no Ironwood receiver to return it to",
+            ),
+            WalletError::Proposal(ProposalError::PqPaymentBelowDustThreshold { .. }) => (
+                ErrorKind::PqPaymentBelowDustThreshold,
+                "the amount to move, after the fee, is below the smallest a post-quantum output may carry",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferInsufficientSource { .. }) => (
+                ErrorKind::PqTransferInsufficientSource,
+                "a source of the move cannot give the requested value, or holds notes that are not spendable yet",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferExactLegacyUnsupported) => (
+                ErrorKind::PqTransferExactLegacyUnsupported,
+                "legacy transparent funds can only be moved in full, not in an exact amount",
+            ),
+            WalletError::Proposal(ProposalError::ShieldingIncomplete { .. }) => (
+                ErrorKind::ShieldingIncomplete,
+                "the move would leave legacy transparent funds behind",
+            ),
+            WalletError::Proposal(ProposalError::IncompatibleTxVersion(_)) => (
+                ErrorKind::IncompatibleTxVersion,
+                "the move needs a network upgrade that is not active yet",
+            ),
+            other => return Self::classify_greedy_proposing(context, other),
+        };
+        Self::new(context, kind, message)
     }
 
     /// An [`ErrorKind::NoSupportedReceivers`] classification, however upstream reported it.

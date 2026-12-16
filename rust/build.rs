@@ -32,6 +32,7 @@ fn main() {
         .with_language(cbindgen::Language::C)
         .rename_item("Account", "FfiAccount")
         .rename_item("QuantumSafeConditions", "FfiQuantumSafeConditions")
+        .rename_item("QuantumSafeMoveSources", "FfiQuantumSafeMoveSources")
         .rename_item("Uuid", "FfiUuid")
         .rename_item("Accounts", "FfiAccounts")
         .rename_item("BinaryKey", "FFIBinaryKey")

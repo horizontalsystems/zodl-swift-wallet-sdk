@@ -165,6 +165,41 @@ pub unsafe extern "C" fn zcashlc_free_quantum_safe_conditions(ptr: *mut QuantumS
     }
 }
 
+/// The kind of a shielded source pool that takes nothing from it in the move to Quantum Safe: the
+/// pool is left untouched, and its value field is ignored.
+pub const QUANTUM_SAFE_SOURCE_NONE: u32 = 0;
+
+/// The kind of a shielded source pool that gives exactly the value field, in zatoshis, before the
+/// fee is deducted. Any excess value of the notes selected for it returns as change.
+pub const QUANTUM_SAFE_SOURCE_EXACT: u32 = 1;
+
+/// The kind of a shielded source pool that gives every note that is spendable now, and ignores its
+/// value field.
+pub const QUANTUM_SAFE_SOURCE_MAX: u32 = 2;
+
+/// Where the move to Quantum Safe takes its funds from. Each shielded pool has a kind, one of
+/// [`QUANTUM_SAFE_SOURCE_NONE`], [`QUANTUM_SAFE_SOURCE_EXACT`] and [`QUANTUM_SAFE_SOURCE_MAX`], and
+/// a value that only [`QUANTUM_SAFE_SOURCE_EXACT`] reads. Any other kind, and an exact value above
+/// the maximum amount of money, is refused.
+#[repr(C)]
+pub struct QuantumSafeMoveSources {
+    /// The kind of the Sapling source.
+    pub(crate) sapling_kind: u32,
+    /// The value in zatoshis of an exact Sapling source.
+    pub(crate) sapling_value: u64,
+    /// The kind of the Orchard source.
+    pub(crate) orchard_kind: u32,
+    /// The value in zatoshis of an exact Orchard source.
+    pub(crate) orchard_value: u64,
+    /// The kind of the Ironwood source.
+    pub(crate) ironwood_kind: u32,
+    /// The value in zatoshis of an exact Ironwood source.
+    pub(crate) ironwood_value: u64,
+    /// Whether the move takes every legacy transparent output of the account as well. A legacy
+    /// transparent source is never partial: it fails if any output of it would be left behind.
+    pub(crate) transparent: bool,
+}
+
 /// What importing a unified full viewing key would do, given the account in the wallet that
 /// shares an incoming viewing key component (Orchard, Sapling or transparent P2PKH) with it. The
 /// values are part of the C contract.

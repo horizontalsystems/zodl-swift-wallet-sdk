@@ -69,6 +69,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_quote_quantum_safe_move(db_data, db_data_len, network_id, account_uuid_bytes, sources,
+  confirmations_policy)` returns the fee, in zatoshis, of moving the account's funds to its
+  post-quantum receiver at external index 0, or `-1` with the last error set. It writes nothing.
+  `zcashlc_propose_quantum_safe_move` takes the same arguments and returns the proposal, encoded as
+  `zcashlc_propose_transfer` returns one (free it with `zcashlc_free_boxed_slice`), or null with the
+  last error set. `sources` is an `FfiQuantumSafeMoveSources`: for each of Sapling, Orchard and
+  Ironwood, a kind (`QUANTUM_SAFE_SOURCE_NONE` 0, `QUANTUM_SAFE_SOURCE_EXACT` 1 or
+  `QUANTUM_SAFE_SOURCE_MAX` 2) and a value in zatoshis that only an exact kind reads, and
+  `transparent`, which takes every legacy transparent output. A maximum source takes the notes that
+  are spendable now. Legacy transparent funds cannot be moved in an exact amount, and fail if any
+  would be left behind. The transaction is version 7, the fee is deducted from what the receiver is
+  paid, and change returns as one internal Ironwood note. The receivers must be set up first with
+  `zcashlc_provision_pq_receivers`. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
+  `PqTransferNoIronwoodReceiver` (31), `PqPaymentBelowDustThreshold` (32),
+  `PqTransferInsufficientSource` (33), `PqTransferExactLegacyUnsupported` (34),
+  `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is not active at the next block),
+  and with `InsufficientFunds` and `ScanRequired` as `zcashlc_propose_transfer` does. An unknown
+  source kind, or an exact value above the maximum amount of money, fails with no kind.
 - `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
   unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
   recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is

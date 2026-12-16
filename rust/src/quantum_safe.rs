@@ -15,9 +15,11 @@ use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
 
 mod address;
 mod receivers;
+mod transfer;
 
 pub(crate) use address::{QuantumSafeAddressError, quantum_safe_address};
 pub(crate) use receivers::{ProvisionOutcome, ProvisionReceiversError, provision_pq_receivers};
+pub(crate) use transfer::{move_sources, propose_move, quote_move};
 
 #[cfg(test)]
 mod tests;
