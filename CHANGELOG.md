@@ -621,6 +621,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ZcashError` gains `.rustProposalShieldedActionLimitExceeded` and `RustErrorKind` gains
   `.shieldedActionLimitExceeded` (39). An exhaustive `switch` over either stops compiling until the new case is
   handled; see `MIGRATING.md`.
+- The move to Quantum Safe and its submission add more error cases. `RustErrorKind` gains
+  `pqTransferNoReceiver` (30), `pqTransferNoIronwoodReceiver` (31), `pqPaymentBelowDustThreshold` (32),
+  `pqTransferInsufficientSource` (33), `pqTransferExactLegacyUnsupported` (34), `shieldingIncomplete` (35) and
+  `incompatibleTxVersion` (36). `ZcashError` and `ZcashErrorCode` gain `rustQuantumSafeMoveNoReceiver` (`ZRUST0194`),
+  `rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`), `rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`),
+  `rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`), `rustQuantumSafeMoveExactLegacyUnsupported` (`ZRUST0198`),
+  `rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`), `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`),
+  `rustQuantumSafeMove(_:)` (`ZRUST0201`), `rustProposalShieldedActionLimitExceeded` (`ZRUST0207`),
+  `quantumSafeMoveProposalNotSubmittable` (`ZQSAFE0002`), `quantumSafeMoveDuplicateSource` (`ZQSAFE0003`) and
+  `quantumSafeMoveInvalidAmount` (`ZQSAFE0004`). An exhaustive `switch` over `RustErrorKind`, `ZcashError` or
+  `ZcashErrorCode` stops compiling until these are handled; see [MIGRATING.md](MIGRATING.md).
 
 ## Fixed
 
