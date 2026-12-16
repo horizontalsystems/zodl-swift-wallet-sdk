@@ -75,10 +75,10 @@ struct BlockEnhancerImpl {
     /// the longest kind would be 24.2 GB. A longer reply fails the request, and nothing of it is stored.
     static let maxPostQuantumHistoryBytes = 242_000_000
 
-    /// The most rounds of post-quantum history requests one enhance pass answers. A request the server answers is issued
-    /// again for the next range of blocks, so a wallet far behind the chain tip would otherwise answer requests for as
-    /// long as it is behind; the next pass picks up where this one stopped.
-    static let maxPostQuantumHistoryRounds = 64
+    /// The most rounds of post-quantum history requests one enhance pass answers. One round serves one 121-block slice
+    /// (one transaction-expiry interval) of each account's single post-quantum address (a ZIP 333 window of 1), so one pass
+    /// covers about 60,500 blocks, as the Android SDK's cap of 500 does. The rest continues on the next pass.
+    static let maxPostQuantumHistoryRounds = 500
 
     let blockDownloaderService: BlockDownloaderService
     let rustBackend: ZcashRustBackendWelding
@@ -309,7 +309,8 @@ extension BlockEnhancerImpl: BlockEnhancer {
 
 extension BlockEnhancerImpl {
     /// Answers the wallet's post-quantum history requests: the part before NU8 locally, and the rest from the server, in
-    /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached.
+    /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round serves one 121-block slice
+    /// of each account's single post-quantum address, so the rest of a long history continues on the next pass.
     ///
     /// A request is recorded as checked only after the server's whole reply to it is stored. A request the server cannot
     /// serve, whose reply fails or is too long, or whose `requestAt` is still ahead of `now` is left for a later pass, and

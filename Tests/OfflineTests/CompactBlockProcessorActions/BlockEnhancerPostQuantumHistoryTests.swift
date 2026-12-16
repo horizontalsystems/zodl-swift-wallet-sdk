@@ -471,6 +471,25 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(wallet.recorded.notified[first]?.last, BlockHeight(nu8 + window * rounds - 1))
     }
 
+    /// One pass answers 500 rounds of one address, as the Android SDK does, and the next pass resumes at the 501st.
+    func testOnePassAnswersUpTo500PostQuantumHistoryRounds() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + window * 600)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+        let enhancer = makeEnhancer(rustBackend: rustBackend, service: service)
+
+        _ = try await enhancer.enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(wallet.recorded.notified[first]?.count, 500)
+        XCTAssertEqual(wallet.recorded.notified[first]?.last, BlockHeight(nu8 + window * 500 - 1))
+
+        _ = try await enhancer.enhance(at: 0...1) { _ in }
+
+        // The 600 windows below the tip are followed by the window that holds the tip itself.
+        XCTAssertEqual(wallet.recorded.notified[first]?.count, 601)
+        XCTAssertEqual(wallet.recorded.notified[first]?.dropFirst(500).first, BlockHeight(nu8 + window * 501 - 1))
+    }
+
     /// Unmined transactions in the reply to a request for mined history are not stored.
     func testUnminedTransactionsAreLeftOutOfMinedHistory() async throws {
         let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 100)
