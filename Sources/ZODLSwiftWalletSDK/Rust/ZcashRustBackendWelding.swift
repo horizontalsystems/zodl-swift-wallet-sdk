@@ -601,11 +601,12 @@ protocol ZcashRustBackendWelding {
     ///   - accountUUID: the account whose funds would move.
     ///   - sources: where the move takes funds from. A pool appears at most once.
     /// - Throws: `quantumSafeMoveDuplicateSource` or `quantumSafeMoveInvalidAmount` for sources the FFI cannot express, one of
-    ///   `rustQuantumSafeMoveNoReceiver`, `rustQuantumSafeMoveNoIronwoodReceiver`, `rustQuantumSafeMovePaymentBelowDustThreshold`,
+    ///   `rustQuantumSafeMoveNoReceiver`, `rustQuantumSafeMoveNoIronwoodReceiver`,
     ///   `rustQuantumSafeMoveInsufficientSource`, `rustQuantumSafeMoveExactLegacyUnsupported`,
     ///   `rustQuantumSafeMoveShieldingIncomplete` or `rustQuantumSafeMoveIncompatibleTxVersion` for those refusals,
-    ///   `rustProposalScanRequired` or `rustProposalInsufficientFunds`, and `rustQuantumSafeMove` with a redacted message for
-    ///   any other failure.
+    ///   `rustProposalScanRequired`, and `rustQuantumSafeMove` with a redacted message for any other failure. The quote
+    ///   is returned even when the move would pay only the fee or a dust payment, so it never throws
+    ///   `rustQuantumSafeMovePaymentBelowDustThreshold` or `rustProposalInsufficientFunds`; only the proposal does.
     func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi
 
     /// Proposes the move of the account's funds to its post-quantum receiver, as one transaction whose fee comes out of

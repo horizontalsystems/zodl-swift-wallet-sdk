@@ -436,7 +436,8 @@ public protocol Synchronizer: AnyObject {
     /// with the fee of `.shielded(pool, .max)`.
     ///
     /// The fee is taken out of the moved amount, not added to it. This call throws the errors of
-    /// `proposeQuantumSafeMove(accountUUID:sources:)` for the same sources.
+    /// `proposeQuantumSafeMove(accountUUID:sources:)` for the same sources, except
+    /// `rustQuantumSafeMovePaymentBelowDustThreshold` and `rustProposalInsufficientFunds`, which only the proposal throws.
     ///
     /// - Parameter accountUUID: the account whose funds would move.
     /// - Parameter sources: where the move would take funds from. A pool may appear once.

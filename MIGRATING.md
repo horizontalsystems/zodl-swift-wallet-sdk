@@ -115,8 +115,9 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
   - `rustQuantumSafeAddress` (`ZRUST0191`), with a redacted message, when the wallet cannot be read or
     written.
 
-- `proposeQuantumSafeMove(accountUUID:sources:)` and `quantumSafeMoveFee(accountUUID:sources:)` throw the
-  next ten, none of which carries an amount, a source or the account:
+- `proposeQuantumSafeMove(accountUUID:sources:)` throws the next ten, and `quantumSafeMoveFee(accountUUID:sources:)`
+  all but `rustQuantumSafeMovePaymentBelowDustThreshold` (the fee is quoted even when the move would pay only the
+  fee or a dust payment), none of which carries an amount, a source or the account:
   - `rustQuantumSafeMoveNoReceiver` (`ZRUST0194`): call `provisionQuantumSafeReceivers(accountUUID:seed:)`
     with the account's seed, then try again.
   - `rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`): the move leaves change and the account has no
@@ -285,8 +286,8 @@ let results = try await synchronizer.createProposedTransactions(proposal: propos
   (`ZRUST0189`) and `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) for them.
 - `pqTransferNoReceiver` (30), `pqTransferNoIronwoodReceiver` (31), `pqPaymentBelowDustThreshold` (32),
   `pqTransferInsufficientSource` (33), `pqTransferExactLegacyUnsupported` (34), `shieldingIncomplete` (35)
-  and `incompatibleTxVersion` (36): `quantumSafeMoveFee(accountUUID:sources:)` or
-  `proposeQuantumSafeMove(accountUUID:sources:)` refused the move. They throw `rustQuantumSafeMoveNoReceiver`
+  and `incompatibleTxVersion` (36): `proposeQuantumSafeMove(accountUUID:sources:)` refused the move, and
+  `quantumSafeMoveFee(accountUUID:sources:)` too except for `pqPaymentBelowDustThreshold`. They throw `rustQuantumSafeMoveNoReceiver`
   (`ZRUST0194`) to `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`) for them, in that order.
 - `quantumSafeSeedRequired` (37): the transaction spends Quantum Safe funds and the call passed no seed. The
   seedless `createProposedTransactions` overloads throw `rustCreateToAddressQuantumSafeSeedRequired`
