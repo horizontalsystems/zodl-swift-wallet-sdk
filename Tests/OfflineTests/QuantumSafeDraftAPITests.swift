@@ -75,7 +75,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         XCTAssertEqual(funds, QuantumSafeMovableFunds(shieldedPools: [.orchard: Zatoshi(3_100_000)], transparent: nil))
     }
 
-    func testNoTransactionIsAQuantumSafeMoveYet() {
+    func testAnOrdinaryTransactionIsNotAQuantumSafeMove() {
         let data = TestsData(networkType: .testnet)
         XCTAssertNil(data.pendingTransactionEntity.quantumSafeMoveValue)
     }

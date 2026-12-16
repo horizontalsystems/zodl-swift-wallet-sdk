@@ -180,8 +180,7 @@ extension DerivationTool: KeyValidation {
         backend.isValidUnifiedIncomingViewingKey(uivk)
     }
 
-    // UPSTREAM(lrz): PCZT support for post-quantum receivers, so that a Keystone or Ledger account can pay one
-    // UPSTREAM(lrz): wallet support to see and spend post-quantum transparent funds (COR-3360, COR-3361, zcash/librustzcash#3540)
+    // UPSTREAM(firmware): Keystone and Ledger cannot sign post-quantum transparent payments yet
     /// Tells whether paying `recipient` goes to a post-quantum transparent output.
     ///
     /// This is a pure check: it reads no wallet and does not say whether NU8 is active. It is `true` only for a

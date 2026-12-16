@@ -98,7 +98,7 @@ pub(crate) fn pczt_creation_error<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
 where
     WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>: fmt::Display,
 {
-    // UPSTREAM(lrz): PCZT support for post-quantum receivers
+    // UPSTREAM(firmware): Keystone and Ledger cannot sign post-quantum transparent payments yet
     if matches!(e, WalletError::Pczt(PcztError::PqReceiverNotSupported)) {
         debug!("{CREATE_PCZT_CONTEXT} failed: {e}");
         return PcztCreationError::PqReceiverNotSupported(ClassifiedError::classify(

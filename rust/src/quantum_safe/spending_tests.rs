@@ -24,7 +24,11 @@ use zcash_client_backend::{
         Account as _, CoinbaseFilter, InputSource as _, MaxSpendMode, WalletRead as _,
         WalletTest as _, WalletWrite as _,
         testing::{AddressType, TestBuilder, TestState},
-        wallet::{ConfirmationsPolicy, create_proposed_transactions, propose_shielding},
+        wallet::{
+            ConfirmationsPolicy, create_proposed_transactions,
+            pq_transfer::{PqTransferAmount, PqTransferSources},
+            propose_shielding,
+        },
     },
     wallet::{OvkPolicy, WalletTransparentOutput},
     zip321::{Payment, TransactionRequest},
@@ -466,6 +470,105 @@ fn a_signer_for_another_seed_is_refused() {
         .expect("the mismatch is classified");
     assert_eq!(classified.kind(), ErrorKind::QuantumSafeSeedMismatch);
     assert!(!format!("{reported:?}").contains(&hex::encode(another_seed)));
+}
+
+// The history of a move
+
+/// The `v_transactions` columns that tell a move to Quantum Safe from a payment.
+struct HistoryRow {
+    balance_delta: i64,
+    fee_paid: i64,
+    pq_received: i64,
+    pq_spent: i64,
+    sent_note_count: i64,
+}
+
+fn history_row(st: &TestWallet, txid: TxId) -> HistoryRow {
+    st.wallet()
+        .conn()
+        .query_row(
+            "SELECT account_balance_delta, fee_paid, pq_received, pq_spent, sent_note_count FROM v_transactions WHERE txid = ?",
+            [txid.as_ref().as_slice()],
+            |row| {
+                Ok(HistoryRow {
+                    balance_delta: row.get(0)?,
+                    fee_paid: row.get(1)?,
+                    pq_received: row.get(2)?,
+                    pq_spent: row.get(3)?,
+                    sent_note_count: row.get(4)?,
+                })
+            },
+        )
+        .unwrap()
+}
+
+/// A stored move to Quantum Safe reads in `v_transactions` as value that arrived at the account's
+/// own post-quantum address, spent no post-quantum coin, and cost the account nothing but the fee.
+///
+/// `sent_note_count` does not tell a move from a payment: the move's one output is a sent note to
+/// the account's own address, so the count is 1. The balance delta does: it is the negated fee,
+/// where a payment to someone else also moves the payment out of the account.
+#[test]
+fn a_stored_move_reads_as_a_move_in_history() {
+    let mut st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::NotHeld,
+        legacy_coin: Holding::NotHeld,
+    });
+    let network = *st.network();
+    let sources = PqTransferSources::new(
+        None,
+        None,
+        Some(PqTransferAmount::All(MaxSpendMode::MaxSpendable)),
+        None,
+    );
+    let proposal = crate::quantum_safe::propose_move(
+        st.wallet(),
+        &network,
+        account(&st),
+        sources,
+        ConfirmationsPolicy::default(),
+    )
+    .unwrap();
+    let seed = account_seed(&st);
+
+    let txid = create(&mut st, &proposal, Some(seed)).unwrap();
+
+    let row = history_row(&st, txid);
+    assert!(
+        row.pq_received > 0,
+        "the move arrives at the account's post-quantum address"
+    );
+    assert_eq!(row.pq_spent, 0);
+    assert_eq!(
+        row.sent_note_count, 1,
+        "the move's output is a sent note to the account itself"
+    );
+    assert_eq!(
+        row.balance_delta, -row.fee_paid,
+        "only the fee leaves the account"
+    );
+}
+
+/// A payment to someone else has a sent note, which is what keeps it from reading as a move.
+#[test]
+fn a_payment_reads_with_a_sent_note_in_history() {
+    let mut st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::NotHeld,
+        legacy_coin: Holding::NotHeld,
+    });
+    let proposal = propose(&mut st, user_send_spend_policy(), PAYMENT).unwrap();
+
+    let txid = create(&mut st, &proposal, None).unwrap();
+
+    let row = history_row(&st, txid);
+    assert_eq!(row.pq_received, 0);
+    assert!(row.sent_note_count > 0);
+    assert!(
+        row.balance_delta < -row.fee_paid,
+        "the payment leaves the account too"
+    );
 }
 
 // The other proposers

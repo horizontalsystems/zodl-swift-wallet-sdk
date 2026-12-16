@@ -177,7 +177,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     calling it again is safe: it stores nothing more and registers the keys. It has Closure and Combine variants: the
     Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
     `CompletablePublisher<Error>`, as `start(retry:)` does.
-  - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
+  - `ZcashTransaction.Overview.quantumSafeMoveValue` is the value that arrived at the account's post-quantum
+    address when the transaction is a move to Quantum Safe, and `nil` for every other transaction. A transaction
+    is a move when value arrived at that address, none of the account's post-quantum coins was spent, and the
+    account paid nothing but the fee. A payment to someone else, a spend of post-quantum coins and a payment
+    received at the post-quantum address are not moves. For a move `value` is just the negated fee, so show this
+    amount, and present the transaction as a Quantum Safe move ahead of what `poolCrossingValue` and `zip318Kind`
+    report.
   - `Proposal` is `Sendable`.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw
