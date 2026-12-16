@@ -635,7 +635,7 @@ public enum ZcashErrorCode: String {
     case compactBlockProcessorServerMissingIronwoodSupport = "ZCBPEO0024"
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     case compactBlockProcessorServerBlockHeightOutOfRange = "ZCBPEO0025"
-    /// The server's reply to a post-quantum history request is larger than one request can hold.
+    /// The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold.
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge = "ZCBPEO0026"
     /// The server's reply to a post-quantum history request holds a transaction that is too large.
     case compactBlockProcessorPostQuantumHistoryTransactionTooLarge = "ZCBPEO0027"

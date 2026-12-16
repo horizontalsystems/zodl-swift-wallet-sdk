@@ -17,12 +17,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server's post-quantum flag. With a server that does not advertise that support, over Tor, or on a custom
   network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
-  asking about a transparent address does. The sync logs and does not throw the six new errors of this
+  asking about a transparent address does. A window of blocks whose reply holds more than 12,100
+  transactions is fetched again in smaller pieces, down to one block, so that a receiver paid that much
+  inside one window still syncs. The sync logs and does not throw the six new errors of this
   work: `ZcashError.rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked`
   (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
   (`ZRUST0206`, a reply with a transaction that cannot be parsed),
-  `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply of more than 12,100
-  transactions or more than 242,000,000 bytes of them) and
+  `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply with more bytes of
+  transactions than the blocks it asks about can hold, 2,000,000 bytes a block) and
   `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`, a reply with a transaction
   longer than the largest block, 2,000,000 bytes). None of the reply is stored after any of the last four.
 - `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`

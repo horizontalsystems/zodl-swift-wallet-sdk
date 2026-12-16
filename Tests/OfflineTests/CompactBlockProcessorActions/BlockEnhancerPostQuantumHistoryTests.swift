@@ -134,6 +134,18 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         supported: Bool,
         reply: @escaping @Sendable (AsyncThrowingStream<RawTransaction, Error>.Continuation) -> Void
     ) -> LightWalletServiceMock {
+        service(for: wallet, supported: supported) { continuation, _ in
+            reply(continuation)
+        }
+    }
+
+    /// A server that does or does not support post-quantum history, and answers each request with `reply`, which also
+    /// receives the range the request asks about.
+    private func service(
+        for wallet: PostQuantumHistoryWallet,
+        supported: Bool,
+        reply: @escaping @Sendable (AsyncThrowingStream<RawTransaction, Error>.Continuation, BlockRange) -> Void
+    ) -> LightWalletServiceMock {
         let service = LightWalletServiceMock()
         let info = LightWalletdInfoMock()
         info.underlyingPqTransparentSupport = supported
@@ -141,7 +153,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         service.getTaddressTransactionsModeClosure = { filter, _ in
             wallet.fetched(filter)
             return AsyncThrowingStream { continuation in
-                reply(continuation)
+                reply(continuation, filter.range)
             }
         }
         return service
@@ -162,7 +174,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
     /// How many transactions as long as the largest block a reply holds within the byte budget.
     private static let longestTransactionsWithinTheBudget =
-        BlockEnhancerImpl.maxPostQuantumHistoryBytes / BlockEnhancerImpl.maxTransactionBytes
+        BlockEnhancerImpl.postQuantumHistoryByteBudget(blocks: window) / BlockEnhancerImpl.maxTransactionBytes
 
     private static let oneMinedTransaction: @Sendable (AsyncThrowingStream<RawTransaction, Error>.Continuation) -> Void = { continuation in
         continuation.yield(BlockEnhancerPostQuantumHistoryTests.minedTransaction(at: UInt64(nu8 + 5)))
@@ -287,12 +299,16 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(wallet.recorded.notified[second]?.count, 3)
     }
 
-    /// A reply longer than one request can hold fails the request: nothing of it is stored, and nothing is recorded.
-    func testOverlongReplyIsNeitherStoredNorRecorded() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+    /// A window whose reply passes the count limit is not stored: the server is asked again about its first half, and the
+    /// rest of the window is asked as the wallet's next request. Each piece that fits is stored and recorded through its
+    /// own last height.
+    func testABusyWindowIsAskedAgainInHalvesAndThePieceThatFitsIsRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 120)
         let rustBackend = rustBackend(for: wallet)
-        let service = service(for: wallet, supported: true) { continuation in
-            for _ in 0 ... BlockEnhancerImpl.maxPostQuantumHistoryTransactions {
+        let busy = BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1
+        let service = service(for: wallet, supported: true) { continuation, range in
+            let count = range.start.height == UInt64(nu8) && range.end.height - range.start.height + 1 > 60 ? busy : 1
+            for _ in 0 ..< count {
                 continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
             }
             continuation.finish()
@@ -300,9 +316,50 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
-        XCTAssertEqual(BlockEnhancerImpl.maxPostQuantumHistoryTransactions, 12_100)
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.map { $0.start.height }, [UInt64(nu8), UInt64(nu8), UInt64(nu8 + 60)])
+        XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 120)])
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8 + 59), BlockHeight(nu8 + 120)])
+        XCTAssertEqual(recorded.stored.map(\.count), [1, 1])
+    }
+
+    /// A window that is busy in every piece is read one block at a time, and a reply of one block is stored whatever its
+    /// count.
+    func testAWindowBusyInEveryPieceIsReadOneBlockAtATime() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 3)
+        let rustBackend = rustBackend(for: wallet)
+        let busy = BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1
+        let service = service(for: wallet, supported: true) { continuation in
+            for _ in 0 ..< busy {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 1)))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8), BlockHeight(nu8 + 1), BlockHeight(nu8 + 2), BlockHeight(nu8 + 3)])
+        XCTAssertEqual(recorded.stored.map(\.count), [busy, busy, busy, busy])
+        XCTAssertEqual(recorded.fetched.count, 8)
+    }
+
+    /// A reply of one block that holds more bytes than a block can hold fails the request, however it is split: nothing of
+    /// it is stored, and nothing is recorded.
+    func testOneBlockReplyOverItsByteBudgetIsNeitherStoredNorRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8), data: Data(count: 1_000_001)))
+            continuation.yield(Self.minedTransaction(at: UInt64(nu8), data: Data(count: 1_000_000)))
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
+        XCTAssertEqual(wallet.recorded.fetched.count, 1)
     }
 
     /// A reply of exactly the most transactions one request can hold is stored and recorded.
@@ -382,14 +439,15 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
-        XCTAssertEqual(BlockEnhancerImpl.maxPostQuantumHistoryBytes, 242_000_000)
+        XCTAssertEqual(BlockEnhancerImpl.postQuantumHistoryByteBudget(blocks: window), 242_000_000)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 
-    /// A reply of exactly the byte budget, in transactions as long as the largest block, is stored and recorded.
+    /// A reply of exactly the byte budget of a 121-block window, in transactions as long as the largest block, is stored and
+    /// recorded.
     func testReplyAtTheByteBudgetIsStoredAndRecorded() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 100)
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 120)
         let rustBackend = rustBackend(for: wallet)
         let longest = Data(count: BlockEnhancerImpl.maxTransactionBytes)
         let service = service(for: wallet, supported: true) { continuation in
@@ -403,7 +461,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         XCTAssertEqual(Self.longestTransactionsWithinTheBudget, 121)
         XCTAssertEqual(wallet.recorded.stored.map(\.count), [Self.longestTransactionsWithinTheBudget])
-        XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 100)])
+        XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 120)])
     }
 
     /// Where NU8's height is unknown, no post-quantum history request is answered: the server is not asked, and nothing is

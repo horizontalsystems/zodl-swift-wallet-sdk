@@ -1186,8 +1186,8 @@ public enum ZcashError: Equatable, Error {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     /// ZCBPEO0025
     case compactBlockProcessorServerBlockHeightOutOfRange
-    /// The server's reply to a post-quantum history request is larger than one request can hold.
-    /// It has too many transactions, or too many bytes of them. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold.
+    /// Only a broken or malicious server sends that. Nothing of the reply was stored.
     /// ZCBPEO0026
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge
     /// The server's reply to a post-quantum history request holds a transaction that is too large.
@@ -1727,7 +1727,7 @@ public enum ZcashError: Equatable, Error {
         case .compactBlockProcessorPutIronwoodSubtreeRoots: return "Put Ironwood subtree roots to the DB failed."
         case .compactBlockProcessorServerMissingIronwoodSupport: return "The chain is past the Ironwood (NU6.3) activation but the connected server does not serve Ironwood data, which the wallet needs in order to detect its shielded transactions by scanning."
         case .compactBlockProcessorServerBlockHeightOutOfRange: return "The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that."
-        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return "The server's reply to a post-quantum history request is larger than one request can hold."
+        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return "The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold."
         case .compactBlockProcessorPostQuantumHistoryTransactionTooLarge: return "The server's reply to a post-quantum history request holds a transaction that is too large."
         case .synchronizerNotPrepared: return "The synchronizer is unprepared."
         case .synchronizerSendMemoToTransparentAddress: return "Memos can't be sent to transparent addresses."

@@ -1289,8 +1289,8 @@ enum ZcashErrorDefinition {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     // sourcery: code="ZCBPEO0025"
     case compactBlockProcessorServerBlockHeightOutOfRange
-    /// The server's reply to a post-quantum history request is larger than one request can hold.
-    /// It has too many transactions, or too many bytes of them. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold.
+    /// Only a broken or malicious server sends that. Nothing of the reply was stored.
     // sourcery: code="ZCBPEO0026"
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge
     /// The server's reply to a post-quantum history request holds a transaction that is too large.
