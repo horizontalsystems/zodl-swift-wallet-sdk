@@ -186,6 +186,12 @@ protocol ZcashRustBackendWelding {
     ///     - `rustGetVerifiedTransparentBalance` if rust layer returns error.
     func getVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64
 
+    /// Get the cached transparent balance of the given account that the transfer confirmations policy lets the wallet
+    /// spend: the policy under which `proposeQuantumSafeMove(accountUUID:sources:)` selects its transparent inputs.
+    /// `getVerifiedTransparentBalance(accountUUID:)` reads the same balance under the shielding policy instead.
+    /// - Throws: `rustGetVerifiedTransparentBalance` if rust layer returns error.
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64
+
     /// Resets the state of the database to only contain block and transaction information up to the given height. clears up all derived data as well
     /// - parameter height: height to rewind to.
     /// - Throws: `rustRewindToHeight` if rust layer returns error.
@@ -379,14 +385,17 @@ protocol ZcashRustBackendWelding {
     /// - Parameter usk: `UnifiedSpendingKey` for the account that controls the funds to be spent.
     /// - Parameter ovkPolicy: the outgoing viewing key the transactions' outputs are encrypted to.
     /// - Parameter sizeBound: checked before anything is built; exceeding it throws `rustProposalTransactionTooLarge`.
+    /// - Parameter seed: the wallet's seed, which signs the proposal's post-quantum inputs. Pass `nil` for a proposal that
+    ///   spends none; one that does then throws `rustCreateToAddressQuantumSafeSeedRequired`.
     /// - Returns: The ids of the created transactions.
-    /// - Throws: `rustCreateToAddress`, `rustProposalScanRequired`, `rustProposalInsufficientFunds`, or
-    ///   `rustProposalTransactionTooLarge`.
+    /// - Throws: `rustCreateToAddress`, `rustCreateToAddressQuantumSafeSeedRequired`, `rustProposalScanRequired`,
+    ///   `rustProposalInsufficientFunds`, or `rustProposalTransactionTooLarge`.
     func createProposedTransactions(
         proposal: FfiProposal,
         usk: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [Data]
 
     /// Returns the wallet-store data available for the given transaction, or `nil` if the
@@ -503,6 +512,36 @@ protocol ZcashRustBackendWelding {
     /// by this method to be authoritative and to subsume that returned by previous calls.
     func transactionDataRequests() async throws -> [TransactionDataRequest]
 
+    /// Records the history of the wallet's post-quantum receivers before NU8 as checked, with no server call.
+    ///
+    /// The wallet asks for a post-quantum receiver's history from the account's birthday on, but no post-quantum
+    /// transparent output can exist before NU8. Every post-quantum history request that starts before NU8 is recorded
+    /// as checked in one step, whatever its `requestAt`. Before the chain tip reaches NU8 that is through the tip, and the
+    /// next request starts after it; from NU8 on it is through the block before NU8, and the next request starts at NU8.
+    /// - Returns: `.completed`, or `.upgradeHeightUnknown` when NU8's height on the network is unknown, as on a custom
+    ///   network registered without one. Then nothing is recorded, and no post-quantum history request may be
+    ///   answered.
+    /// - Throws: `rustCompletePreUpgradePostQuantumHistory` with a redacted message.
+    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory
+
+    /// Stores a server's whole reply to a post-quantum history request, each transaction as
+    /// `decryptAndStoreTransaction(txBytes:minedHeight:)` stores one, in the order the wallet requires: increasing
+    /// mined height, unmined transactions last, and within one block each transaction after those of the reply whose
+    /// outputs it spends. Every transaction is parsed before any is stored. Nothing is recorded as checked.
+    /// - Parameter transactions: the reply, which the caller has already bounded.
+    /// - Throws: `rustPostQuantumHistoryTransactionInvalid` when a transaction cannot be parsed or is longer than the
+    ///   largest block; `rustStorePostQuantumHistory` with a redacted message for any other failure, storing a
+    ///   transaction included. Either way nothing of the reply is stored.
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws
+
+    /// Records that the transactions involving the receiver of `request` were checked through `height`, which must be
+    /// the last height of the request's range: `blockRangeEnd - 1`. `request` is as `transactionDataRequests()`
+    /// returned it, except that a post-quantum history request may be passed back with a smaller `blockRangeEnd`.
+    /// Its receiver, start, request time and filters stay the same. The narrowed request covers the first part of the
+    /// listed range, `height` is then its end - 1, and the next request for the receiver starts after it.
+    /// - Throws: `rustNotifyAddressChecked` with a redacted message, including when the wallet refuses the height.
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws
+
     /// Updates the wallet backend with respect to the status of a specific transaction, from the
     /// perspective of the main chain.
     ///
@@ -536,24 +575,46 @@ protocol ZcashRustBackendWelding {
     /// Throws when the wallet has no such account or cannot be read.
     func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions
 
-    /// Derives the account's post-quantum receivers from `seed`, as ZIP 333 specifies, and stores those the wallet lacks.
-    /// A second call stores only what is missing, and nothing when nothing is.
+    /// Sets up the account's post-quantum receiver from `seed`, as ZIP 333 specifies, with its spending key registered, so
+    /// that its coins can be spent. librustzcash does this itself whenever `initDataDb(seed:)` is given the seed and when
+    /// `createAccount` creates the account; this call asks it to, once the seed is known to be the account's, for a wallet
+    /// opened without the seed. A second call changes nothing.
     /// - Parameters:
     ///   - accountUUID: the account to set up.
     ///   - seed: the seed the account was derived from. It is lent to the rust layer for this call only.
     /// - Throws: `rustProvisionQuantumSafeReceiversAccountNotFound`, `rustProvisionQuantumSafeReceiversNotSeedAccount`,
-    ///   `rustProvisionQuantumSafeReceiversSeedMismatch` or `rustProvisionQuantumSafeReceiversDerivationRefused` for those
-    ///   refusals, and `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
+    ///   `rustProvisionQuantumSafeReceiversSeedMismatch`, or `rustProvisionQuantumSafeReceiversDerivationRefused` when the
+    ///   account still has no receiver with a registered key after librustzcash's setup, and
+    ///   `rustProvisionQuantumSafeReceivers` with a redacted message for any other failure.
     func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
     /// Returns the account's post-quantum P2SH address: the one the wallet issued last, or, when it has issued none, the one
-    /// it issues now from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one is issued, every
+    /// it issues now from the account's stored receivers. Once one is issued, every
     /// call returns that same address: this call never issues a second one.
     /// - Parameter accountUUID: the account whose address to return.
     /// - Throws: `rustQuantumSafeAddressAccountNotFound`, `rustQuantumSafeAddressScanRequired`,
     ///   `rustQuantumSafeAddressReceiversNotProvisioned` or `rustQuantumSafeAddressWindowFull` for those refusals, and
     ///   `rustQuantumSafeAddress` with a redacted message for any other failure.
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
+
+    /// Prices the move of the account's funds to its post-quantum receiver: the fee of the transaction
+    /// `proposeQuantumSafeMove(accountUUID:sources:)` builds for the same `sources`. Nothing is written.
+    /// - Parameters:
+    ///   - accountUUID: the account whose funds would move.
+    ///   - sources: where the move takes funds from. A pool appears at most once.
+    /// - Throws: `quantumSafeMoveDuplicateSource` or `quantumSafeMoveInvalidAmount` for sources the FFI cannot express, one of
+    ///   `rustQuantumSafeMoveNoReceiver`, `rustQuantumSafeMoveNoIronwoodReceiver`,
+    ///   `rustQuantumSafeMoveInsufficientSource`, `rustQuantumSafeMoveExactLegacyUnsupported`,
+    ///   `rustQuantumSafeMoveShieldingIncomplete` or `rustQuantumSafeMoveIncompatibleTxVersion` for those refusals,
+    ///   `rustProposalScanRequired`, and `rustQuantumSafeMove` with a redacted message for any other failure. The quote
+    ///   is returned even when the move would pay only the fee or a dust payment, so it never throws
+    ///   `rustQuantumSafeMovePaymentBelowDustThreshold` or `rustProposalInsufficientFunds`; only the proposal does.
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi
+
+    /// Proposes the move of the account's funds to its post-quantum receiver, as one transaction whose fee comes out of
+    /// the moved amount and whose change returns as an Ironwood note. The wallet is not modified.
+    /// - Throws: the errors of `quantumSafeMoveFee(accountUUID:sources:)`.
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal
 
     /// Get an ephemeral single use transparent address
     func getSingleUseTransparentAddress(accountUUID: AccountUUID) async throws -> SingleUseTransparentAddress

@@ -291,6 +291,16 @@ public protocol ClosureSynchronizer {
         completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
     )
 
+    /// Closure counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`,
+    /// with ``OvkPolicy/sender``. A conformer must implement it: it has no default.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    )
+
     /// Closure counterpart of `Synchronizer.createPCZTFromProposal(accountUUID:proposal:sizeBound:)`.
     func createPCZTFromProposal(
         accountUUID: AccountUUID,

@@ -71,6 +71,23 @@ public protocol Broadcaster: AnyObject {
         sizeBound: TransactionSizeBound
     ) async throws -> [CreatedTransaction]
 
+    /// Creates the transactions in the given proposal without submitting them, as
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)` does, signing the proposal's Quantum Safe
+    /// inputs with keys derived from `seed`.
+    ///
+    /// The other overloads pass no seed, so a proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) from them, before anything is stored. Pass the
+    /// seed the spending key's account was derived from; a seed that is not the account's throws
+    /// `ZcashError.rustCreateToAddress`. The seed is used for the call only and never stored. A conformer that does not
+    /// override this throws rather than ignore the seed.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> [CreatedTransaction]
+
     /// Finalizes a PCZT that has been separately proven and signed, stores it
     /// in the wallet, and returns the resulting transactions without submitting.
     ///
@@ -191,6 +208,19 @@ extension Broadcaster {
             throw SizeBoundUnsupported(member: "Broadcaster.createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)")
         }
         return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy)
+    }
+
+    /// Default implementation so adding the `seed:` overload to the protocol is not a source-breaking change for
+    /// downstream conformers: a conformer that cannot sign Quantum Safe inputs refuses the seed rather than silently create
+    /// a transaction without them.
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> [CreatedTransaction] {
+        throw SeedUnsupported(member: "Broadcaster.createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)")
     }
 
     /// Forwards with `SubmissionTiming.default` (protocol requirements cannot
@@ -381,6 +411,20 @@ struct OvkPolicyUnsupported: LocalizedError {
         """
         \(member) has no implementation for OvkPolicy.discard. \
         Override it in your conformer to support discarding the outgoing viewing key.
+        """
+    }
+}
+
+/// Thrown by the default `seed:` overload of `Broadcaster` when a conformer that does not override it is handed a seed: it
+/// refuses rather than silently create a transaction that does not spend the Quantum Safe funds the caller meant to sign for.
+struct SeedUnsupported: LocalizedError {
+    /// The member that has no seed-signing implementation.
+    let member: String
+
+    var errorDescription: String? {
+        """
+        \(member) has no implementation that signs Quantum Safe inputs. \
+        Override it in your conformer to support creating transactions with a seed.
         """
     }
 }

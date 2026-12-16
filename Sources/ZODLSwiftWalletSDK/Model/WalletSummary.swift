@@ -49,25 +49,30 @@ public struct AccountBalance: Equatable {
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
     /// The account's post-quantum transparent balance: the value of the post-quantum coins the wallet
-    /// holds for the account.
+    /// holds for the account, split into spendable and pending values the way a payment selects coins.
     ///
-    /// The SDK cannot spend these coins yet, so all of their value is `valuePendingSpendability` and the
-    /// other fields are zero. Until this SDK detects payments to post-quantum receivers, the value stays
-    /// zero in practice. The coins are not part of `unshielded`. A post-quantum coin worth no more than
-    /// the ZIP 317 marginal fee (5,000 zatoshis today) is not counted here, and is counted in
-    /// `unshielded` when the coins it is grouped with together exceed that fee, until librustzcash
-    /// reports post-quantum balances itself. Neither shielding nor any proposal spends them. A Quantum Safe
+    /// A coin whose receiver key the wallet holds is in `spendableValue` from its 10th confirmation (the
+    /// confirmation policy's untrusted confirmations, which a payment needs before it spends a
+    /// transparent coin, also for a coin a Quantum Safe move paid) and in `valuePendingSpendability`
+    /// before that, even under a policy that allows zero-confirmation shielding. A transfer or a
+    /// payment URI proposal spends these coins after the account's shielded funds, once
+    /// librustzcash has registered the keys of the receivers that hold them, which it does when the wallet is
+    /// prepared with its seed (`prepare(with:…)`) or creates the account, and creating its transactions takes
+    /// the wallet's seed. `proposeSendMax` and shielding never spend them. The sync finds post-quantum coins only from a light wallet server that supports
+    /// post-quantum transparent addresses, and not through a server reached directly over Tor yet (through an OHTTP
+    /// gateway it does, the server then seeing each receiver's lookup address); coins it has not found are not in the value.
+    /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317 marginal
+    /// fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
-    /// the moved value never leaves the account's total. It comes from the same snapshot as the other
-    /// pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's whole
-    /// balance in one shielded pool, post-quantum coins included, and this balance is zero.
+    /// the moved value never leaves the account's total. It is read right after the other balances, under
+    /// the payment rule, and a write that lands between the two reads shows up in the next summary. While
+    /// `SlipstreamSynchronizer` restores a wallet, it reports each account's whole balance in one shielded pool, post-quantum coins included, and this balance is zero.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
-    /// The account's transparent balance. It leaves out post-quantum transparent funds, which
-    /// `quantumSafeBalance` reports, except that a post-quantum coin worth no more than the ZIP 317
-    /// marginal fee (5,000 zatoshis today) is counted here when the coins it is grouped with together
-    /// exceed that fee, until librustzcash reports post-quantum balances itself.
+    /// The account's transparent balance. It leaves out every post-quantum transparent coin:
+    /// `quantumSafeBalance` reports them, except a coin worth no more than the ZIP 317 marginal fee
+    /// (1,000 zatoshis), which neither reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.

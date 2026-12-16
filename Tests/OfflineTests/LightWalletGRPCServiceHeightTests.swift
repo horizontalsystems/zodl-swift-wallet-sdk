@@ -3,6 +3,7 @@
 //  OfflineTests
 //
 
+import GRPC
 import XCTest
 @testable import TestUtils
 @testable import ZODLSwiftWalletSDK
@@ -183,5 +184,146 @@ final class LightWalletGRPCServiceHeightTests: ZcashTestCase {
             received.append(utxo.height)
         }
         XCTAssertEqual(received, [BlockHeight(Int32.max)])
+    }
+
+    // MARK: - getTaddressTransactions
+
+    /// A reader that stops reading a busy reply, as the post-quantum history does when it splits its window, must stop
+    /// the call too. Dropping the response stream alone leaves the server sending until it is done.
+    func testStoppingTheReaderCancelsTheTaddressTransactionsCall() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(
+            count: 10_000,
+            interval: .milliseconds(5),
+            failure: nil
+        )
+
+        var received = 0
+        // The stream goes out of scope when the reader is done, as it does in the enhancer.
+        do {
+            let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+            for try await _ in stream {
+                received += 1
+                if received == 3 {
+                    break
+                }
+            }
+        }
+        XCTAssertEqual(received, 3)
+
+        let deadline = Date().addingTimeInterval(5)
+        while server.taddressEnding == nil && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(server.taddressEnding, .cancelledByClient, "The server must see the call cancelled. Sent \(server.taddressSent).")
+        XCTAssertLessThan(server.taddressSent, 1_000, "The server must stop long before it has sent everything.")
+    }
+
+    func testAFullTaddressTransactionsReplyIsReadToTheEnd() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(count: 25, interval: .milliseconds(1), failure: nil)
+
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        var heights: [UInt64] = []
+        for try await transaction in stream {
+            heights.append(transaction.height)
+        }
+        XCTAssertEqual(heights, Array(1...25))
+        XCTAssertEqual(server.taddressEnding, .completed)
+    }
+
+    func testAServerErrorOnTheTaddressTransactionsCallFailsWithServiceGetTaddressTxidsFailed() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(
+            count: 2,
+            interval: .milliseconds(1),
+            failure: GRPCStatus(code: .internalError, message: "the server cannot serve this")
+        )
+
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        var received = 0
+        do {
+            for try await _ in stream {
+                received += 1
+            }
+            XCTFail("Expected the stream to fail.")
+        } catch ZcashError.serviceGetTaddressTxidsFailed {
+        } catch {
+            XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed but got \(error).")
+        }
+        XCTAssertEqual(received, 2, "The transactions before the failure are delivered.")
+    }
+
+    /// A reader whose task is cancelled while it waits for the next transaction gets `CancellationError` at once, not a
+    /// normal end, so that it cannot mistake a cut-short reply for a whole one. The server sees the call cancelled.
+    func testCancellingTheReaderOfATaddressTransactionsCallThrowsCancellationError() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(count: 2, interval: .seconds(10), failure: nil)
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        let firstReceived = expectation(description: "The reader received the first transaction.")
+        firstReceived.assertForOverFulfill = false
+        let reader = Task {
+            var received = 0
+            for try await _ in stream {
+                received += 1
+                firstReceived.fulfill()
+            }
+            return received
+        }
+
+        await fulfillment(of: [firstReceived], timeout: 5)
+        // The sleep lets the reader go back into its next read and wait on the server's 10 s gap. A task cancelled
+        // between two reads sees the stream end without an error, which is not the case under test.
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        let cancelledAt = Date()
+        reader.cancel()
+        do {
+            let received = try await reader.value
+            XCTFail("Expected CancellationError but the stream ended normally after \(received) transactions.")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError but got \(error).")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(cancelledAt), 5, "The cancelled reader must not wait for the server.")
+
+        let deadline = Date().addingTimeInterval(5)
+        while server.taddressEnding == nil && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(server.taddressEnding, .cancelledByClient, "The server must see the call cancelled.")
+    }
+
+    /// A failure that comes with the reader's task cancelled is a stop, whatever grpc-swift reported for it. Any other
+    /// failure stays `serviceGetTaddressTxidsFailed`, including a cancelled status that a server or proxy sent with no
+    /// stop on our side.
+    func testATaddressTransactionsFailureIsAStopOnlyWhenTheReaderIsCancelled() throws {
+        XCTAssertTrue(
+            LightWalletGRPCService.taddressTransactionsStreamError(GRPCStatus(code: .cancelled), readerCancelled: true) is CancellationError
+        )
+        XCTAssertTrue(
+            LightWalletGRPCService.taddressTransactionsStreamError(CancellationError(), readerCancelled: false) is CancellationError
+        )
+
+        let failure = LightWalletGRPCService.taddressTransactionsStreamError(
+            GRPCStatus(code: .internalError, message: "the server cannot serve this"),
+            readerCancelled: false
+        )
+        guard case ZcashError.serviceGetTaddressTxidsFailed = failure else {
+            XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed but got \(failure).")
+            return
+        }
+
+        let cancelledByServer = LightWalletGRPCService.taddressTransactionsStreamError(
+            GRPCStatus(code: .cancelled),
+            readerCancelled: false
+        )
+        guard case ZcashError.serviceGetTaddressTxidsFailed = cancelledByServer else {
+            XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed but got \(cancelledByServer).")
+            return
+        }
     }
 }

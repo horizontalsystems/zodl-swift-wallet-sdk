@@ -5520,6 +5520,8 @@ pub unsafe extern "C" fn zcashlc_migration_keystone_decode_sign_batch_part(
 /// transaction before the transfers (MOB-1513 R8 finding 1, whose sentinel-prefixed ids the
 /// former decimal-string id decode rejected — there is no id parse left to fail).
 ///
+/// `network_id` is the wallet's network; a PCZT of another network's coin type is refused.
+///
 /// # Safety
 /// See [`decode_signed_pairs`]. `response` must be valid for reads of `response_len`
 /// bytes. Free the returned pointer with [`zcashlc_free_migration_unsigned_transfer_pczts`].
@@ -5531,12 +5533,14 @@ pub unsafe extern "C" fn zcashlc_migration_keystone_apply_batch_signatures(
     pczt_lens: *const usize,
     response: *const u8,
     response_len: usize,
+    network_id: u32,
 ) -> *mut FfiUnsignedTransferPczts {
     let res = catch_panic(|| {
+        let network = parse_network(network_id)?.network_type();
         let unsigned = unsafe { decode_signed_pairs(ids, ids_len, pczts, pczt_lens)? };
         let (ids, pczts): (Vec<MigrationTransferId>, Vec<Vec<u8>>) = unsigned.into_iter().unzip();
         let response = unsafe { slice_or_empty(response, response_len) };
-        let signed = crate::migration_keystone::apply_batch_signatures(&pczts, response)
+        let signed = crate::migration_keystone::apply_batch_signatures(&pczts, response, network)
             .map_err(|e| anyhow!("Error applying Keystone batch signatures: {e}"))?;
         // No stored `kind` at this position (this call takes no db/account — see the module
         // doc), so `actions` cannot be weighed here; `0` (see `FfiUnsignedTransferPczt::actions`).
@@ -5713,6 +5717,7 @@ mod tests {
                 pczt_lens.as_ptr(),
                 response.as_ptr(),
                 response.len(),
+                crate::NETWORK_ID_TESTNET,
             )
         };
 
@@ -9842,7 +9847,7 @@ mod tests {
         use orchard::note::{Note, NoteVersion, RandomSeed, Rho};
         use orchard::value::NoteValue;
         use rand::Rng;
-        use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
+        use zcash_primitives::transaction::fees::zip317::marginal_fee;
         use zcash_protocol::consensus::MAIN_NETWORK;
 
         let mut rng = StdRng::seed_from_u64(1806);
@@ -9869,7 +9874,10 @@ mod tests {
         // The builder enforces exact balance: the spent note carries the crossing value plus the
         // canonical ZIP 317 fee of the 3-logical-action transfer shape.
         let crossing = 100_000_000u64;
-        let fee = 3 * u64::from(MARGINAL_FEE);
+        let fee = 3 * u64::from(marginal_fee(
+            &MAIN_NETWORK,
+            BlockHeight::from_u32(target_height),
+        ));
         let note = Note::from_parts(
             fvk.address_at(0u32, Scope::External),
             NoteValue::from_raw(crossing + fee),

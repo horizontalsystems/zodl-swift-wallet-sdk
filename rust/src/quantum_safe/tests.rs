@@ -2,9 +2,10 @@
 //!
 //! The wallets are `zcash_client_backend`'s synthetic test wallets. The wallet database and the
 //! parameters the conditions are judged on are separate arguments, so one wallet is judged under
-//! several networks: mainnet parameters for the network rule, and parameters that activate NU8
-//! at chosen heights around the wallet's chain tip for the upgrade rule.
+//! several networks: mainnet parameters, and parameters that activate NU8 at chosen heights around
+//! the wallet's chain tip for the upgrade rule.
 
+use secrecy::SecretVec;
 use zcash_client_backend::data_api::{
     AccountBirthday, AccountPurpose, WalletWrite as _,
     testing::{TestBuilder, TestState},
@@ -177,11 +178,11 @@ fn wallet_with_chain_tip(tip: BlockHeight) -> TestWallet {
     st
 }
 
-/// Mainnet activates NU8 at 3,685,000, so under mainnet parameters the upgrade is active from a
-/// chain tip of 3,684,999, the tip whose next block is NU8's first. Mainnet stays a network the
-/// move is not offered on.
+/// Mainnet activates NU8 at 3,685,000, so under mainnet parameters the conditions of a seed account
+/// hold from a chain tip of 3,684,999, the tip whose next block is NU8's first. The network is no
+/// condition of its own.
 #[test]
-fn under_mainnet_parameters_the_upgrade_is_active_from_mainnet_nu8() {
+fn conditions_hold_on_mainnet_once_nu8_is_active() {
     for (tip, upgrade) in [
         (3_684_998, UpgradeStatus::NotActive),
         (3_684_999, UpgradeStatus::Active),
@@ -190,41 +191,39 @@ fn under_mainnet_parameters_the_upgrade_is_active_from_mainnet_nu8() {
         let st = wallet_with_chain_tip(BlockHeight::from_u32(tip));
         let conditions =
             quantum_safe_conditions(st.wallet(), &Network::MainNetwork, seed_account(&st)).unwrap();
-        assert_eq!(conditions.upgrade(), upgrade, "chain tip {tip}");
         assert_eq!(
-            conditions.network(),
-            NetworkSupport::Mainnet,
+            conditions,
+            QuantumSafeConditions {
+                account_origin: AccountOrigin::Seed,
+                upgrade,
+            },
             "chain tip {tip}"
         );
     }
-}
 
-#[test]
-fn mainnet_is_not_a_supported_network() {
-    let st = scanned_wallet();
-    let conditions =
-        quantum_safe_conditions(st.wallet(), &Network::MainNetwork, seed_account(&st)).unwrap();
-    assert_eq!(conditions.network(), NetworkSupport::Mainnet);
-}
-
-#[test]
-fn testnet_and_regtest_are_supported_networks() {
-    let st = scanned_wallet();
-    let account = seed_account(&st);
+    // Through the FFI, on a mainnet wallet whose chain tip is past mainnet's NU8.
+    let seed = SecretVec::new(vec![0xA5; 32]);
+    let (_dir, path, account) =
+        crate::test_support::temp_wallet_db_with_seed_account(crate::NETWORK_ID_MAINNET, &seed);
+    let tip = i32::try_from(MAINNET_TIP_PAST_NU8).expect("a height the FFI can carry");
+    // SAFETY: the path is valid for its length for the duration of the call.
+    let updated = unsafe {
+        crate::zcashlc_update_chain_tip(path.as_ptr(), path.len(), tip, crate::NETWORK_ID_MAINNET)
+    };
+    assert!(updated, "chain tip update");
     assert_eq!(
-        quantum_safe_conditions(st.wallet(), &Network::TestNetwork, account)
-            .unwrap()
-            .network(),
-        NetworkSupport::Supported
-    );
-    assert_eq!(
-        quantum_safe_conditions(st.wallet(), &nu8_network(), account)
-            .unwrap()
-            .network(),
-        NetworkSupport::Supported,
-        "a local network is a regtest network"
+        conditions_through_ffi(
+            &path,
+            crate::NETWORK_ID_MAINNET,
+            &account.expose_uuid().into_bytes()
+        ),
+        Some((true, true))
     );
 }
+
+/// A mainnet chain tip above both mainnet's NU8 activation and the birthday of the accounts
+/// `test_support` creates.
+const MAINNET_TIP_PAST_NU8: u32 = 4_200_100;
 
 #[test]
 fn an_unknown_account_is_an_error() {
@@ -236,14 +235,19 @@ fn an_unknown_account_is_an_error() {
     ));
 }
 
-/// The conditions of `account_uuid` in the testnet wallet database at `db_path`, read through
-/// [`crate::zcashlc_quantum_safe_conditions`], or `None` when it returns null.
-fn conditions_through_ffi(db_path: &str, account_uuid: &[u8; 16]) -> Option<(bool, bool, bool)> {
+/// The conditions of `account_uuid` in the wallet database at `db_path` on the network
+/// `network_id` names, read through [`crate::zcashlc_quantum_safe_conditions`], or `None` when it
+/// returns null.
+fn conditions_through_ffi(
+    db_path: &str,
+    network_id: u32,
+    account_uuid: &[u8; 16],
+) -> Option<(bool, bool)> {
     let ptr = unsafe {
         crate::zcashlc_quantum_safe_conditions(
             db_path.as_ptr(),
             db_path.len(),
-            crate::NETWORK_ID_TESTNET,
+            network_id,
             account_uuid.as_ptr(),
         )
     };
@@ -251,11 +255,7 @@ fn conditions_through_ffi(db_path: &str, account_uuid: &[u8; 16]) -> Option<(boo
         return None;
     }
     let conditions = unsafe { &*ptr };
-    let read = (
-        conditions.is_seed_account,
-        conditions.is_upgrade_active,
-        conditions.is_network_supported,
-    );
+    let read = (conditions.is_seed_account, conditions.is_upgrade_active);
     unsafe { crate::ffi::zcashlc_free_quantum_safe_conditions(ptr) };
     Some(read)
 }
@@ -268,10 +268,10 @@ fn the_ffi_reports_the_conditions_of_an_imported_account_on_a_wallet_below_nu8()
 
     // Imported, not seed derived. The testnet wallet's chain tip is around
     // `SYNTHETIC_SNAPSHOT_HEIGHT` (4,200,000), below testnet's NU8 activation at 4,726,000, so NU8
-    // is not active. Testnet is a supported network.
+    // is not active.
     assert_eq!(
-        conditions_through_ffi(&db_path, &account_uuid),
-        Some((false, false, true))
+        conditions_through_ffi(&db_path, crate::NETWORK_ID_TESTNET, &account_uuid),
+        Some((false, false))
     );
 }
 
@@ -281,7 +281,10 @@ fn the_ffi_returns_null_and_sets_the_last_error_for_an_unknown_account() {
         crate::test_support::temp_wallet_db_with_account(crate::NETWORK_ID_TESTNET);
     crate::zcashlc_clear_last_error();
 
-    assert_eq!(conditions_through_ffi(&db_path, &[9; 16]), None);
+    assert_eq!(
+        conditions_through_ffi(&db_path, crate::NETWORK_ID_TESTNET, &[9; 16]),
+        None
+    );
     assert!(
         crate::zcashlc_last_error_length() > 0,
         "the error is recorded"

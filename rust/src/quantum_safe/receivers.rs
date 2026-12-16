@@ -1,53 +1,37 @@
-//! Setting up an account's post-quantum P2SH receivers from its seed, as specified in [ZIP 333].
+//! Setting up an account's post-quantum P2SH receiver from its seed, as specified in [ZIP 333].
 //!
-//! No party can derive a post-quantum public key from public data, so the wallet holds only the
-//! receivers its signer gives it. This module is that signer for a seed-derived account: it checks
-//! the seed against the account, asks the wallet which receivers it lacks, derives them from the
-//! seed and stores them.
+//! No party can derive a post-quantum public key from public data, so only the holder of the seed
+//! can set up an account's receivers. librustzcash does it itself whenever it opens the wallet
+//! with the seed and whenever it creates an account from the seed: for each account the seed
+//! derives, it stores the receivers the account requests, key index 0 under ZIP 333's window of
+//! one, and registers their public keys, so that the wallet can spend the coins they receive.
+//! [`provision_pq_receivers`] asks it to do so for a wallet that was opened without the seed, after
+//! checking the seed against the account, and then checks that the account holds its receiver.
 //!
 //! [ZIP 333]: https://zips.z.cash/zip-0333
 
 use std::fmt;
-use std::ops::RangeInclusive;
 
-use secrecy::{ExposeSecret, SecretVec};
-use tracing::debug;
-use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
-use zcash_client_backend::data_api::{Account, AccountSource, WalletRead, WalletWrite};
-use zcash_keys::keys::transparent::pq::{
-    PqDerivationError, PqKeyIndex, PqKeyOrigin, SeedPqSigner, pq_receiver,
+use schemerz::MigratorError;
+use secrecy::SecretVec;
+use transparent::bundle::pq::bonsai::PublicKey;
+use uuid::Uuid;
+use zcash_client_backend::data_api::WalletRead;
+use zcash_client_sqlite::{
+    AccountUuid, WalletDb, error::SqliteClientError, util::Clock,
+    wallet::init::WalletMigrationError,
 };
+use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin};
 use zcash_protocol::consensus::Parameters;
-use zip32::fingerprint::SeedFingerprint;
 
+use super::signer::{SeedAccountError, seed_account_index};
 use crate::error_report::{ClassifiedError, ErrorKind};
+use crate::ext_schema::wallet_migrator;
 
 /// The `context` post-quantum receiver failures are classified under.
 const CONTEXT: &str = "provision_pq_receivers";
 
-/// What [`provision_pq_receivers`] did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ProvisionOutcome {
-    /// The wallet already held every receiver it requests, so nothing was derived or stored.
-    NothingMissing,
-    /// The receivers the wallet lacked were derived and stored.
-    Stored(StoredReceivers),
-}
-
-/// The receivers [`provision_pq_receivers`] stored: those at a range of consecutive key indices.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StoredReceivers {
-    indices: RangeInclusive<PqKeyIndex>,
-}
-
-impl StoredReceivers {
-    /// The key indices whose receivers were stored.
-    pub(crate) fn indices(&self) -> &RangeInclusive<PqKeyIndex> {
-        &self.indices
-    }
-}
-
-/// Why [`provision_pq_receivers`] did not set up the account's receivers.
+/// Why [`provision_pq_receivers`] did not set up the account's receiver.
 #[derive(Debug)]
 #[non_exhaustive]
 pub(crate) enum ProvisionReceiversError<DbE> {
@@ -59,14 +43,36 @@ pub(crate) enum ProvisionReceiversError<DbE> {
     /// seed can derive its receivers.
     NotSeedDerived,
     /// The seed is not the one the account was derived from, or is not a ZIP 32 seed at all.
-    /// Nothing was derived.
+    /// librustzcash was not asked to set anything up.
     SeedMismatch,
-    /// librustzcash refuses to derive the account's keys.
-    Derivation(PqDerivationError),
-    /// Reading which receivers the wallet lacks failed.
-    RequestRead(DbE),
-    /// Storing the derived receivers failed.
-    Store(DbE),
+    /// librustzcash failed to open the wallet with the seed, which sets up the receivers of every
+    /// account the seed derives. A key it cannot derive is among these failures: librustzcash
+    /// reports it as a migration error.
+    Setup(MigratorError<Uuid, WalletMigrationError>),
+    /// Reading the account's registered post-quantum keys failed.
+    OriginsRead(DbE),
+    /// librustzcash opened the wallet with the seed, yet the account holds no receiver with a
+    /// registered key at key index 0.
+    NotSetUp,
+}
+
+impl<DbE> From<SeedAccountError<DbE>> for ProvisionReceiversError<DbE> {
+    fn from(e: SeedAccountError<DbE>) -> Self {
+        match e {
+            SeedAccountError::AccountRead(e) => ProvisionReceiversError::AccountRead(e),
+            SeedAccountError::UnknownAccount => ProvisionReceiversError::UnknownAccount,
+            SeedAccountError::NotSeedDerived => ProvisionReceiversError::NotSeedDerived,
+            SeedAccountError::SeedMismatch => ProvisionReceiversError::SeedMismatch,
+        }
+    }
+}
+
+impl<DbE> From<FirstReceiverError> for ProvisionReceiversError<DbE> {
+    fn from(e: FirstReceiverError) -> Self {
+        match e {
+            FirstReceiverError::NotSetUp => ProvisionReceiversError::NotSetUp,
+        }
+    }
 }
 
 impl<DbE> ProvisionReceiversError<DbE>
@@ -75,8 +81,8 @@ where
 {
     /// The error `zcashlc_provision_pq_receivers` reports: an unknown account as
     /// [`ErrorKind::AccountNotFound`], the three refusals the wallet can act on as their own
-    /// [`ClassifiedError`] kinds, and every read or storage failure unclassified, which the error
-    /// report redacts. No message carries the seed.
+    /// [`ClassifiedError`] kinds, and every failure of the wallet or of librustzcash's setup
+    /// unclassified, which the error report redacts. No message carries the seed.
     pub(crate) fn into_ffi_error(self) -> anyhow::Error {
         let classified = match self {
             ProvisionReceiversError::UnknownAccount => ClassifiedError::new(
@@ -94,16 +100,11 @@ where
                 ErrorKind::QuantumSafeSeedMismatch,
                 "the seed is not the one the account was derived from",
             ),
-            ProvisionReceiversError::Derivation(e) => {
-                // The classified message drops which refusal it was, so the refusal is logged on the
-                // device, as unclassified errors are. It names the refusal only, never the seed.
-                debug!("{CONTEXT}: post-quantum key derivation refused: {e}");
-                ClassifiedError::new(
-                    CONTEXT,
-                    ErrorKind::QuantumSafeDerivationRefused,
-                    "post-quantum key derivation is refused for this account on this network",
-                )
-            }
+            ProvisionReceiversError::NotSetUp => ClassifiedError::new(
+                CONTEXT,
+                ErrorKind::QuantumSafeDerivationRefused,
+                "the account's post-quantum receiver could not be set up",
+            ),
             other => return anyhow::Error::from(other),
         };
         anyhow::Error::from(classified)
@@ -126,94 +127,102 @@ impl<DbE: fmt::Display> fmt::Display for ProvisionReceiversError<DbE> {
             ProvisionReceiversError::SeedMismatch => {
                 write!(f, "The seed is not the one the account was derived from.")
             }
-            ProvisionReceiversError::Derivation(e) => {
-                write!(f, "Post-quantum key derivation was refused: {e}")
-            }
-            ProvisionReceiversError::RequestRead(e) => write!(
+            // The migrator's error names its cause only through `source`, so the cause is this
+            // error's source rather than part of its message.
+            ProvisionReceiversError::Setup(_) => write!(
                 f,
-                "Error while reading which post-quantum receivers the wallet lacks: {e}"
+                "Error while setting up the post-quantum receivers of the accounts the seed derives"
             ),
-            ProvisionReceiversError::Store(e) => {
-                write!(f, "Error while storing post-quantum receivers: {e}")
-            }
+            ProvisionReceiversError::OriginsRead(e) => write!(
+                f,
+                "Error while reading the account's post-quantum spending keys: {e}"
+            ),
+            ProvisionReceiversError::NotSetUp => write!(
+                f,
+                "The account's post-quantum receiver could not be set up."
+            ),
         }
     }
 }
 
-impl<DbE: fmt::Debug + fmt::Display> std::error::Error for ProvisionReceiversError<DbE> {}
-
-/// Sets up the post-quantum P2SH receivers of `account` from `seed`: derives each receiver the
-/// wallet requests and stores them, so that the wallet can issue the account's post-quantum
-/// addresses.
-///
-/// The seed must be the one the account was derived from. It is compared with the account's seed
-/// fingerprint before the wallet is asked which receivers it lacks and before anything is derived,
-/// and a seed that does not match, or is not a ZIP 32 seed at all, is refused as
-/// [`ProvisionReceiversError::SeedMismatch`]. One signer is built from `seed` and derives every
-/// requested receiver at the account's ZIP 32 index on `params`' network, in the external scope,
-/// with the Bonsai scheme in the regular key mode. All of them are stored together, at the key
-/// indices the wallet requested.
-///
-/// Calling this again is harmless: the wallet requests only the receivers it lacks, and when it
-/// lacks none the call returns [`ProvisionOutcome::NothingMissing`] without building a signer.
-pub(crate) fn provision_pq_receivers<DbT, P>(
-    db: &mut DbT,
-    params: &P,
-    account: <DbT as WalletRead>::AccountId,
-    seed: SecretVec<u8>,
-) -> Result<ProvisionOutcome, ProvisionReceiversError<<DbT as WalletRead>::Error>>
-where
-    DbT: WalletRead + WalletWrite,
-    P: Parameters,
-{
-    let stored_account = db
-        .get_account(account)
-        .map_err(ProvisionReceiversError::AccountRead)?
-        .ok_or(ProvisionReceiversError::UnknownAccount)?;
-    let AccountSource::Derived { derivation, .. } = stored_account.source() else {
-        return Err(ProvisionReceiversError::NotSeedDerived);
-    };
-    match SeedFingerprint::from_seed(seed.expose_secret()) {
-        Some(given) if &given == derivation.seed_fingerprint() => {}
-        _ => return Err(ProvisionReceiversError::SeedMismatch),
+impl<DbE: fmt::Debug + fmt::Display> std::error::Error for ProvisionReceiversError<DbE> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ProvisionReceiversError::Setup(e) => Some(e),
+            _ => None,
+        }
     }
-    let account_index = derivation.account_index();
-
-    let Some(request) = db
-        .pq_p2sh_receiver_request(account)
-        .map_err(ProvisionReceiversError::RequestRead)?
-    else {
-        return Ok(ProvisionOutcome::NothingMissing);
-    };
-    let indices = request.indices().clone();
-
-    let signer = SeedPqSigner::new(seed).map_err(ProvisionReceiversError::Derivation)?;
-    let mut receivers = Vec::new();
-    for index in key_indices(&indices) {
-        let origin = PqKeyOrigin::zip333(
-            params.network_type(),
-            account_index,
-            zip32::Scope::External,
-            index,
-            Scheme::BONSAI,
-            KeyMode::default(),
-        );
-        let public_key = signer
-            .public_key(&origin)
-            .map_err(ProvisionReceiversError::Derivation)?;
-        receivers.push(pq_receiver(&public_key));
-    }
-
-    db.store_pq_p2sh_receivers(account, *indices.start(), &receivers)
-        .map_err(ProvisionReceiversError::Store)?;
-    Ok(ProvisionOutcome::Stored(StoredReceivers { indices }))
 }
 
-/// The key indices of `range`, in order.
-fn key_indices(range: &RangeInclusive<PqKeyIndex>) -> impl Iterator<Item = PqKeyIndex> + use<> {
-    // Every integer between two key indices is itself below 2^31, so `from_u32` accepts each one
-    // and `filter_map` drops none.
-    (range.start().to_u32()..=range.end().to_u32()).filter_map(PqKeyIndex::from_u32)
+/// Why [`first_receiver_set_up`] found an account's receiver not set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub(crate) enum FirstReceiverError {
+    /// None of the account's registered post-quantum keys is at key index 0.
+    NotSetUp,
+}
+
+impl fmt::Display for FirstReceiverError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FirstReceiverError::NotSetUp => write!(
+                f,
+                "The account has no registered post-quantum key at key index 0."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FirstReceiverError {}
+
+/// Checks that an account whose registered post-quantum keys are `origins`, as
+/// `WalletRead::get_pq_spending_key_origins` lists them, holds its receiver at key index 0 with its
+/// key: the receiver librustzcash sets up under ZIP 333's window of one.
+fn first_receiver_set_up(origins: &[(PublicKey, PqKeyOrigin)]) -> Result<(), FirstReceiverError> {
+    if origins
+        .iter()
+        .any(|(_, origin)| origin.index() == PqKeyIndex::ZERO)
+    {
+        Ok(())
+    } else {
+        Err(FirstReceiverError::NotSetUp)
+    }
+}
+
+/// Sets up the post-quantum P2SH receiver of `account` from `seed`, for a wallet that was opened
+/// without the seed.
+///
+/// The seed must be the one the account was derived from. It is compared with the account's seed
+/// fingerprint first, and a seed that does not match, or is not a ZIP 32 seed at all, is refused as
+/// [`ProvisionReceiversError::SeedMismatch`] before librustzcash is asked to set up anything. With
+/// a matching seed, librustzcash opens the wallet through the migrator the SDK opens it with,
+/// [`wallet_migrator`], given the seed. On a migrated database that runs no migration; it stores
+/// the receiver each account the seed derives requests, and registers its public key. Last, the
+/// account must hold its receiver at key index 0 with a registered key; an account that does not
+/// is refused as [`ProvisionReceiversError::NotSetUp`].
+///
+/// Calling this again is harmless: librustzcash stores only the receivers an account lacks, and
+/// nothing when it lacks none.
+pub(crate) fn provision_pq_receivers<P, CL, R>(
+    db: &mut WalletDb<rusqlite::Connection, P, CL, R>,
+    account: AccountUuid,
+    seed: SecretVec<u8>,
+) -> Result<(), ProvisionReceiversError<SqliteClientError>>
+where
+    P: Parameters + 'static,
+    CL: Clock + Clone + 'static,
+    R: rand::Rng + Clone + 'static,
+{
+    seed_account_index(&*db, account, &seed)?;
+    wallet_migrator()
+        .with_seed(seed)
+        .init_or_migrate(db)
+        .map_err(ProvisionReceiversError::Setup)?;
+    let origins = db
+        .get_pq_spending_key_origins(account)
+        .map_err(ProvisionReceiversError::OriginsRead)?;
+    first_receiver_set_up(&origins)?;
+    Ok(())
 }
 
 #[cfg(test)]

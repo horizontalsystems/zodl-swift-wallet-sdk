@@ -36,6 +36,24 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(pcztProposalError(for: report(.proposalInvalid)), .rustCreatePCZTFromProposal("redacted"))
     }
 
+    func testAConsensusPCZTOverAZip218LimitIsTypedAsTheLimit() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.shieldedActionLimitExceeded), message: "full"),
+            .rustProposalShieldedActionLimitExceeded
+        )
+    }
+
+    func testAnyOtherConsensusPCZTFailureKeepsTheFullMessage() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.transactionTooLarge), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.unclassified), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+    }
+
     func testSendMaxTransactionTooLarge() {
         XCTAssertEqual(sendMaxProposalError(for: report(.transactionTooLarge)), .rustProposalTransactionTooLarge)
     }
@@ -96,6 +114,27 @@ final class SendMaxProposalErrorTests: XCTestCase {
         let failure = report(.noSupportedReceivers)
 
         XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure))
+    }
+
+    // MARK: - ZIP 218 action limits
+
+    /// Every call that classifies a proposal types a transaction over a ZIP 218 limit, and the case
+    /// carries nothing of the transaction.
+    func testAShieldedActionLimitIsTypedOnEveryProposalCall() {
+        let failure = report(.shieldedActionLimitExceeded)
+
+        XCTAssertEqual(
+            proposalError(for: failure, wrap: ZcashError.rustProposeTransfer),
+            .rustProposalShieldedActionLimitExceeded
+        )
+        XCTAssertEqual(pcztProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(sendMaxProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(ZcashError.rustProposalShieldedActionLimitExceeded.code.rawValue, "ZRUST0207")
+        XCTAssertNil(ZcashError.rustProposalShieldedActionLimitExceeded.detail)
+    }
+
+    func testRustErrorKindDecodesTheShieldedActionLimit() {
+        XCTAssertEqual(RustErrorKind(ffiValue: 39), .shieldedActionLimitExceeded)
     }
 
     // MARK: - Codes and messages

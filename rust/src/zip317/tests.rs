@@ -51,7 +51,10 @@ fn the_marginal_fee_is_what_the_standard_fee_rule_charges_per_action() {
 fn the_grace_actions_cost_two_marginal_fees() {
     let marginal = zcashlc_zip317_marginal_fee();
     assert_eq!(zip317::GRACE_ACTIONS as u64 * marginal, 2 * marginal);
-    assert_eq!(zip317::MINIMUM_FEE.into_u64(), 2 * marginal);
+    assert_eq!(
+        zip317::minimum_fee(&MAIN_NETWORK, BlockHeight::from_u32(3_000_000)).into_u64(),
+        2 * marginal
+    );
     for actions in 0..=2 {
         assert_eq!(
             standard_fee_for_orchard_actions(actions),

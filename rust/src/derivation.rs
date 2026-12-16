@@ -1247,18 +1247,33 @@ mod tests {
             TransparentAddress::PublicKeyHash(data) => unified::Receiver::P2pkh(*data),
             TransparentAddress::ScriptHash(data) => unified::Receiver::P2sh(*data),
         };
-        let input = unified::Address::try_from_items(
-            unified::Revision::R0,
-            vec![
-                unified::Uitem::Data(receiver_item),
+        let items = |with_orchard: bool| {
+            let mut items = vec![
+                unified::Uitem::Data(receiver_item.clone()),
                 unified::Uitem::Data(unified::Receiver::Unknown {
                     typecode: 0xff00,
                     data: vec![0u8; 20],
                 }),
-            ],
-        )
-        .expect("a transparent receiver plus an unknown receiver is valid at revision 0")
-        .encode(&MAIN_NETWORK.network_type());
+            ];
+            if with_orchard {
+                items.push(unified::Uitem::Data(unified::Receiver::Orchard(
+                    ua.orchard()
+                        .expect("the fixture address has an Orchard receiver")
+                        .to_raw_address_bytes(),
+                )));
+            }
+            items
+        };
+        // Revision 0 needs a Sapling or Orchard item, so transparent and unknown items alone are
+        // refused.
+        assert_eq!(
+            unified::Address::try_from_items(unified::Revision::R0, items(false))
+                .expect_err("no shielded item"),
+            unified::ParseError::OnlyTransparent,
+        );
+        let input = unified::Address::try_from_items(unified::Revision::R0, items(true))
+            .expect("a transparent, an Orchard and an unknown receiver are valid at revision 0")
+            .encode(&MAIN_NETWORK.network_type());
         let (_, _, raw_ua) = unified::Address::decode(&input).expect("the fixture string decodes");
         let decoded = UnifiedAddress::try_from(raw_ua).expect("converts to a UnifiedAddress");
 

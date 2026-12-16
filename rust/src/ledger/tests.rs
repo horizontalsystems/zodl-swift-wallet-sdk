@@ -21,7 +21,7 @@ use zcash_primitives::transaction::{
     fees::zip317,
 };
 use zcash_protocol::{
-    consensus::{BlockHeight, NetworkUpgrade},
+    consensus::{BlockHeight, NetworkType, NetworkUpgrade},
     local_consensus::LocalNetwork,
     memo::MemoBytes,
     value::Zatoshis,
@@ -619,23 +619,32 @@ fn the_device_address_refuses_keys_it_cannot_use() {
         AccountId::ZERO,
     )
     .expect("a spending key derives");
-    let pubkey = usk
-        .to_unified_full_viewing_key()
-        .p2pkh()
-        .expect("transparent")
-        .serialize();
-    let transparent_only = Ufvk::try_from_items(
-        Revision::R0,
-        vec![
-            Uitem::Data(Fvk::P2pkh(pubkey.try_into().expect("65 bytes"))),
+    let full_viewing_key = usk.to_unified_full_viewing_key();
+    let pubkey = full_viewing_key.p2pkh().expect("transparent").serialize();
+    let items = |with_sapling: bool| {
+        let mut items = vec![
+            Uitem::Data(Fvk::P2pkh(pubkey.clone().try_into().expect("65 bytes"))),
             Uitem::Data(Fvk::Unknown {
                 typecode: 0xFFF0,
                 data: vec![0; 32],
             }),
-        ],
-    )
-    .expect("a valid container")
-    .encode(&zcash_protocol::consensus::NetworkType::Test);
+        ];
+        if with_sapling {
+            items.push(Uitem::Data(Fvk::Sapling(
+                full_viewing_key.sapling().expect("Sapling").to_bytes(),
+            )));
+        }
+        items
+    };
+    // Revision 0 needs a Sapling or Orchard item, so a container of transparent and unknown
+    // items alone is not a key at all.
+    assert_eq!(
+        Ufvk::try_from_items(Revision::R0, items(false)).expect_err("no shielded item"),
+        zcash_address::unified::ParseError::OnlyTransparent,
+    );
+    let transparent_only = Ufvk::try_from_items(Revision::R0, items(true))
+        .expect("a valid container")
+        .encode(&zcash_protocol::consensus::NetworkType::Test);
     assert_eq!(
         device_address(crate::NETWORK_ID_TESTNET, &transparent_only),
         None
@@ -685,7 +694,7 @@ impl Wallet {
 
     fn external(&self) -> (TransparentAddress, NonHardenedChildIndex) {
         self.ufvk
-            .transparent()
+            .p2pkh()
             .expect("transparent")
             .derive_external_ivk()
             .expect("external ivk")
@@ -694,7 +703,7 @@ impl Wallet {
 
     fn internal(&self) -> (TransparentAddress, NonHardenedChildIndex) {
         self.ufvk
-            .transparent()
+            .p2pkh()
             .expect("transparent")
             .derive_internal_ivk()
             .expect("internal ivk")
@@ -726,7 +735,7 @@ impl Wallet {
             zip32_account: AccountId::ZERO,
             seed_fingerprint: None,
             orchard_fvk: self.ufvk.orchard().cloned(),
-            transparent_key: self.ufvk.transparent().cloned(),
+            transparent_key: self.ufvk.p2pkh().cloned(),
             caps,
         }
     }
@@ -765,7 +774,7 @@ fn transparent_only_pczt(wallet: &Wallet) -> Pczt {
     let (_, external_index) = wallet.external();
     let pubkey = wallet
         .ufvk
-        .transparent()
+        .p2pkh()
         .expect("transparent")
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, external_index)
         .expect("pubkey");
@@ -879,7 +888,8 @@ impl FakeLedger<'_> {
                         .orchard()
                         .expect("a seed-derived key holds Orchard"),
                 );
-                let mut signer = Signer::new(self.shaped.clone()).expect("signer");
+                let mut signer =
+                    Signer::new(self.shaped.clone(), NetworkType::Test).expect("signer");
                 signer
                     .sign_orchard(crate::system_rng(), index, &ask)
                     .expect("orchard signature");
@@ -892,7 +902,7 @@ impl FakeLedger<'_> {
             }
             0x55 => {
                 let index = usize::from(p2);
-                let signer = Signer::new(self.shaped.clone()).expect("signer");
+                let signer = Signer::new(self.shaped.clone(), NetworkType::Test).expect("signer");
                 let sighash = signer.transparent_sighash(index).expect("sighash");
                 let (_, external_index) = self.wallet.external();
                 // `derive_external_secret_key` returns `zcash_transparent`'s own secp256k1

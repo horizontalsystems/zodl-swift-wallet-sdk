@@ -46,10 +46,9 @@ use zcash_client_backend::{
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         scanning::ScanPriority,
         wallet::{
-            self, SignerView, SpendingKeys, create_pczt_from_proposal,
-            create_proposed_transactions, decrypt_and_store_transaction,
-            extract_and_store_transaction_from_pczt,
-            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy, SpendPolicy},
+            self, SignerView, create_pczt_from_proposal, create_proposed_transactions,
+            decrypt_and_store_transaction, extract_and_store_transaction_from_pczt,
+            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy},
             propose_send_max_transfer, propose_shielding, redact_pczt_for_signer,
         },
     },
@@ -72,7 +71,7 @@ use zcash_client_sqlite::{
     chain::{BlockMeta, init::init_blockmeta_db},
     error::SqliteClientError,
     util::SystemClock,
-    wallet::init::{WalletMigrationError, WalletMigrator},
+    wallet::init::WalletMigrationError,
 };
 use zcash_primitives::{
     block::BlockHash,
@@ -142,6 +141,7 @@ mod pczt_txid;
 #[cfg(test)]
 mod pczt_validation_tests;
 mod pool_selection;
+mod pq_history;
 mod pq_recipient;
 mod quantum_safe;
 mod retained_marks;
@@ -158,6 +158,7 @@ mod test_support;
 #[cfg(test)]
 mod transparent_balance_tests;
 mod voting;
+mod wallet_summary;
 mod zip317;
 
 #[cfg(target_vendor = "apple")]
@@ -612,8 +613,7 @@ pub unsafe extern "C" fn zcashlc_init_data_database(
             ))
         };
 
-        let migrator =
-            WalletMigrator::new().with_external_migrations(ext_schema::external_migrations());
+        let migrator = ext_schema::wallet_migrator();
         let migrator = match seed {
             Some(seed) => migrator.with_seed(seed),
             None => migrator,
@@ -716,8 +716,8 @@ pub unsafe extern "C" fn zcashlc_get_account(
 }
 
 /// Returns the conditions for Move to Quantum Safe to be available for the account: whether it is
-/// derived from the wallet's seed, whether NU8 is active at the block after the wallet's chain tip
-/// (never, for a wallet that has not scanned), and whether the network is not mainnet.
+/// derived from the wallet's seed, and whether NU8 is active at the block after the wallet's chain
+/// tip (never, for a wallet that has not scanned). On mainnet both can hold once NU8 activates.
 ///
 /// Returns null on error, including an `account_uuid_bytes` that is not an account of the wallet;
 /// the error is available through `zcashlc_last_error_message`.
@@ -756,23 +756,31 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
     unwrap_exc_or_null(res)
 }
 
-/// Sets up the account's post-quantum P2SH receivers from its seed, as specified in ZIP 333: derives
-/// each receiver the wallet lacks and stores it, so that the wallet can issue the account's
-/// post-quantum addresses. Call it before asking for the account's post-quantum address, and again
-/// whenever that call reports that the receivers are not set up. A second call stores only what is
-/// missing, and nothing when nothing is.
+/// Sets up the account's post-quantum P2SH receiver from its seed, as specified in ZIP 333, for a
+/// wallet opened without the seed.
+///
+/// librustzcash sets up the receivers itself: whenever [`zcashlc_init_data_database`] is given the
+/// seed, for every account the seed derives, and when [`zcashlc_create_account`] creates an
+/// account. It stores the receiver each account requests, key index 0 under ZIP 333's window of
+/// one, so that the wallet can issue the account's post-quantum address, and registers the
+/// receiver's public key, so that the wallet can spend the coins it receives. This call asks it to
+/// do the same, once `seed` is known to be the account's, by opening the wallet with the seed
+/// through the same migrator as [`zcashlc_init_data_database`], and then checks that the account
+/// holds its receiver at key index 0 with its key. A second call changes nothing.
 ///
 /// `seed` must be the seed the account was derived from; it is checked against the account before
-/// anything is derived, and it never enters an error message or a log line.
+/// librustzcash is given it, and it never enters an error message or a log line.
 ///
 /// Returns `true` on success. Returns `false` on failure, with the error report's kind set to:
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
 /// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] for an account not derived from a seed (a
 ///   Ledger, Keystone or view-only account);
 /// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
-///   nothing was derived;
-/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
-/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or the receivers cannot be stored.
+///   nothing was set up;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash opened the wallet with the seed
+///   but the account still holds no receiver with a registered key at key index 0;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or librustzcash fails to set up
+///   the receivers, including when it cannot derive a key.
 ///
 /// The wallet database is never created by this call: a missing one is refused.
 ///
@@ -814,20 +822,9 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
         require_wallet_db(db_path, "provisioning post-quantum receivers")?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
-        match quantum_safe::provision_pq_receivers(&mut db_data, &network, account_uuid, seed)
-            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?
-        {
-            quantum_safe::ProvisionOutcome::NothingMissing => {
-                debug!("provision_pq_receivers: the wallet lacks no post-quantum receiver");
-            }
-            quantum_safe::ProvisionOutcome::Stored(stored) => {
-                debug!(
-                    "provision_pq_receivers: stored post-quantum receivers at key indices {}..={}",
-                    stored.indices().start().to_u32(),
-                    stored.indices().end().to_u32()
-                );
-            }
-        }
+        quantum_safe::provision_pq_receivers(&mut db_data, account_uuid, seed)
+            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?;
+        debug!("provision_pq_receivers: the account's post-quantum receiver is set up");
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -835,18 +832,19 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 
 /// Returns the account's post-quantum P2SH address: a Unified Address whose only receiver is a
 /// post-quantum P2SH receiver, encoded for the network. When the wallet has issued none for the
-/// account, it issues one now, from the receivers `zcashlc_provision_pq_receivers` stored, and
-/// records it as issued at the wallet's chain tip. Once one is issued, every call returns that same
-/// address, whether or not it has been paid: this call never issues a second one. No seed is needed:
-/// the receivers are read from the wallet. The wallet does not yet detect payments to this address:
-/// they do not appear in balances or history and cannot be spent until a later SDK version.
+/// account, it issues one now, from the account's stored receivers, and records it as issued at the
+/// wallet's chain tip. Once one is issued, every call returns that same address, whether or not it
+/// has been paid: this call never issues a second one. No seed is needed:
+/// the receivers are read from the wallet. The wallet finds payments to this address through the
+/// post-quantum history requests of [`zcashlc_transaction_data_requests`], once the caller answers
+/// them from a server that supports post-quantum transparent addresses.
 ///
 /// Returns null on failure, with the error report's kind set to:
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
 /// - [`ErrorKind::ScanRequired`] when the wallet knows no chain tip yet, as before its first scan;
 /// - [`ErrorKind::QuantumSafeReceiversNotProvisioned`] when the wallet has no stored receiver of the
-///   account left to issue, as before `zcashlc_provision_pq_receivers` has run: set them up, then
-///   call again;
+///   account left to issue, as for an account whose receivers are not set up yet: set them up (see
+///   `zcashlc_provision_pq_receivers`), then call again;
 /// - [`ErrorKind::QuantumSafeAddressWindowFull`] when every receiver of the account's issue window
 ///   is already used, so the wallet has none left to issue. This can happen only before the
 ///   account's address is issued;
@@ -890,6 +888,150 @@ pub unsafe extern "C" fn zcashlc_get_quantum_safe_address(
         let address = quantum_safe::quantum_safe_address(&mut db_data, account_uuid)
             .map_err(quantum_safe::QuantumSafeAddressError::into_ffi_error)?;
         Ok(CString::new(address.encode(&network))?.into_raw())
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// The result of [`zcashlc_quote_quantum_safe_move`] when it fails. The fee of a move is never
+/// negative, so the result cannot be mistaken for one.
+const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
+
+/// Prices the move of the account's funds to its post-quantum receiver: the fee, in zatoshis, of the
+/// transaction `zcashlc_propose_quantum_safe_move` proposes for the same `sources`. The move pays
+/// the account's post-quantum receiver at external index 0, which librustzcash stores when it sets
+/// up the account's receivers, and it deducts the fee from the payment. The quote is returned even
+/// when the selected value would pay only the fee. Nothing is written.
+///
+/// Returns `-1` on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as for an account whose receivers are not set up yet;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// The quote does not fail with [`ErrorKind::PqPaymentBelowDustThreshold`] or
+/// [`ErrorKind::InsufficientFunds`]: only the proposal does, when what the move pays after the fee
+/// is below the smallest amount a post-quantum output may carry or does not cover it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quote_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> i64 {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
+        let fee = quantum_safe::quote_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+        Ok(i64::from(ZatBalance::from(fee)))
+    });
+    unwrap_exc_or(res, QUOTE_QUANTUM_SAFE_MOVE_FAILED)
+}
+
+/// Proposes the move of the account's funds to its post-quantum receiver: one version 7 transaction
+/// that pays the account's post-quantum receiver at external index 0, which librustzcash stores
+/// when it sets up the account's receivers, from the pools `sources` chooses. The fee is deducted
+/// from the payment, and change returns as one internal Ironwood note. The proposal is returned as
+/// `zcashlc_propose_transfer` returns one, and can be authorized and made ready for submission to
+/// the network with `zcashlc_create_proposed_transaction`. The wallet is not modified.
+///
+/// Returns null on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as for an account whose receivers are not set up yet;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
+///   smallest amount a post-quantum output may carry;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::InsufficientFunds`] when the selected value does not cover the fee and a positive
+///   payment, with its amounts;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs.
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_propose_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> *mut ffi::BoxedSlice {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
+        let proposal = quantum_safe::propose_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
 }
@@ -1740,6 +1882,69 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
     unwrap_exc_or(res, -1)
 }
 
+/// A block height of a wallet summary that does not fit the `i32` the Swift bridge reads it as.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum SummaryHeightError {
+    /// The height is above `i32::MAX`, which no chain this wallet syncs reaches.
+    #[error("A wallet summary height does not fit the FFI height type.")]
+    OutOfRange,
+}
+
+/// A height of a wallet summary, as the `i32` the Swift bridge reads.
+fn ffi_summary_height(height: BlockHeight) -> Result<i32, SummaryHeightError> {
+    i32::try_from(u32::from(height)).map_err(|_| SummaryHeightError::OutOfRange)
+}
+
+/// Why [`verified_legacy_transparent_value`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum VerifiedBalanceError<E: std::fmt::Debug + std::fmt::Display> {
+    /// The wallet could not list the account's receivers or their spendable outputs.
+    #[error("Error while fetching the verified transparent balance: {0}")]
+    Source(E),
+    /// The outputs' values sum to more than `MAX_MONEY`.
+    #[error("Balance overflowed MAX_MONEY.")]
+    Overflow,
+}
+
+/// The value of the account's spendable outputs at its legacy transparent receivers.
+///
+/// A post-quantum coin is not part of the transparent balance: it is spent only by a user's
+/// payment, and only when the shielded funds fall short, so `get_transparent_receivers`' watched
+/// post-quantum receivers are left out.
+fn verified_legacy_transparent_value<DbT>(
+    db: &DbT,
+    account: <DbT as WalletRead>::AccountId,
+    target: wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<Zatoshis, VerifiedBalanceError<<DbT as WalletRead>::Error>>
+where
+    DbT: WalletRead + InputSource<Error = <DbT as WalletRead>::Error>,
+    <DbT as WalletRead>::Error: std::fmt::Debug + std::fmt::Display,
+{
+    // Zashi does not support standalone keys, so we do not request standalone receivers.
+    let receivers = db
+        .get_transparent_receivers(account, true, false)
+        .map_err(VerifiedBalanceError::Source)?;
+    let mut total = Zatoshis::ZERO;
+    for receiver in receivers.keys().filter(|receiver| receiver.is_legacy()) {
+        let outputs = db
+            .get_spendable_transparent_outputs(
+                receiver,
+                target,
+                confirmations_policy,
+                CoinbaseFilter::AllTransparentOutputs,
+                LockFilter::Policy(&LockedInputPolicy::Exclude),
+            )
+            .map_err(VerifiedBalanceError::Source)?;
+        for output in outputs {
+            total = (total + output.value()).ok_or(VerifiedBalanceError::Overflow)?;
+        }
+    }
+    Ok(total)
+}
+
 /// Returns the verified transparent balance for `account`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
 ///
@@ -1769,38 +1974,10 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
         let target = transparent_target_height(&db_data)?;
-        // Zashi does not support standalone keys, so we do not request standalone receivers.
-        let receivers = db_data
-            .get_transparent_receivers(account_uuid, true, false)
-            .map_err(|e| {
-                anyhow!(
-                    "Error while fetching transparent receivers for {:?}: {}",
-                    account_uuid,
-                    e,
-                )
-            })?;
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let amount = receivers
-            .keys()
-            .map(|taddr| {
-                db_data
-                    .get_spendable_transparent_outputs(
-                        taddr,
-                        target,
-                        confirmations_policy,
-                        CoinbaseFilter::AllTransparentOutputs,
-                        LockFilter::Policy(&LockedInputPolicy::Exclude),
-                    )
-                    .map_err(|e| {
-                        anyhow!("Error while fetching verified transparent balance: {}", e)
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .iter()
-            .flatten()
-            .map(|utxo| utxo.value())
-            .sum::<Option<Zatoshis>>()
-            .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
+        let amount =
+            verified_legacy_transparent_value(&db_data, account_uuid, target, confirmations_policy)
+                .map_err(|e| anyhow!("{}", e))?;
 
         Ok(ZatBalance::from(amount).into())
     });
@@ -2413,14 +2590,10 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
-        // Read before the summary: a post-quantum coin stored in between can then only leave
-        // `unshielded` briefly high, never make it underflow.
-        let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, confirmations_policy)?;
-        match db_data
-            .get_wallet_summary(confirmations_policy)
+        match wallet_summary::read_wallet_summary(&db_data, confirmations_policy)
             .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?
         {
-            Some(summary) => ffi::WalletSummary::some(summary, &pq_totals),
+            Some(summary) => ffi::WalletSummary::some(summary),
             None => Ok(ffi::WalletSummary::none()),
         }
     });
@@ -3037,6 +3210,11 @@ fn zip317_helper<DbT>(
 /// that can then be authorized and made ready for submission to the network with
 /// `zcashlc_create_proposed_transaction`.
 ///
+/// The inputs come from the account's shielded funds first. When those do not cover the payment and
+/// its fee, the account's post-quantum transparent coins cover the rest, and creating the
+/// transaction then needs the account's seed (see [`zcashlc_create_proposed_transactions`]). Legacy
+/// transparent funds are never spent: they are shielded first.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -3083,7 +3261,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
 
         let request = pool_selection::TransferRequest {
             payments,
-            spend_policy: SpendPolicy::default(),
+            spend_policy: pool_selection::user_send_spend_policy(),
             split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
             confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
             size_bound,
@@ -3156,6 +3334,8 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
         let mode = pool_selection::max_spend_mode(mode);
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
+        // UPSTREAM(lrz): send-max cannot spend post-quantum coins: propose_send_max_transfer takes only shielded pools
+        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
         let proposal = if orchard_only {
             propose_orchard_only_send_max(
                 &mut db_data,
@@ -3280,6 +3460,9 @@ pub unsafe extern "C" fn zcashlc_propose_orchard_to_ironwood_migration(
 /// from a ZIP-321 payment URI that can then be authorized and made ready for submission to the
 /// network with `zcashlc_create_proposed_transaction`.
 ///
+/// The inputs are selected as for [`zcashlc_propose_transfer`]: shielded funds first, then the
+/// account's post-quantum transparent coins.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -3328,7 +3511,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
 
         let request = pool_selection::TransferRequest {
             payments,
-            spend_policy: SpendPolicy::default(),
+            spend_policy: pool_selection::user_send_spend_policy(),
             split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
             confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
             size_bound,
@@ -3615,8 +3798,11 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                 )
             })?;
 
-        let from_addrs =
-            shielding_sources(account_receivers, transparent_receiver, shielding_threshold);
+        let from_addrs = legacy_receivers(&shielding_sources(
+            account_receivers,
+            transparent_receiver,
+            shielding_threshold,
+        ));
 
         if from_addrs.is_empty() {
             return Ok(ffi::BoxedSlice::none());
@@ -3647,6 +3833,16 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
+}
+
+/// The receivers `propose_shielding` takes for `addresses`: legacy ones, because a shielding
+/// transaction never spends a post-quantum coin.
+fn legacy_receivers(addresses: &[TransparentAddress]) -> Vec<TransparentReceiver> {
+    addresses
+        .iter()
+        .copied()
+        .map(TransparentReceiver::Legacy)
+        .collect()
 }
 
 /// Selects the legacy transparent addresses a shielding transaction spends from.
@@ -3782,6 +3978,12 @@ where
 /// double-spend the same notes.
 ///
 /// # Parameters
+/// - `seed`: the seed the spending key's account was derived from, which signs the proposal's
+///   post-quantum transparent inputs, or null when it has none. A proposal from
+///   [`zcashlc_propose_transfer`] or [`zcashlc_propose_transfer_from_uri`] spends post-quantum coins
+///   once the account's shielded funds run out. The seed is checked against the account before
+///   anything is derived from it. It is used for this call only: it is never stored, and it never
+///   enters an error message or a log line.
 /// - `spend_params`: A pointer to a buffer containing the operating system path of the Sapling
 ///   spend proving parameters, in the operating system's preferred path representation.
 /// - `spend_params_len`: the length of the `spend_params` buffer.
@@ -3796,6 +3998,19 @@ where
 /// The Sapling parameters are only loaded when the proposal has a Sapling input, payment, change
 /// or dummy output (see `zcashlc_proposal_requires_sapling_params`). For any other proposal,
 /// `spend_params` and `output_params` may be null and the files they name need not exist.
+///
+/// Besides the kinds a transaction-building failure is classified as, the error report's kind is:
+/// - [`ErrorKind::QuantumSafeSeedRequired`] when the proposal spends a post-quantum coin and `seed`
+///   is null; nothing is stored;
+/// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
+///   nothing was derived;
+/// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] when a seed is given for an account that is not
+///   derived from a seed;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation, which
+///   it does only for a seed outside the ZIP 32 length range, and that seed is refused as a
+///   mismatch first, so this kind is not expected here in practice;
+/// - [`ErrorKind::AccountNotFound`] when a seed is given and no account of the wallet matches the
+///   spending key.
 ///
 /// # Safety
 ///
@@ -3831,6 +4046,11 @@ where
 ///   function call.
 /// - The total size `output_params_len` must be no larger than `isize::MAX`. See the safety
 ///   documentation of pointer::offset.
+/// - `seed` must be null, or non-null and valid for reads for `seed_len` bytes, with an alignment
+///   of `1`.
+/// - The memory referenced by `seed` must not be mutated for the duration of the function call.
+/// - The total size `seed_len` must be no larger than `isize::MAX`. See the safety documentation
+///   of pointer::offset.
 ///
 /// `size_bound` is checked before anything is built, as for [`zcashlc_propose_transfer`]; all
 /// `-1` checks consensus only, which the builder does regardless.
@@ -3850,12 +4070,17 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
     network_id: u32,
     ovk_policy: u32,
     size_bound: ffi::FfiTransactionSizeBound,
+    seed: *const u8,
+    seed_len: usize,
 ) -> *mut ffi::TxIds {
     const CONTEXT: &str = "create_proposed_transactions";
 
     let res = catch_panic(|| {
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
+        // The seed is copied into a value that erases it when dropped, at the end of this call.
+        let seed = (!seed.is_null())
+            .then(|| Secret::new((unsafe { slice::from_raw_parts(seed, seed_len) }).to_vec()));
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
         let ovk_policy = parse_ovk_policy(ovk_policy)?;
@@ -3883,6 +4108,8 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
         let proposal = proposal_proto.try_into_standard_proposal(&network, &db_data)?;
         size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
         let usk = unsafe { decode_usk(usk_ptr, usk_len) }?;
+        let spending_keys = quantum_safe::spending_keys(&db_data, usk, seed)
+            .map_err(|e| e.into_ffi_error(CONTEXT))?;
         let expiry_height = requested_expiry_height(&network, &db_data, &proposal);
 
         let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -3892,7 +4119,7 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
             &mut system_rng(),
             &prover,
             &prover,
-            &SpendingKeys::from_unified_spending_key(usk),
+            &spending_keys,
             ovk_policy,
             &proposal,
             expiry_height,
@@ -4040,6 +4267,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
+            .and_then(pczt_errors::refuse_post_quantum_outputs)
             .map_err(|e| pczt_errors::pczt_creation_error(e).into_ffi_error())?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {
@@ -4523,16 +4751,10 @@ where
         .map_err(|e| anyhow!("Error setting the trust status of txid {}: {}", txid, e))
 }
 
-/// The encoded address a lightwalletd request names for `receiver`, or `None` for a receiver that
-/// has no legacy transparent address (a post-quantum receiver).
-pub(crate) fn legacy_request_address(
-    receiver: &TransparentReceiver,
-    network: &impl Parameters,
-) -> Option<String> {
-    receiver.legacy().map(|address| address.encode(network))
-}
-
 /// Returns a list of transaction data requests that the network client should satisfy.
+///
+/// A `TransactionsInvolvingAddress` request names the lookup address of its receiver and the kind
+/// of receiver it is: see [`ffi::TransparentReceiverKind`].
 ///
 /// # Safety
 ///
@@ -4558,19 +4780,20 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
             db_data
                 .transaction_data_requests()?
                 .into_iter()
-                .filter_map(|req| match req {
+                .map(|req| match req {
                     TransactionDataRequest::GetStatus(txid) => {
-                        Some(ffi::TransactionDataRequest::GetStatus(txid.into()))
+                        Ok(ffi::TransactionDataRequest::GetStatus(txid.into()))
                     }
                     TransactionDataRequest::Enhancement(txid) => {
-                        Some(ffi::TransactionDataRequest::Enhancement(txid.into()))
+                        Ok(ffi::TransactionDataRequest::Enhancement(txid.into()))
                     }
                     TransactionDataRequest::TransactionsInvolvingAddress(v) => {
-                        // The wallet only requests legacy receivers: a post-quantum receiver
-                        // has no address a lightwalletd server could be asked about.
-                        let address = legacy_request_address(&v.address(), &network)?;
-                        Some(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
-                            address: CString::new(address).unwrap().into_raw(),
+                        // A server is asked about every receiver by its lookup address, which for
+                        // a post-quantum receiver is a Unified Address holding only that receiver.
+                        let address = CString::new(v.lookup_address(&network).encode())?;
+                        Ok(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
+                            address: address.into_raw(),
+                            receiver_kind: ffi::TransparentReceiverKind::of(&v.address()),
                             block_range_start: v.block_range_start().into(),
                             block_range_end: v
                                 .block_range_end()
@@ -4591,10 +4814,234 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
                         })
                     }
                 })
-                .collect(),
+                .collect::<anyhow::Result<Vec<_>>>()?,
         ))
     });
     unwrap_exc_or_null(res)
+}
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: every post-quantum history request that
+/// starts before NU8, if there was any, is recorded as checked through the block before NU8.
+pub const PQ_HISTORY_PRE_UPGRADE_COMPLETED: i32 = 0;
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: NU8's height on the network is unknown,
+/// as on a custom network registered without one, so nothing is recorded. The caller must not ask
+/// a server for post-quantum history on this network either, nor record any of it as checked: it
+/// skips every post-quantum history request.
+pub const PQ_HISTORY_NU8_HEIGHT_UNKNOWN: i32 = 1;
+
+/// Result of [`zcashlc_complete_pre_upgrade_pq_history`]: the call failed, and the last error is
+/// set.
+pub const PQ_HISTORY_PRE_UPGRADE_FAILED: i32 = -1;
+
+/// Records the history of the wallet's post-quantum receivers before NU8 as checked, with no
+/// server call.
+///
+/// librustzcash asks for a post-quantum receiver's history from the account's birthday on, one
+/// range of blocks at a time. No post-quantum transparent output can exist before NU8,
+/// so for every `TransactionsInvolvingAddress` request of a post-quantum receiver that starts
+/// before NU8, this records the receiver's history as checked through the block before NU8, in one
+/// step: the request rebuilt to end right after that block (same receiver, start, request time and
+/// filters) is passed to `notify_address_checked` with that block's height. The request time is
+/// ignored, as no server is asked. Before the chain tip reaches NU8 the wallet records the history
+/// through the tip, and the next request for such a receiver starts after it; from NU8 on it records
+/// through the block before NU8, and the next request starts at NU8. Requests that start at or after NU8, and every legacy request, are left alone.
+///
+/// Returns:
+/// - [`PQ_HISTORY_PRE_UPGRADE_COMPLETED`] when every such request is recorded, or there is none;
+/// - [`PQ_HISTORY_NU8_HEIGHT_UNKNOWN`] when NU8's height on the network is unknown, which happens
+///   on a custom network registered through [`zcashlc_set_custom_network`] without an NU8 height.
+///   Nothing is recorded: recording history as checked is permanent, and the chain may activate
+///   NU8 at a height the SDK is not told. The caller skips every post-quantum history request;
+/// - [`PQ_HISTORY_PRE_UPGRADE_FAILED`] on error, with the last error set.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_complete_pre_upgrade_pq_history(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+) -> i32 {
+    // UPSTREAM(lrz): the wallet issues post-quantum history requests from the birthday even before NU8 activation; it should start them at NU8, and this local completion then goes away.
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        match pq_history::complete_pre_upgrade_history(
+            &mut db_data,
+            pq_history::Nu8Height::of(&network),
+        )? {
+            pq_history::PreUpgradeHistory::Completed => Ok(PQ_HISTORY_PRE_UPGRADE_COMPLETED),
+            pq_history::PreUpgradeHistory::Nu8HeightUnknown => Ok(PQ_HISTORY_NU8_HEIGHT_UNKNOWN),
+        }
+    });
+    unwrap_exc_or(res, PQ_HISTORY_PRE_UPGRADE_FAILED)
+}
+
+/// Records that the caller checked the transactions involving the receiver of a
+/// `TransactionsInvolvingAddress` request through `as_of_height`, the last height of the request's
+/// range.
+///
+/// The request is rebuilt from the fields `zcashlc_transaction_data_requests` returned for it:
+/// `address`, `block_range_start`, `block_range_end` and `request_at` (both `-1` when absent),
+/// `tx_status_filter` and `output_status_filter`. `address` must be the request's lookup address
+/// exactly as returned.
+///
+/// For a post-quantum receiver, call it only after the server's whole reply to the request is
+/// stored with [`zcashlc_store_pq_history`], even when the reply was empty, with `as_of_height`
+/// the request's `block_range_end - 1`. The request may be passed back with a smaller
+/// `block_range_end`, covering the first part of the listed range: its receiver, start, request
+/// time and filters stay the same, `as_of_height` is then its end - 1, and the wallet's next
+/// request for the receiver starts after it. Never call it after a request the server cannot
+/// serve, a partial or failed reply, or a failed store.
+///
+/// Returns `true` on success. Returns `false`, with the last error set, when the fields are not
+/// those of a request (an address that is not a lookup address, an end or a request time out of
+/// range), or when the wallet refuses the notification, as it does for an `as_of_height` other
+/// than the last height of a request that has an end (for a request without one, `block_range_end`
+/// of `-1`, its `as_of_height` is not compared with an end), or fails to record it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `address` must be non-null and must point to a null-terminated UTF-8 string.
+/// - The memory referenced by `address` must not be mutated for the duration of the function call.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the wallet, then the fields of the request it names
+pub unsafe extern "C" fn zcashlc_notify_address_checked(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    address: *const c_char,
+    block_range_start: u32,
+    block_range_end: i64,
+    request_at: i64,
+    tx_status_filter: ffi::TransactionStatusFilter,
+    output_status_filter: ffi::OutputStatusFilter,
+    as_of_height: u32,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let address = unsafe { CStr::from_ptr(address) }.to_str()?;
+        let fields = pq_history::RequestFields::from_ffi(
+            block_range_start,
+            block_range_end,
+            request_at,
+            tx_status_filter.into_rust(),
+            output_status_filter.into_rust(),
+        )?;
+        let as_of_height = BlockHeight::from_u32(as_of_height);
+        let request = pq_history::address_request(&network, address, fields)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        db_data.notify_address_checked(request, as_of_height)?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Stores the server's reply to a post-quantum history request, each transaction the way
+/// [`zcashlc_decrypt_and_store_transaction`] stores one, in the order librustzcash requires for
+/// post-quantum history: increasing mined height, transactions with no mined height last, and
+/// within one block each transaction after the transactions of the reply whose outputs it spends.
+/// The server chooses the order of its reply, and ordering it takes O(n log n) time for its `n`
+/// transactions and their inputs, whatever that order.
+///
+/// The reply is passed as one buffer, `tx_bytes`, holding the encodings of its transactions one
+/// after the other, and `txs`, one entry per transaction in the same order, giving the length of
+/// its encoding and its mined height. Every transaction is parsed before any is stored, so a reply
+/// with a transaction that cannot be parsed stores nothing. An empty reply stores nothing and
+/// succeeds.
+///
+/// Nothing is recorded as checked: on success, call [`zcashlc_notify_address_checked`] for the
+/// request. The caller bounds the reply before calling this.
+///
+/// Returns `true` on success. Returns `false` on error, with the last error set; the error report's
+/// kind is:
+/// - [`ErrorKind::PqHistoryTransactionInvalid`](error_report::ErrorKind::PqHistoryTransactionInvalid)
+///   when a transaction of the reply cannot be parsed or is longer than the largest block.
+/// - `Unclassified` when the lengths in `txs` do not add up to `tx_bytes_len`, a mined height is
+///   above the largest block height, or storing a transaction fails.
+///
+/// In every case nothing of the reply is stored: the reply is parsed whole before the wallet is
+/// opened, and stored in one database transaction.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `tx_bytes` must be valid for reads for `tx_bytes_len` bytes, and it must have an alignment of
+///   `1`; it may be null when `tx_bytes_len` is zero.
+/// - `txs` must be valid for reads for `txs_len` values of [`ffi::PqHistoryTransaction`], and it
+///   must be properly aligned; it may be null when `txs_len` is zero.
+/// - The memory referenced by `tx_bytes` and `txs` must not be mutated for the duration of the
+///   function call.
+/// - The total sizes `tx_bytes_len` and `txs_len * mem::size_of::<PqHistoryTransaction>()` must be
+///   no larger than `isize::MAX`. See the safety documentation of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_store_pq_history(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    tx_bytes: *const u8,
+    tx_bytes_len: usize,
+    txs: *const ffi::PqHistoryTransaction,
+    txs_len: usize,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let tx_bytes: &[u8] = if tx_bytes_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(tx_bytes, tx_bytes_len) }
+        };
+        let txs: &[ffi::PqHistoryTransaction] = if txs_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(txs, txs_len) }
+        };
+        let txs = txs
+            .iter()
+            .map(|tx| {
+                Ok((
+                    tx.tx_len,
+                    pq_history::mined_height_from_ffi(tx.mined_height)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, pq_history::ReplyError>>()
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+
+        // Parsed in full before the wallet is opened, so that a malformed reply touches nothing.
+        let reply = pq_history::read_reply(tx_bytes, &txs)
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+        if reply.is_empty() {
+            return Ok(true);
+        }
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        // One database transaction for the whole reply, so that a failure partway stores none of
+        // it, and the reply is written once instead of once per transaction.
+        db_data.transactionally::<_, _, SqliteClientError>(|wdb| {
+            pq_history::store_history(&network, wdb, reply)
+        })?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
 }
 
 /// Detects notes with corrupt witnesses, and adds the block ranges corresponding to the corrupt
@@ -9572,10 +10019,7 @@ struct SummaryCacheEntry {
     state: u8,
     /// [#1806] `None` = a walked "no balance data yet" result, cached like any other so a
     /// fresh / just-imported wallet does not re-walk synchronously on every poll tick.
-    summary: Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-    /// Each account's post-quantum value, read by the same walk just before `summary`, which
-    /// counts it in `unshielded`. A cache hit serves the pair without reading the wallet again.
-    pq_totals: std::collections::BTreeMap<AccountUuid, Zatoshis>,
+    summary: Option<wallet_summary::SummaryWithPq<AccountUuid>>,
     /// [#1806] The `is_recovering` flag captured when THIS entry's walk STARTED. A `Some`
     /// walked while recovering predates the `is_recovering 1→0` flip, so it is a STALE pre-flip
     /// summary (see [`classify_upstream`] / C1): the post-restore hold must not release on it or
@@ -11180,16 +11624,14 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                 ranges_completed: e.ranges_completed,
                 state: e.state,
                 summary: e.summary.clone(),
-                pq_totals: e.pq_totals.clone(),
                 walked_while_recovering: e.walked_while_recovering,
             })
         };
 
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
         // stale (pre-flip) cached `Some` can be told from a fresh (post-flip) one below.
-        let (resolved, resolved_pq_totals, walked_while_recovering): (
-            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-            std::collections::BTreeMap<AccountUuid, Zatoshis>,
+        let (resolved, walked_while_recovering): (
+            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
             bool,
         ) = match cached {
             None => {
@@ -11208,11 +11650,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     )?
                 };
                 let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-                // Read before the summary: a post-quantum coin stored in between can then only
-                // leave `unshielded` briefly high, never make it underflow.
-                let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, policy)?;
-                let walked = db_data
-                    .get_wallet_summary(policy)
+                let walked = wallet_summary::read_wallet_summary(&db_data, policy)
                     .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
                 let recovering_at = snap.is_recovering == 1;
                 *handle
@@ -11223,10 +11661,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     ranges_completed: snap.ranges_completed,
                     state: snap.state,
                     summary: walked.clone(),
-                    pq_totals: pq_totals.clone(),
                     walked_while_recovering: recovering_at,
                 });
-                (walked, pq_totals, recovering_at)
+                (walked, recovering_at)
             }
             Some(entry) => {
                 let boundary_crossed =
@@ -11245,10 +11682,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     let (ranges_at, state_at, recovering_at) =
                         (snap.ranges_completed, snap.state, snap.is_recovering == 1);
                     std::thread::spawn(move || {
-                        let walk = || -> anyhow::Result<(
-                            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-                            std::collections::BTreeMap<AccountUuid, Zatoshis>,
-                        )> {
+                        let walk = || -> anyhow::Result<
+                            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
+                        > {
                             let path_bytes = thread_db_path.as_os_str().as_bytes();
                             let db_data = unsafe {
                                 wallet_db(
@@ -11260,26 +11696,21 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                             };
                             let policy =
                                 wallet::ConfirmationsPolicy::try_from(thread_policy)?;
-                            // Read before the summary: a post-quantum coin stored in between can
-                            // then only leave `unshielded` briefly high, never make it underflow.
-                            let pq_totals = quantum_safe::pq_totals_at_tip(&db_data, policy)?;
-                            let walked = db_data
-                                .get_wallet_summary(policy)
+                            let walked = wallet_summary::read_wallet_summary(&db_data, policy)
                                 .map_err(|e| anyhow!("summary refresh: {}", e))?;
-                            Ok((walked, pq_totals))
+                            Ok(walked)
                         };
                         // [#1806] Store the whole walked Option: a refresh that walks to None
                         // caches None (later ticks then serve that cached None). Only an Err
                         // leaves the cache untouched — a contended refresh must not clobber a
                         // good entry with nothing.
-                        if let Ok((walked, pq_totals)) = walk() {
+                        if let Ok(walked) = walk() {
                             *cache.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(SummaryCacheEntry {
                                     captured_at: std::time::Instant::now(),
                                     ranges_completed: ranges_at,
                                     state: state_at,
                                     summary: walked,
-                                    pq_totals,
                                     walked_while_recovering: recovering_at,
                                 });
                         }
@@ -11287,11 +11718,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                         inflight.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
-                (
-                    entry.summary,
-                    entry.pq_totals,
-                    entry.walked_while_recovering,
-                )
+                (entry.summary, entry.walked_while_recovering)
             }
         };
 
@@ -11302,12 +11729,15 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
         let upstream_kind = classify_upstream(resolved.is_some(), walked_while_recovering);
         // Heights of a real (Some) upstream summary — the hold reuses them so its synthesized
         // summary carries a real, ≥0 scanned height (the Swift bridge drops `< 0` as "no data").
-        let resolved_heights: Option<(i32, i32)> = resolved.as_ref().map(|s| {
-            (
-                u32::from(s.chain_tip_height()) as i32,
-                u32::from(s.fully_scanned_height()) as i32,
-            )
-        });
+        let resolved_heights: Option<(i32, i32)> = resolved
+            .as_ref()
+            .map(|s| {
+                Ok::<_, SummaryHeightError>((
+                    ffi_summary_height(s.summary().chain_tip_height())?,
+                    ffi_summary_height(s.summary().fully_scanned_height())?,
+                ))
+            })
+            .transpose()?;
         let is_recovering = snap.is_recovering == 1;
 
         let (latch_before, last_is_recovering, last_heights) = {
@@ -11338,7 +11768,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
             &db_path,
             &handle.recovery_nets_cache,
             || match resolved {
-                Some(s) => ffi::WalletSummary::some(s, &resolved_pq_totals),
+                Some(s) => ffi::WalletSummary::some(s),
                 None => Ok(ffi::WalletSummary::none()),
             },
         )?;

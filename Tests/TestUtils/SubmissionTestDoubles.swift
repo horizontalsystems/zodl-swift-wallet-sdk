@@ -139,6 +139,10 @@ class RecordingCompactTxStreamerService: CompactTxStreamerProvider {
         unimplementedUnary(on: context.eventLoop)
     }
 
+    func getStandardFee(request: ZODLSwiftWalletSDK.Empty, context: StatusOnlyCallContext) -> EventLoopFuture<StandardFee> {
+        unimplementedUnary(on: context.eventLoop)
+    }
+
     private func unimplementedUnary<T>(on eventLoop: EventLoop) -> EventLoopFuture<T> {
         eventLoop.makeFailedFuture(GRPCStatus(code: .unimplemented, message: "Unused in test"))
     }
@@ -335,7 +339,8 @@ final class StubTransactionEncoder: TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [CreatedTransaction] {
         receivedCreateArguments = (proposal, spendingKey)
         receivedOvkPolicy = ovkPolicy

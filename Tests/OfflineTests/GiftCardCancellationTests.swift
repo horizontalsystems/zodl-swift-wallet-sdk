@@ -21,8 +21,8 @@ final class GiftCardCancellationTests: ZcashTestCase {
         XCTAssertEqual(result.results, [.success(txId: Data(repeating: 0xA1, count: 32))])
         XCTAssertEqual(result.fee, Zatoshi(10_000))
         XCTAssertEqual(result.amount, Zatoshi(40_000))
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments?.ovkPolicy, .discard)
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments?.ovkPolicy, .discard)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
         XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 1)
         try await fixture.redeemer.cleanup()
     }
@@ -33,7 +33,7 @@ final class GiftCardCancellationTests: ZcashTestCase {
         _ = try await fixture.redeemer.check()
         let entered = XCTestExpectation(description: "host reached backend before native admission")
         let gate = GiftCardOperationGate()
-        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundClosure = { _, _, _, _ in
+        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure = { _, _, _, _, _ in
             entered.fulfill()
             await gate.wait()
             try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
@@ -84,7 +84,7 @@ final class GiftCardCancellationTests: ZcashTestCase {
         await assertCancellation(redemption)
         fixture.backend.proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundClosure = nil
 
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 0)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 0)
         XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 0)
         let following = try await fixture.redeemer.check()
         XCTAssertEqual(following.state, .ready, "a cancelled operation must not poison the queue")
@@ -113,7 +113,7 @@ final class GiftCardCancellationTests: ZcashTestCase {
         await fulfillment(of: [finished], timeout: 5)
         await assertCancellation(redemption)
 
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 0)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 0)
         XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 0)
         let following = try await fixture.redeemer.check()
         XCTAssertEqual(following.state, .ready)
@@ -149,7 +149,7 @@ final class GiftCardCancellationTests: ZcashTestCase {
         _ = try await fixture.redeemer.check()
         let entered = XCTestExpectation(description: "owned completion reached cancellation gate")
         let gate = GiftCardOperationGate()
-        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundClosure = { _, _, _, _ in
+        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure = { _, _, _, _, _ in
             try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
             if stage == .nativeCreation {
                 entered.fulfill()
@@ -199,12 +199,12 @@ final class GiftCardCancellationTests: ZcashTestCase {
         XCTAssertTrue(result.recordedInDestination)
         XCTAssertEqual(result.fee, Zatoshi(10_000))
         XCTAssertEqual(result.amount, Zatoshi(40_000))
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
         XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 1)
         XCTAssertEqual(destination.backend.setTransactionTrustTxIdTrustedCallsCount, 1)
         try await fixture.redeemer.cleanup()
         try await fixture.redeemer.cleanup()
-        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+        XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
         XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 1)
     }
 
@@ -215,7 +215,7 @@ final class GiftCardCancellationTests: ZcashTestCase {
         _ = try await fixture.redeemer.check()
         let entered = XCTestExpectation(description: "native creation admitted")
         let gate = GiftCardOperationGate()
-        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundClosure = { _, _, _, _ in
+        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure = { _, _, _, _, _ in
             try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
             entered.fulfill()
             await gate.wait()
@@ -343,7 +343,7 @@ struct GiftCardCancellationFixture {
             FfiProposalFixtures.makeProposal(
                 steps: [FfiProposalFixtures.Step(inputValues: [50_000], changeValues: [], fee: 10_000, pool: .orchard)]
             ).inner
-        backend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = [Data(repeating: 0xA1, count: 32)]
+        backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [Data(repeating: 0xA1, count: 32)]
         backend.getTransactionTxIdReturnValue = TransactionData(txId: Data(repeating: 0xA1, count: 32), raw: Data([1]), expiryHeight: 3_000_100)
         let service = LightWalletServiceMock()
         service.closeConnectionsClosure = {}

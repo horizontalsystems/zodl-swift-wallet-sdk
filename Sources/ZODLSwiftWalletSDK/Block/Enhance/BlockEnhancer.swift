@@ -55,7 +55,50 @@ protocol BlockEnhancer {
     func enhance(at range: CompactBlockRange, didEnhance: @escaping (EnhancementProgress) async -> Void) async throws -> [ZcashTransaction.Overview]?
 }
 
+/// What a server's reply to one post-quantum history request holds.
+private enum PostQuantumHistoryReply {
+    /// The whole reply, within every limit.
+    case complete([PostQuantumHistoryTransaction])
+    /// The reply passed `BlockEnhancerImpl.maxPostQuantumHistoryTransactions`; it was read no further.
+    case tooManyTransactions
+}
+
 struct BlockEnhancerImpl {
+    /// The most transactions read from a server's reply to a post-quantum history request over more than one block, as
+    /// Slipstream reads: 100 transactions in each block of the widest range the wallet asks about at once, which is 121
+    /// blocks (the default transaction expiry delta of 120 blocks, plus one). Every transaction of a reply is parsed before
+    /// any is stored, so the reply is bounded in memory. A longer reply is not stored: the request is asked again over its
+    /// first half, until a reply fits. A reply over a single block has no count limit, since it cannot be split further.
+    static let maxPostQuantumHistoryTransactions = 12_100
+
+    /// The longest transaction the consensus rules allow, in bytes. A transaction must fit in a block, and a block holds at
+    /// most 2,000,000 bytes: `MAX_BLOCK_SIZE` in § 7.6 of the Zcash protocol specification, which librustzcash names
+    /// `zcash_protocol::constants::MAX_BLOCK_BYTES`. A longer transaction in a reply comes only from a broken or malicious
+    /// server; it fails the request before it is kept.
+    static let maxTransactionBytes = 2_000_000
+
+    /// The fewest bytes charged to a reply's byte budget for each transaction the reply delivers, kept or dropped, whatever
+    /// its length. No transaction format mined since Sapling is shorter: a v4 transaction with no inputs or outputs is 29
+    /// bytes, and a v5 one is 25 bytes (ZIP 225). So no honest reply is affected, while a reply of one block, which has no
+    /// count limit, holds at most 100,000 transactions (`maxTransactionBytes` / 20).
+    static let minTransactionBytes = 20
+
+    /// The most bytes of transactions charged for a server's reply to a post-quantum history request over `blocks` blocks: the
+    /// whole block space of those blocks, at most `maxTransactionBytes` each. A post-quantum history request asks only for
+    /// mined transactions, so every transaction kept from an honest reply was mined in one of those blocks, and no honest
+    /// reply is longer. For the widest range the wallet asks about at once, 121 blocks, this is 242,000,000 bytes. Without
+    /// this budget, `maxPostQuantumHistoryTransactions` transactions of the longest kind would be 24.2 GB. A longer reply
+    /// fails the request, and nothing of it is stored. The product saturates instead of trapping.
+    static func postQuantumHistoryByteBudget(blocks: UInt32) -> Int {
+        let (budget, overflow) = Int(blocks).multipliedReportingOverflow(by: maxTransactionBytes)
+        return overflow ? Int.max : budget
+    }
+
+    /// The most rounds of post-quantum history requests one enhance pass answers. One round serves one 121-block slice
+    /// (one transaction-expiry interval) of each account's single post-quantum address (a ZIP 333 window of 1), so one pass
+    /// covers about 60,500 blocks, as the Android SDK's cap of 500 does. The rest continues on the next pass.
+    static let maxPostQuantumHistoryRounds = 500
+
     let blockDownloaderService: BlockDownloaderService
     let rustBackend: ZcashRustBackendWelding
     let transactionRepository: TransactionRepository
@@ -63,6 +106,16 @@ struct BlockEnhancerImpl {
     let service: LightWalletService
     let logger: Logger
     let sdkFlags: SDKFlags
+}
+
+/// Whether the connected server can be asked for post-quantum history, as far as one enhance pass knows.
+private enum PostQuantumHistoryServer {
+    /// The server has not been asked yet in this pass.
+    case notAsked
+    /// The server accepts the lookup addresses of post-quantum receivers.
+    case supported
+    /// The server does not, or could not be asked.
+    case unavailable
 }
 
 extension BlockEnhancerImpl: BlockEnhancer {
@@ -103,16 +156,23 @@ extension BlockEnhancerImpl: BlockEnhancer {
 
         // fetch transactions
         do {
-            let transactionDataRequests = try await rustBackend.transactionDataRequests()
+            let listedRequests = try await rustBackend.transactionDataRequests()
 
-            guard !transactionDataRequests.isEmpty else {
+            guard !listedRequests.isEmpty else {
                 logger.debug("No transaction data requests detected.")
                 logger.sync("No transaction data requests detected.")
                 return nil
             }
 
+            // Post-quantum history requests are answered on their own, after the others, because a reply must be stored as
+            // a whole and recorded as checked only once it is.
+            let transactionDataRequests = listedRequests.filter { !$0.isPostQuantumHistoryRequest }
+            let postQuantumRequestCount = listedRequests.count - transactionDataRequests.count
+
             let cycleID = String(UUID().uuidString.prefix(6))
-            logger.info("BlockEnhancer cycle started [\(cycleID)] requests=\(transactionDataRequests.count)")
+            logger.info(
+                "BlockEnhancer cycle started [\(cycleID)] requests=\(transactionDataRequests.count) post_quantum_requests=\(postQuantumRequestCount)"
+            )
 
             for index in 0 ..< transactionDataRequests.count {
                 let transactionDataRequest = transactionDataRequests[index]
@@ -237,6 +297,9 @@ extension BlockEnhancerImpl: BlockEnhancer {
                             }
                             retry = false
                         }
+                    } catch let error as CancellationError {
+                        // A stop is not a failed attempt, so it is not retried.
+                        throw error
                     } catch {
                         retries += 1
                         logger.error("BlockEnhancer [\(reqID)] type=\(typeName) attempt=\(retries) error_type=\(String(describing: type(of: error)))")
@@ -248,7 +311,13 @@ extension BlockEnhancerImpl: BlockEnhancer {
                 }
             }
 
+            if postQuantumRequestCount > 0 {
+                try await answerPostQuantumHistoryRequests(cycleID: cycleID, now: Date())
+            }
+
             logger.info("BlockEnhancer cycle complete [\(cycleID)]")
+        } catch let error as CancellationError {
+            throw error
         } catch {
             logger.error("error enhancing transactions! \(error)")
             throw error
@@ -262,7 +331,205 @@ extension BlockEnhancerImpl: BlockEnhancer {
     }
 }
 
+extension BlockEnhancerImpl {
+    /// Answers the wallet's post-quantum history requests: the part before NU8 locally, and the rest from the server, in
+    /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round serves one 121-block slice
+    /// of each account's single post-quantum address, so the rest of a long history continues on the next pass. A stopped
+    /// sync records nothing of the request it was reading and ends the pass.
+    ///
+    /// A request is recorded as checked only after the server's whole reply to it is stored. A request the server cannot
+    /// serve, whose reply fails or holds more bytes than its blocks can, or whose `requestAt` is still ahead of `now` is
+    /// left for a later pass, and nothing of it is recorded. Log lines name no address.
+    private func answerPostQuantumHistoryRequests(cycleID: String, now: Date) async throws {
+        do {
+            switch try await rustBackend.completePreUpgradePostQuantumHistory() {
+            case .completed:
+                break
+            case .upgradeHeightUnknown:
+                logger.info("BlockEnhancer [\(cycleID)] post-quantum history skipped: NU8's height on this network is unknown")
+                return
+            }
+        } catch {
+            logger.error("BlockEnhancer [\(cycleID)] post-quantum history before NU8 not completed: \(Self.addressFreeDescription(of: error))")
+            return
+        }
+
+        var server = PostQuantumHistoryServer.notAsked
+        // A request that fails is not asked again in this pass, so that a server that fails it cannot keep the pass busy.
+        var failed: Set<String> = []
+
+        for round in 1...Self.maxPostQuantumHistoryRounds {
+            try Task.checkCancellation()
+            let requests = try await rustBackend.transactionDataRequests().compactMap { request -> TransactionsInvolvingAddress? in
+                guard case let .transactionsInvolvingAddress(tia) = request, tia.isPostQuantum else {
+                    return nil
+                }
+                return tia
+            }
+
+            var advanced = false
+            for (index, request) in requests.enumerated() where !failed.contains(request.address) {
+                try Task.checkCancellation()
+                let reqID = "\(cycleID).pq\(round).\(index)"
+                // The wallet asks to be answered no earlier than this, to decorrelate its requests.
+                if let requestAt = request.requestAt, requestAt > now {
+                    continue
+                }
+                // The wallet bounds every post-quantum history request, so one without a block to check is not answered.
+                guard let blockRangeEnd = request.blockRangeEnd, blockRangeEnd > request.blockRangeStart else {
+                    continue
+                }
+
+                if case .notAsked = server {
+                    server = await postQuantumHistoryServer(cycleID: cycleID)
+                }
+                guard case .supported = server else {
+                    logger.info("BlockEnhancer [\(cycleID)] post-quantum history skipped: the server does not support it")
+                    return
+                }
+
+                do {
+                    try await answerPostQuantumHistoryRequest(request, blockRangeEnd: blockRangeEnd)
+                    advanced = true
+                    logger.info("BlockEnhancer [\(reqID)] post-quantum history recorded")
+                } catch let error as CancellationError {
+                    throw error
+                } catch {
+                    failed.insert(request.address)
+                    logger.error("BlockEnhancer [\(reqID)] post-quantum history not recorded: \(Self.addressFreeDescription(of: error))")
+                }
+            }
+
+            guard advanced else {
+                return
+            }
+        }
+
+        logger.info("BlockEnhancer [\(cycleID)] post-quantum history stopped after \(Self.maxPostQuantumHistoryRounds) rounds")
+    }
+
+    /// Asks the server, once per pass, whether it can be asked for post-quantum history.
+    private func postQuantumHistoryServer(cycleID: String) async -> PostQuantumHistoryServer {
+        do {
+            let info = try await service.getInfo(mode: await sdkFlags.ifTor(.defaultTor))
+            return info.pqTransparentSupport ? PostQuantumHistoryServer.supported : PostQuantumHistoryServer.unavailable
+        } catch {
+            logger.error("BlockEnhancer [\(cycleID)] server info unavailable: \(Self.addressFreeDescription(of: error))")
+            return PostQuantumHistoryServer.unavailable
+        }
+    }
+
+    /// Fetches the server's whole reply to `request`, stores it, and records the request as checked through the last height
+    /// of the range actually asked. A reply over more than one block that passes `maxPostQuantumHistoryTransactions` is
+    /// read no further and stored nowhere: the same request is asked again over its first half, `max(1, n / 2)` of its `n`
+    /// blocks, until a reply fits. The rest of the window is the wallet's next request. A reply that passes
+    /// `maxTransactionBytes` or `postQuantumHistoryByteBudget(blocks:)` fails the request.
+    private func answerPostQuantumHistoryRequest(_ request: TransactionsInvolvingAddress, blockRangeEnd: UInt32) async throws {
+        var end = blockRangeEnd
+        while true {
+            switch try await fetchPostQuantumHistory(request, blockRangeEnd: end) {
+            case let .complete(reply):
+                try await rustBackend.storePostQuantumHistory(reply)
+                let asked = TransactionsInvolvingAddress(
+                    address: request.address,
+                    isPostQuantum: request.isPostQuantum,
+                    blockRangeStart: request.blockRangeStart,
+                    blockRangeEnd: end,
+                    requestAt: request.requestAt,
+                    txStatusFilter: request.txStatusFilter,
+                    outputStatusFilter: request.outputStatusFilter
+                )
+                try await rustBackend.notifyAddressChecked(asked, asOf: BlockHeight(end) - 1)
+                return
+            case .tooManyTransactions:
+                try Task.checkCancellation()
+                let blocks = end - request.blockRangeStart
+                end = request.blockRangeStart + max(1, blocks / 2)
+                logger.info("BlockEnhancer post-quantum history window too busy, asking again over \(end - request.blockRangeStart) blocks")
+            }
+        }
+    }
+
+    /// Fetches the server's reply to `request` over `[blockRangeStart, blockRangeEnd)`, bounded by
+    /// `maxPostQuantumHistoryTransactions` (when more than one block is asked about), `maxTransactionBytes` and
+    /// `postQuantumHistoryByteBudget(blocks:)`. Throws `CancellationError` when its task is cancelled before the reply's end,
+    /// even when the stream ended without an error.
+    private func fetchPostQuantumHistory(
+        _ request: TransactionsInvolvingAddress,
+        blockRangeEnd: UInt32
+    ) async throws -> PostQuantumHistoryReply {
+        let blocks = blockRangeEnd - request.blockRangeStart
+        let byteBudget = Self.postQuantumHistoryByteBudget(blocks: blocks)
+
+        var filter = TransparentAddressBlockFilter()
+        filter.address = request.address
+        filter.range = BlockRange(startHeight: Int(request.blockRangeStart), endHeight: Int(blockRangeEnd - 1))
+
+        // Wallet-identifying: its own Tor circuit when Tor is on.
+        let stream = try service.getTaddressTransactions(filter, mode: await sdkFlags.ifTor(.uniqueTor))
+
+        var reply: [PostQuantumHistoryTransaction] = []
+        var received = 0
+        var chargedBytes = 0
+        for try await rawTransaction in stream {
+            received += 1
+            if blocks > 1 && received > Self.maxPostQuantumHistoryTransactions {
+                return .tooManyTransactions
+            }
+            guard rawTransaction.data.count <= Self.maxTransactionBytes else {
+                throw ZcashError.compactBlockProcessorPostQuantumHistoryTransactionTooLarge
+            }
+
+            // Every transaction the reply delivers is charged, whether it is kept or dropped below, and before it is copied, so
+            // that neither what the reply keeps nor the work it costs passes the budget, whatever the transaction's length.
+            chargedBytes += max(rawTransaction.data.count, Self.minTransactionBytes)
+            guard chargedBytes <= byteBudget else {
+                throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
+            }
+
+            let minedHeight: UInt32?
+            if let height = BlockHeight(minedServerHeight: rawTransaction.height) {
+                guard let height = UInt32(exactly: height) else {
+                    throw ZcashError.compactBlockProcessorServerBlockHeightOutOfRange
+                }
+                minedHeight = height
+            } else {
+                minedHeight = nil
+            }
+
+            // Ignore transactions that don't match the status filter.
+            if (request.txStatusFilter == .mined && minedHeight == nil) || (request.txStatusFilter == .mempool && minedHeight != nil) {
+                continue
+            }
+
+            reply.append(PostQuantumHistoryTransaction(rawTransaction: rawTransaction.data.bytes, minedHeight: minedHeight))
+        }
+
+        // A stream ends without an error when its reader is cancelled, so a reply that a stop cut short would otherwise read
+        // as whole and be recorded.
+        try Task.checkCancellation()
+        return .complete(reply)
+    }
+
+    /// A description of `error` for a log line that names no address: the fixed message of a `ZcashError`, and only the
+    /// type of any other error, whose text, such as a server's reply, may repeat the request.
+    private static func addressFreeDescription(of error: Error) -> String {
+        if let zcashError = error as? ZcashError {
+            return "\(zcashError.code.rawValue) \(zcashError.message)"
+        }
+        return "error_type=\(String(describing: type(of: error)))"
+    }
+}
+
 extension TransactionDataRequest {
+    /// Whether this asks for the history of a post-quantum receiver.
+    var isPostQuantumHistoryRequest: Bool {
+        guard case let .transactionsInvolvingAddress(tia) = self else {
+            return false
+        }
+        return tia.isPostQuantum
+    }
+
     /// Short, non-PII label for diagnostic logging.
     var typeName: String {
         switch self {

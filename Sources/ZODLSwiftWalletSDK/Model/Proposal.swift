@@ -8,7 +8,7 @@
 import Foundation
 
 /// A data structure that describes a series of transactions to be created.
-public struct Proposal: Equatable {
+public struct Proposal: Equatable, Sendable {
     let inner: FfiProposal
     /// Whether this proposal is an Orchard to Ironwood migration sweep: set by the migration
     /// proposers only (`proposeOrchardToIronwoodMigration`, `proposeImmediateMigration`). The SDK

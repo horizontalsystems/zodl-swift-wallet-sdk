@@ -267,6 +267,15 @@ public protocol CombineSynchronizer {
         sizeBound: TransactionSizeBound
     ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>
 
+    /// Combine counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`,
+    /// with ``OvkPolicy/sender``. A conformer must implement it: it has no default.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>
+
     /// Combine counterpart of `Synchronizer.createPCZTFromProposal(accountUUID:proposal:sizeBound:)`.
     func createPCZTFromProposal(
         accountUUID: AccountUUID,

@@ -616,6 +616,30 @@ class BroadcasterMock: Broadcaster {
         }
     }
 
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: [CreatedTransaction]!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> [CreatedTransaction])?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> [CreatedTransaction] {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
+        }
+    }
+
     // MARK: - createTransactionFromPCZT
 
     var createTransactionFromPCZTPcztWithProofsPcztWithSigsThrowableError: Error?
@@ -1396,6 +1420,10 @@ class LightWalletdInfoMock: LightWalletdInfo {
         get { return underlyingZcashdSubversion }
     }
     var underlyingZcashdSubversion: String!
+    var pqTransparentSupport: Bool {
+        get { return underlyingPqTransparentSupport }
+    }
+    var underlyingPqTransparentSupport: Bool!
 
 }
 class LoggerMock: Logger {
@@ -2221,6 +2249,30 @@ class SynchronizerMock: Synchronizer {
             return try await closure(proposal, spendingKey, ovkPolicy, sizeBound)
         } else {
             return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundReturnValue
+        }
+    }
+
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: AsyncThrowingStream<TransactionSubmitResult, Error>!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>)?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
         }
     }
 
@@ -5207,6 +5259,30 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - getTransferVerifiedTransparentBalance
+
+    var getTransferVerifiedTransparentBalanceAccountUUIDThrowableError: Error?
+    var getTransferVerifiedTransparentBalanceAccountUUIDCallsCount = 0
+    var getTransferVerifiedTransparentBalanceAccountUUIDCalled: Bool {
+        return getTransferVerifiedTransparentBalanceAccountUUIDCallsCount > 0
+    }
+    var getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
+    var getTransferVerifiedTransparentBalanceAccountUUIDReturnValue: Int64!
+    var getTransferVerifiedTransparentBalanceAccountUUIDClosure: ((AccountUUID) async throws -> Int64)?
+
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        if let error = getTransferVerifiedTransparentBalanceAccountUUIDThrowableError {
+            throw error
+        }
+        getTransferVerifiedTransparentBalanceAccountUUIDCallsCount += 1
+        getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = getTransferVerifiedTransparentBalanceAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return getTransferVerifiedTransparentBalanceAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - rewindToHeight
 
     var rewindToHeightHeightThrowableError: Error?
@@ -5598,25 +5674,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createProposedTransactions
 
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError: Error?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount = 0
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCalled: Bool {
-        return createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount > 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount > 0
     }
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound)?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue: [Data]!
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound) async throws -> [Data])?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?)?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue: [Data]!
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed?) async throws -> [Data])?
 
-    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound) async throws -> [Data] {
-        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError {
+    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?) async throws -> [Data] {
+        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError {
             throw error
         }
-        createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount += 1
-        createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound)
-        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundClosure {
-            return try await closure(proposal, usk, ovkPolicy, sizeBound)
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, usk, ovkPolicy, sizeBound, seed)
         } else {
-            return createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue
+            return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue
         }
     }
 
@@ -5908,6 +5984,66 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - completePreUpgradePostQuantumHistory
+
+    var completePreUpgradePostQuantumHistoryThrowableError: Error?
+    var completePreUpgradePostQuantumHistoryCallsCount = 0
+    var completePreUpgradePostQuantumHistoryCalled: Bool {
+        return completePreUpgradePostQuantumHistoryCallsCount > 0
+    }
+    var completePreUpgradePostQuantumHistoryReturnValue: PreUpgradePostQuantumHistory!
+    var completePreUpgradePostQuantumHistoryClosure: (() async throws -> PreUpgradePostQuantumHistory)?
+
+    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
+        if let error = completePreUpgradePostQuantumHistoryThrowableError {
+            throw error
+        }
+        completePreUpgradePostQuantumHistoryCallsCount += 1
+        if let closure = completePreUpgradePostQuantumHistoryClosure {
+            return try await closure()
+        } else {
+            return completePreUpgradePostQuantumHistoryReturnValue
+        }
+    }
+
+    // MARK: - storePostQuantumHistory
+
+    var storePostQuantumHistoryThrowableError: Error?
+    var storePostQuantumHistoryCallsCount = 0
+    var storePostQuantumHistoryCalled: Bool {
+        return storePostQuantumHistoryCallsCount > 0
+    }
+    var storePostQuantumHistoryReceivedTransactions: [PostQuantumHistoryTransaction]?
+    var storePostQuantumHistoryClosure: (([PostQuantumHistoryTransaction]) async throws -> Void)?
+
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
+        if let error = storePostQuantumHistoryThrowableError {
+            throw error
+        }
+        storePostQuantumHistoryCallsCount += 1
+        storePostQuantumHistoryReceivedTransactions = transactions
+        try await storePostQuantumHistoryClosure!(transactions)
+    }
+
+    // MARK: - notifyAddressChecked
+
+    var notifyAddressCheckedAsOfThrowableError: Error?
+    var notifyAddressCheckedAsOfCallsCount = 0
+    var notifyAddressCheckedAsOfCalled: Bool {
+        return notifyAddressCheckedAsOfCallsCount > 0
+    }
+    var notifyAddressCheckedAsOfReceivedArguments: (request: TransactionsInvolvingAddress, height: BlockHeight)?
+    var notifyAddressCheckedAsOfClosure: ((TransactionsInvolvingAddress, BlockHeight) async throws -> Void)?
+
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws {
+        if let error = notifyAddressCheckedAsOfThrowableError {
+            throw error
+        }
+        notifyAddressCheckedAsOfCallsCount += 1
+        notifyAddressCheckedAsOfReceivedArguments = (request: request, height: height)
+        try await notifyAddressCheckedAsOfClosure!(request, height)
+    }
+
     // MARK: - setTransactionStatus
 
     var setTransactionStatusTxIdStatusThrowableError: Error?
@@ -6023,6 +6159,54 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
             return try await closure(accountUUID)
         } else {
             return quantumSafeAddressAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - proposeQuantumSafeMove
+
+    var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?
+    var proposeQuantumSafeMoveAccountUUIDSourcesCallsCount = 0
+    var proposeQuantumSafeMoveAccountUUIDSourcesCalled: Bool {
+        return proposeQuantumSafeMoveAccountUUIDSourcesCallsCount > 0
+    }
+    var proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var proposeQuantumSafeMoveAccountUUIDSourcesReturnValue: FfiProposal!
+    var proposeQuantumSafeMoveAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> FfiProposal)?
+
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal {
+        if let error = proposeQuantumSafeMoveAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        proposeQuantumSafeMoveAccountUUIDSourcesCallsCount += 1
+        proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = proposeQuantumSafeMoveAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return proposeQuantumSafeMoveAccountUUIDSourcesReturnValue
         }
     }
 
