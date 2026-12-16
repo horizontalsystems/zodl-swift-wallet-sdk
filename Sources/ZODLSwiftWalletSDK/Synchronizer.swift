@@ -347,9 +347,7 @@ public protocol Synchronizer: AnyObject {
     /// the account is derived from the wallet's seed, NU8 is active at the block after the chain tip, and
     /// the network is not mainnet.
     ///
-    /// The conditions are real and do not depend on librustzcash being able to build the move.
-    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to build
-    /// the move, so it can stay `.notSupported` while every condition here holds.
+    /// `quantumSafeAvailability(accountUUID:)` is `.available` exactly when all three conditions hold.
     ///
     /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
     /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.

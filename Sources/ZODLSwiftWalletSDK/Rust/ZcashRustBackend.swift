@@ -932,38 +932,27 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // DB-READ (audited 2026-08-03): get_spendable_transparent_outputs — SELECT-only; the
     // lock policy only filters rows, acquires nothing.
     func getVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        try verifiedTransparentBalance(accountUUID: accountUUID, policy: shieldingConfirmationsPolicy)
+    }
+
+    // DB-READ: the same SELECT-only read as `getVerifiedTransparentBalance`, under the transfer policy.
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        try verifiedTransparentBalance(accountUUID: accountUUID, policy: confirmationsPolicy)
+    }
+
+    private func verifiedTransparentBalance(accountUUID: AccountUUID, policy: ConfirmationsPolicy) throws -> Int64 {
         let balance = zcashlc_get_verified_transparent_balance_for_account(
             dbData.0,
             dbData.1,
             networkType.networkId,
             accountUUID.id,
-            shieldingConfirmationsPolicy.toBackend()
+            policy.toBackend()
         )
 
         guard balance >= 0 else {
             throw ZcashError.rustGetVerifiedTransparentBalance(
                 accountUUID,
                 lastErrorMessage(fallback: "Error getting verified transparent balance from accountUUID \(accountUUID.id)")
-            )
-        }
-
-        return balance
-    }
-
-    // DB-READ: the same SELECT-only read as `getVerifiedTransparentBalance`, under the transfer policy.
-    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
-        let balance = zcashlc_get_verified_transparent_balance_for_account(
-            dbData.0,
-            dbData.1,
-            networkType.networkId,
-            accountUUID.id,
-            confirmationsPolicy.toBackend()
-        )
-
-        guard balance >= 0 else {
-            throw ZcashError.rustGetVerifiedTransparentBalance(
-                accountUUID,
-                lastErrorMessage(fallback: "Error getting transfer-verified transparent balance from accountUUID \(accountUUID.id)")
             )
         }
 
