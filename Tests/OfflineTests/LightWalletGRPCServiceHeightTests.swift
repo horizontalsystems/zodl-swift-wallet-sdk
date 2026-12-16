@@ -255,4 +255,65 @@ final class LightWalletGRPCServiceHeightTests: ZcashTestCase {
         }
         XCTAssertEqual(received, 2, "The transactions before the failure are delivered.")
     }
+
+    /// A reader whose task is cancelled while it waits for the next transaction gets `CancellationError` at once, not a
+    /// normal end, so that it cannot mistake a cut-short reply for a whole one. The server sees the call cancelled.
+    func testCancellingTheReaderOfATaddressTransactionsCallThrowsCancellationError() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(count: 2, interval: .seconds(10), failure: nil)
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        let (signals, signal) = AsyncStream<Void>.makeStream()
+        let reader = Task {
+            var received = 0
+            for try await _ in stream {
+                received += 1
+                signal.yield()
+            }
+            return received
+        }
+
+        var signalIterator = signals.makeAsyncIterator()
+        await signalIterator.next()
+        // The sleep lets the reader go back into its next read and wait on the server's 10 s gap. A task cancelled
+        // between two reads sees the stream end without an error, which is not the case under test.
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        let cancelledAt = Date()
+        reader.cancel()
+        do {
+            let received = try await reader.value
+            XCTFail("Expected CancellationError but the stream ended normally after \(received) transactions.")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError but got \(error).")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(cancelledAt), 5, "The cancelled reader must not wait for the server.")
+
+        let deadline = Date().addingTimeInterval(5)
+        while server.taddressEnding == nil && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(server.taddressEnding, .cancelledByClient, "The server must see the call cancelled.")
+    }
+
+    /// A failure that comes with the reader's task cancelled is a stop, whatever grpc-swift reported for it. Any other
+    /// failure stays `serviceGetTaddressTxidsFailed`.
+    func testATaddressTransactionsFailureIsAStopOnlyWhenTheReaderIsCancelled() throws {
+        XCTAssertTrue(
+            LightWalletGRPCService.taddressTransactionsStreamError(GRPCStatus(code: .cancelled), readerCancelled: true) is CancellationError
+        )
+        XCTAssertTrue(
+            LightWalletGRPCService.taddressTransactionsStreamError(CancellationError(), readerCancelled: false) is CancellationError
+        )
+
+        let failure = LightWalletGRPCService.taddressTransactionsStreamError(
+            GRPCStatus(code: .internalError, message: "the server cannot serve this"),
+            readerCancelled: false
+        )
+        guard case ZcashError.serviceGetTaddressTxidsFailed = failure else {
+            XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed but got \(failure).")
+            return
+        }
+    }
 }
