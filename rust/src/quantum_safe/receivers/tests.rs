@@ -8,11 +8,18 @@ use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 
 use secrecy::{ExposeSecret, SecretVec};
-use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
+use transparent::bundle::{
+    OutPoint,
+    pq::{self, Scheme, bonsai::KeyMode},
+};
 use zcash_address::unified::PqP2shReceiver;
-use zcash_client_backend::data_api::{
-    AccountBirthday, AccountPurpose, AccountSource, WalletRead, WalletWrite,
-    testing::{TestBuilder, TestState},
+use zcash_client_backend::{
+    data_api::{
+        Account, AccountBirthday, AccountPurpose, AccountSource, InputSource, WalletRead,
+        WalletWrite,
+        testing::{TestBuilder, TestState},
+    },
+    wallet::WalletTransparentOutput,
 };
 use zcash_client_sqlite::{
     AccountUuid, WalletDb,
@@ -29,8 +36,9 @@ use zcash_keys::keys::transparent::{
 };
 use zcash_primitives::block::BlockHash;
 use zcash_protocol::{
-    consensus::{NetworkType, Parameters},
+    consensus::{BlockHeight, NetworkType, Parameters},
     local_consensus::LocalNetwork,
+    value::Zatoshis,
 };
 
 use super::*;
@@ -133,10 +141,15 @@ fn provisioning_stores_the_receivers_the_wallet_requests() {
 
     let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
 
-    match outcome {
-        ProvisionOutcome::Stored(stored) => assert_eq!(stored.indices(), &before),
-        ProvisionOutcome::NothingMissing => panic!("the wallet requested {before:?}"),
-    }
+    assert_eq!(
+        outcome.stored(),
+        &StoredReceivers::Stored(key_indices(before.clone()))
+    );
+    assert_eq!(
+        outcome.registered(),
+        &RegisteredKeys::Registered(key_indices(before.clone())),
+        "the key of every stored receiver is registered"
+    );
     assert_eq!(requested(st.wallet(), account), None);
 
     // The wallet ignores a receiver equal to the one stored at its key index and refuses any other,
@@ -158,8 +171,93 @@ fn provisioning_twice_stores_nothing_the_second_time() {
     let seed = account_seed(&st);
     let again = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
 
-    assert_eq!(again, ProvisionOutcome::NothingMissing);
+    assert_eq!(again.stored(), &StoredReceivers::NothingMissing);
     assert_eq!(requested(st.wallet(), account), None);
+}
+
+/// An account whose receivers an earlier version stored, without registering their keys, holds a
+/// post-quantum coin the wallet cannot spend. Provisioning again registers the key of every stored
+/// receiver, and so makes the coin spendable; a second call registers the same keys again,
+/// harmlessly. The coin uses the receiver at index 0, so the wallet's window of three receivers
+/// moves on by one, and the first call stores the receiver at index 3 too.
+#[test]
+fn provisioning_twice_registers_keys_for_existing_receivers() {
+    let mut st = wallet_with_pq_window(NonZeroU32::new(3).unwrap());
+    let account = seed_account(&st);
+    let (height, _) = st.generate_empty_block();
+    st.scan_cached_blocks(height, 1);
+    // What an earlier version's provisioning left behind: the receivers, and no registered key.
+    let receivers = [0, 1, 2].map(|i| expected_receiver(&st, account, index(i)));
+    st.wallet_mut()
+        .store_pq_p2sh_receivers(account, index(0), &receivers)
+        .unwrap();
+    assert_eq!(requested(st.wallet(), account), None);
+    let outpoint = store_pq_coin(&mut st, receivers[0], height);
+    assert!(
+        unspent(&st, &outpoint).is_none(),
+        "a coin whose key is not registered is not spendable"
+    );
+
+    for (call, stored) in [
+        (
+            "first",
+            StoredReceivers::Stored(key_indices(index(3)..=index(3))),
+        ),
+        ("second", StoredReceivers::NothingMissing),
+    ] {
+        let seed = account_seed(&st);
+        let outcome =
+            provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
+
+        assert_eq!(outcome.stored(), &stored, "{call}");
+        assert_eq!(
+            outcome.registered(),
+            &RegisteredKeys::Registered(key_indices(index(0)..=index(3))),
+            "{call}"
+        );
+        let coin = unspent(&st, &outpoint).expect("the coin's key is registered");
+        assert_eq!(coin.recipient_account(), Some(&account), "{call}");
+    }
+}
+
+/// The outpoint of the fixture post-quantum coin.
+const PQ_COIN_TXID: [u8; 32] = [9; 32];
+
+/// Stores a coin of 100,000 zatoshis, mined at `height`, that pays `receiver`, and returns its
+/// outpoint.
+fn store_pq_coin(st: &mut TestWallet, receiver: PqP2shReceiver, height: BlockHeight) -> OutPoint {
+    let outpoint = OutPoint::new(PQ_COIN_TXID, 0);
+    let coin = pq::Output::new(
+        Zatoshis::const_from_u64(100_000),
+        pq::Scheme::from_byte(receiver.scheme().to_u8()),
+        pq::Commitment::from_bytes(*receiver.commitment()),
+    );
+    let output = WalletTransparentOutput::from_pq_parts(
+        outpoint.clone(),
+        coin,
+        receiver,
+        Some(height),
+        None,
+        None,
+        None,
+    )
+    .expect("the coin pays its receiver");
+    st.wallet_mut()
+        .put_received_transparent_utxo(&output)
+        .unwrap();
+    outpoint
+}
+
+/// The coin at `outpoint`, if the wallet can spend it in the block after its chain tip.
+fn unspent(st: &TestWallet, outpoint: &OutPoint) -> Option<WalletTransparentOutput<AccountUuid>> {
+    let target = crate::transparent_target_height(st.wallet()).unwrap();
+    st.wallet()
+        .get_unspent_transparent_output(outpoint, target)
+        .unwrap()
+}
+
+fn key_indices(range: RangeInclusive<PqKeyIndex>) -> KeyIndices {
+    KeyIndices { range }
 }
 
 #[test]
@@ -176,10 +274,15 @@ fn provisioning_after_a_partial_store_stores_only_the_rest() {
     let seed = account_seed(&st);
     let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
 
-    match outcome {
-        ProvisionOutcome::Stored(stored) => assert_eq!(stored.indices(), &(index(1)..=index(2))),
-        ProvisionOutcome::NothingMissing => panic!("the wallet lacked two receivers"),
-    }
+    assert_eq!(
+        outcome.stored(),
+        &StoredReceivers::Stored(key_indices(index(1)..=index(2)))
+    );
+    assert_eq!(
+        outcome.registered(),
+        &RegisteredKeys::Registered(key_indices(index(0)..=index(2))),
+        "the receiver stored before is registered too"
+    );
     assert_eq!(requested(st.wallet(), account), None);
 }
 
@@ -280,10 +383,14 @@ fn provisioning_on_mainnet_stores_the_receivers() {
 
     let outcome = provision_pq_receivers(&mut db, &network, account, seed).unwrap();
 
-    match outcome {
-        ProvisionOutcome::Stored(stored) => assert_eq!(stored.indices(), &before),
-        ProvisionOutcome::NothingMissing => panic!("the wallet requested {before:?}"),
-    }
+    assert_eq!(
+        outcome.stored(),
+        &StoredReceivers::Stored(key_indices(before.clone()))
+    );
+    assert_eq!(
+        outcome.registered(),
+        &RegisteredKeys::Registered(key_indices(before))
+    );
     assert_eq!(requested(&db, account), None, "the request is satisfied");
 }
 

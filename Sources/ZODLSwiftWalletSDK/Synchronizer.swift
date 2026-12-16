@@ -334,20 +334,19 @@ public protocol Synchronizer: AnyObject {
 
     /// Reports whether the account can hold funds under the post-quantum protections.
     ///
-    /// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is
-    /// active at the block after the chain tip, and the network is not mainnet. For an account the wallet
-    /// does not know, before the wallet has scanned, or when the wallet cannot be read, the answer is
-    /// `.notSupported`.
+    /// `.available` needs two conditions to hold: the account is derived from the wallet's seed, and NU8 is
+    /// active at the block after the chain tip. On mainnet that is once NU8 activates at height 3,685,000. For an
+    /// account the wallet does not know, before the wallet has scanned, or when the wallet cannot be read, the
+    /// answer is `.notSupported`.
     ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
-    /// Returns the three conditions Move to Quantum Safe needs for an account, as the wallet reports them:
-    /// the account is derived from the wallet's seed, NU8 is active at the block after the chain tip, and
-    /// the network is not mainnet.
+    /// Returns the two conditions Move to Quantum Safe needs for an account, as the wallet reports them:
+    /// the account is derived from the wallet's seed, and NU8 is active at the block after the chain tip.
     ///
-    /// `quantumSafeAvailability(accountUUID:)` is `.available` exactly when all three conditions hold.
+    /// `quantumSafeAvailability(accountUUID:)` is `.available` exactly when both conditions hold.
     ///
     /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
     /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.
@@ -399,8 +398,8 @@ public protocol Synchronizer: AnyObject {
     /// launch, the balances report nothing as spendable, and this call lists nothing either.
     ///
     /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move is available: for an account
-    /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account) and on mainnet,
-    /// which do not change, and before NU8 is active at the block after the chain tip, which passes. The
+    /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account), which does not
+    /// change, and before NU8 is active at the block after the chain tip, which passes. The
     /// wallet judges NU8 only once it knows the chain tip, so until then, for example before its first
     /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
     /// not know, is thrown as it is rather than reported as not supported.

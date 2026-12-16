@@ -141,6 +141,8 @@ pub enum ErrorKind {
     /// NU8 is not active at the next block, and the move to Quantum Safe needs a version 7
     /// transaction.
     IncompatibleTxVersion = 36,
+    /// The transaction spends a post-quantum transparent coin, and no seed was given to sign it.
+    QuantumSafeSeedRequired = 37,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.
@@ -558,6 +560,12 @@ impl ClassifiedError {
             WalletError::ExpiryHeightConflictsWithCanonicalCrossing { .. } => (
                 ErrorKind::ExpiryHeightInvalid,
                 "the requested expiry height conflicts with the canonical ZIP 318 crossing",
+            ),
+            // The proposal spends a post-quantum coin, and the call that creates it was given no
+            // seed. The wallet asks for the seed and creates the transaction again.
+            WalletError::PqSignerNotConfigured => (
+                ErrorKind::QuantumSafeSeedRequired,
+                "the transaction spends post-quantum funds, which only the wallet's seed can sign",
             ),
             // Variants behind upstream feature gates (`AddressNotRecognized`, the rest of `Pczt`,
             // which is `#[non_exhaustive]`) and any variant added by a future release land here.

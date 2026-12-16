@@ -2,8 +2,8 @@
 //!
 //! A transfer is proposed by [`propose_transfer`] under a [`SpendPolicy`], which names the funds
 //! its inputs may come from. The FFI's transfers (`zcashlc_propose_transfer` and
-//! `zcashlc_propose_transfer_from_uri`) pass [`SpendPolicy::default`]: every shielded pool and no
-//! transparent funds.
+//! `zcashlc_propose_transfer_from_uri`) pass [`user_send_spend_policy`]: every shielded pool, then
+//! the account's post-quantum transparent coins.
 //!
 //! The decoders here turn the FFI's arguments into domain values, with the classified errors the
 //! wallet reports for a malformed argument. None of their messages carries the argument.
@@ -15,7 +15,10 @@ use zcash_address::ZcashAddress;
 use zcash_client_backend::{
     data_api::{
         InputSource, MaxSpendMode, WalletRead, WalletWrite,
-        wallet::{ConfirmationsPolicy, input_selection::SpendPolicy},
+        wallet::{
+            ConfirmationsPolicy,
+            input_selection::{SpendPolicy, TransparentSpendPolicy},
+        },
     },
     fees::{SplitPolicy, StandardFeeRule},
     proposal::Proposal,
@@ -32,6 +35,15 @@ mod tests;
 
 /// A transfer proposal over a wallet whose received notes are identified by `NoteRef`.
 pub(crate) type TransferProposal<NoteRef> = Proposal<StandardFeeRule, NoteRef>;
+
+/// The funds a user's send spends: every shielded pool first and, when the shielded funds do not
+/// cover the payment and its fee, the account's non-coinbase post-quantum transparent coins.
+///
+/// Legacy transparent funds are never spent by a send: they are shielded first. A transaction that
+/// spends a post-quantum coin needs the account's seed to sign it.
+pub(crate) fn user_send_spend_policy() -> SpendPolicy {
+    SpendPolicy::default().with_transparent(TransparentSpendPolicy::any_account_pq_receiver())
+}
 
 /// Decodes a recipient address.
 pub(crate) fn recipient(to: &str, context: &'static str) -> Result<ZcashAddress, ClassifiedError> {

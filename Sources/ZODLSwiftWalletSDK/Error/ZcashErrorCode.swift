@@ -685,7 +685,7 @@ public enum ZcashErrorCode: String {
     case txIdNot32Bytes = "ZMODEL0001"
     /// Attempt to init TxId with invalid hex encoding.
     case txIdInvalidHexEncoding = "ZMODEL0002"
-    /// Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet.
+    /// Quantum Safe is not available for this account: the account is not derived from the wallet's seed, or NU8 is not active yet.
     case quantumSafeNotSupported = "ZQSAFE0001"
     /// The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it.
     case quantumSafeMoveProposalNotSubmittable = "ZQSAFE0002"

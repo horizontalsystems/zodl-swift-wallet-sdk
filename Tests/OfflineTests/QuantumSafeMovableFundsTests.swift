@@ -13,12 +13,11 @@ import libzcashlc
 final class QuantumSafeMovableFundsTests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
 
-    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: true)
+    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true)
 
     private let failingConditions = [
-        QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true, isNetworkSupported: true),
-        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false, isNetworkSupported: true),
-        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: false)
+        QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true),
+        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false)
     ]
 
     private func poolBalance(_ spendable: Int64, pending: Int64 = 0) -> PoolBalance {

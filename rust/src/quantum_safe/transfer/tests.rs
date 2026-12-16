@@ -32,7 +32,7 @@ use crate::{
         QUANTUM_SAFE_SOURCE_EXACT, QUANTUM_SAFE_SOURCE_MAX, QUANTUM_SAFE_SOURCE_NONE,
         QuantumSafeMoveSources,
     },
-    quantum_safe::{ProvisionOutcome, provision_pq_receivers},
+    quantum_safe::{StoredReceivers, provision_pq_receivers},
     test_networks::nu8_network,
 };
 
@@ -93,7 +93,7 @@ fn provision(st: &mut TestWallet) {
     let account = st.test_account().unwrap().id();
     let seed = account_seed(st);
     let outcome = provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
-    assert!(matches!(outcome, ProvisionOutcome::Stored(_)));
+    assert!(matches!(outcome.stored(), StoredReceivers::Stored(_)));
 }
 
 /// Every Orchard note of the account, and nothing else.

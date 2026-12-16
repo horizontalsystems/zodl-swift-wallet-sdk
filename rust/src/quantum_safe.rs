@@ -1,26 +1,34 @@
 //! The conditions for Move to Quantum Safe to be available for an account.
 //!
-//! The move is available for an account only when all three hold: the account is derived from the
-//! wallet's seed, the network upgrade that introduces post-quantum transparent addresses (NU8)
-//! is active, and the network is not mainnet. This module computes them from the wallet database
-//! and the network parameters. [`provision_pq_receivers`] sets up an account's post-quantum
-//! receivers from its seed, and [`quantum_safe_address`] returns the account's post-quantum address,
-//! which the wallet issues from those receivers. Neither builds the move. The value of an
-//! account's post-quantum coins comes from librustzcash's wallet summary, not from this module.
+//! The move is available for an account only when both hold: the account is derived from the
+//! wallet's seed, and the network upgrade that introduces post-quantum transparent addresses (NU8)
+//! is active. This module computes them from the wallet database and the network parameters.
+//! [`provision_pq_receivers`] sets up an account's post-quantum receivers from its seed and
+//! registers their keys, and [`quantum_safe_address`] returns the account's post-quantum address,
+//! which the wallet issues from those receivers. Neither builds the move. [`spending_keys`] adds
+//! the signer of an account's post-quantum coins to its spending key, so that a transaction can
+//! spend them. The value of an account's post-quantum coins comes from librustzcash's wallet
+//! summary, not from this module.
 
 use std::fmt;
 
 use zcash_client_backend::data_api::{Account, AccountSource, WalletRead};
-use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
+use zcash_protocol::consensus::{NetworkUpgrade, Parameters};
 
 mod address;
 mod receivers;
+mod signer;
 mod transfer;
 
 pub(crate) use address::{QuantumSafeAddressError, quantum_safe_address};
-pub(crate) use receivers::{ProvisionOutcome, ProvisionReceiversError, provision_pq_receivers};
+pub(crate) use receivers::{
+    ProvisionReceiversError, RegisteredKeys, StoredReceivers, provision_pq_receivers,
+};
+pub(crate) use signer::spending_keys;
 pub(crate) use transfer::{move_sources, propose_move, quote_move};
 
+#[cfg(test)]
+mod spending_tests;
 #[cfg(test)]
 mod tests;
 
@@ -42,21 +50,11 @@ pub(crate) enum UpgradeStatus {
     NotActive,
 }
 
-/// Whether Move to Quantum Safe may run on the wallet's network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NetworkSupport {
-    /// Testnet or a regtest network.
-    Supported,
-    /// Mainnet, where the move is not offered.
-    Mainnet,
-}
-
-/// The three conditions for Move to Quantum Safe to be available for an account.
+/// The two conditions for Move to Quantum Safe to be available for an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct QuantumSafeConditions {
     account_origin: AccountOrigin,
     upgrade: UpgradeStatus,
-    network: NetworkSupport,
 }
 
 impl QuantumSafeConditions {
@@ -68,11 +66,6 @@ impl QuantumSafeConditions {
     /// Whether NU8 is active at the next block, the one after the wallet's chain tip.
     pub(crate) fn upgrade(&self) -> UpgradeStatus {
         self.upgrade
-    }
-
-    /// Whether the move may run on the wallet's network.
-    pub(crate) fn network(&self) -> NetworkSupport {
-        self.network
     }
 }
 
@@ -107,7 +100,8 @@ impl<DbE: fmt::Display> fmt::Display for QuantumSafeConditionsError<DbE> {
 impl<DbE: fmt::Debug + fmt::Display> std::error::Error for QuantumSafeConditionsError<DbE> {}
 
 /// Computes the [`QuantumSafeConditions`] of `account`, judging NU8 at the chain tip plus one, as
-/// the pool migration's gate does.
+/// the pool migration's gate does. The network is no condition of its own: on mainnet the move is
+/// available once NU8 activates there.
 ///
 /// Fails when the wallet has no such account, or when the wallet cannot be read.
 pub(crate) fn quantum_safe_conditions<DbT, P>(
@@ -137,14 +131,8 @@ where
         _ => UpgradeStatus::NotActive,
     };
 
-    let network = match params.network_type() {
-        NetworkType::Main => NetworkSupport::Mainnet,
-        NetworkType::Test | NetworkType::Regtest => NetworkSupport::Supported,
-    };
-
     Ok(QuantumSafeConditions {
         account_origin,
         upgrade,
-        network,
     })
 }

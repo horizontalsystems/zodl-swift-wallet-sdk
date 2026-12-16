@@ -46,10 +46,9 @@ use zcash_client_backend::{
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         scanning::ScanPriority,
         wallet::{
-            self, SignerView, SpendingKeys, create_pczt_from_proposal,
-            create_proposed_transactions, decrypt_and_store_transaction,
-            extract_and_store_transaction_from_pczt,
-            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy, SpendPolicy},
+            self, SignerView, create_pczt_from_proposal, create_proposed_transactions,
+            decrypt_and_store_transaction, extract_and_store_transaction_from_pczt,
+            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy},
             propose_send_max_transfer, propose_shielding, redact_pczt_for_signer,
         },
     },
@@ -716,8 +715,8 @@ pub unsafe extern "C" fn zcashlc_get_account(
 }
 
 /// Returns the conditions for Move to Quantum Safe to be available for the account: whether it is
-/// derived from the wallet's seed, whether NU8 is active at the block after the wallet's chain tip
-/// (never, for a wallet that has not scanned), and whether the network is not mainnet.
+/// derived from the wallet's seed, and whether NU8 is active at the block after the wallet's chain
+/// tip (never, for a wallet that has not scanned). On mainnet both can hold once NU8 activates.
 ///
 /// Returns null on error, including an `account_uuid_bytes` that is not an account of the wallet;
 /// the error is available through `zcashlc_last_error_message`.
@@ -758,9 +757,11 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
 
 /// Sets up the account's post-quantum P2SH receivers from its seed, as specified in ZIP 333: derives
 /// each receiver the wallet lacks and stores it, so that the wallet can issue the account's
-/// post-quantum addresses. Call it before asking for the account's post-quantum address, and again
-/// whenever that call reports that the receivers are not set up. A second call stores only what is
-/// missing, and nothing when nothing is.
+/// post-quantum addresses, then registers the spending key of every receiver the account has, so
+/// that the wallet can spend the coins they receive. Call it before asking for the account's
+/// post-quantum address, and again whenever that call reports that the receivers are not set up. A
+/// second call stores only what is missing, and nothing when nothing is, and registers every key
+/// again, including those of receivers an earlier version stored without registering them.
 ///
 /// `seed` must be the seed the account was derived from; it is checked against the account before
 /// anything is derived, and it never enters an error message or a log line.
@@ -772,7 +773,8 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
 /// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
 ///   nothing was derived;
 /// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
-/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or the receivers cannot be stored.
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read, or the receivers cannot be stored
+///   or their keys registered.
 ///
 /// The wallet database is never created by this call: a missing one is refused.
 ///
@@ -814,17 +816,30 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
         require_wallet_db(db_path, "provisioning post-quantum receivers")?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
-        match quantum_safe::provision_pq_receivers(&mut db_data, &network, account_uuid, seed)
-            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?
-        {
-            quantum_safe::ProvisionOutcome::NothingMissing => {
+        let outcome =
+            quantum_safe::provision_pq_receivers(&mut db_data, &network, account_uuid, seed)
+                .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?;
+        match outcome.stored() {
+            quantum_safe::StoredReceivers::NothingMissing => {
                 debug!("provision_pq_receivers: the wallet lacks no post-quantum receiver");
             }
-            quantum_safe::ProvisionOutcome::Stored(stored) => {
+            quantum_safe::StoredReceivers::Stored(indices) => {
                 debug!(
                     "provision_pq_receivers: stored post-quantum receivers at key indices {}..={}",
-                    stored.indices().start().to_u32(),
-                    stored.indices().end().to_u32()
+                    indices.range().start().to_u32(),
+                    indices.range().end().to_u32()
+                );
+            }
+        }
+        match outcome.registered() {
+            quantum_safe::RegisteredKeys::NoReceivers => {
+                debug!("provision_pq_receivers: the account has no post-quantum receiver");
+            }
+            quantum_safe::RegisteredKeys::Registered(indices) => {
+                debug!(
+                    "provision_pq_receivers: registered post-quantum spending keys at key indices {}..={}",
+                    indices.range().start().to_u32(),
+                    indices.range().end().to_u32()
                 );
             }
         }
@@ -3176,6 +3191,11 @@ fn zip317_helper<DbT>(
 /// that can then be authorized and made ready for submission to the network with
 /// `zcashlc_create_proposed_transaction`.
 ///
+/// The inputs come from the account's shielded funds first. When those do not cover the payment and
+/// its fee, the account's post-quantum transparent coins cover the rest, and creating the
+/// transaction then needs the account's seed (see [`zcashlc_create_proposed_transactions`]). Legacy
+/// transparent funds are never spent: they are shielded first.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -3222,7 +3242,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
 
         let request = pool_selection::TransferRequest {
             payments,
-            spend_policy: SpendPolicy::default(),
+            spend_policy: pool_selection::user_send_spend_policy(),
             split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
             confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
             size_bound,
@@ -3295,6 +3315,7 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
         let mode = pool_selection::max_spend_mode(mode);
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
+        // UPSTREAM(lrz): send-max cannot spend post-quantum coins: propose_send_max_transfer takes only shielded pools
         let proposal = if orchard_only {
             propose_orchard_only_send_max(
                 &mut db_data,
@@ -3419,6 +3440,9 @@ pub unsafe extern "C" fn zcashlc_propose_orchard_to_ironwood_migration(
 /// from a ZIP-321 payment URI that can then be authorized and made ready for submission to the
 /// network with `zcashlc_create_proposed_transaction`.
 ///
+/// The inputs are selected as for [`zcashlc_propose_transfer`]: shielded funds first, then the
+/// account's post-quantum transparent coins.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -3467,7 +3491,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
 
         let request = pool_selection::TransferRequest {
             payments,
-            spend_policy: SpendPolicy::default(),
+            spend_policy: pool_selection::user_send_spend_policy(),
             split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
             confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
             size_bound,
@@ -3921,6 +3945,12 @@ where
 /// double-spend the same notes.
 ///
 /// # Parameters
+/// - `seed`: the seed the spending key's account was derived from, which signs the proposal's
+///   post-quantum transparent inputs, or null when it has none. A proposal from
+///   [`zcashlc_propose_transfer`] or [`zcashlc_propose_transfer_from_uri`] spends post-quantum coins
+///   once the account's shielded funds run out. The seed is checked against the account before
+///   anything is derived from it. It is used for this call only: it is never stored, and it never
+///   enters an error message or a log line.
 /// - `spend_params`: A pointer to a buffer containing the operating system path of the Sapling
 ///   spend proving parameters, in the operating system's preferred path representation.
 /// - `spend_params_len`: the length of the `spend_params` buffer.
@@ -3935,6 +3965,15 @@ where
 /// The Sapling parameters are only loaded when the proposal has a Sapling input, payment, change
 /// or dummy output (see `zcashlc_proposal_requires_sapling_params`). For any other proposal,
 /// `spend_params` and `output_params` may be null and the files they name need not exist.
+///
+/// Besides the kinds a transaction-building failure is classified as, the error report's kind is:
+/// - [`ErrorKind::QuantumSafeSeedRequired`] when the proposal spends a post-quantum coin and `seed`
+///   is null; nothing is stored;
+/// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
+///   nothing was derived;
+/// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] when a seed is given for an account that is not
+///   derived from a seed;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation.
 ///
 /// # Safety
 ///
@@ -3970,6 +4009,11 @@ where
 ///   function call.
 /// - The total size `output_params_len` must be no larger than `isize::MAX`. See the safety
 ///   documentation of pointer::offset.
+/// - `seed` must be null, or non-null and valid for reads for `seed_len` bytes, with an alignment
+///   of `1`.
+/// - The memory referenced by `seed` must not be mutated for the duration of the function call.
+/// - The total size `seed_len` must be no larger than `isize::MAX`. See the safety documentation
+///   of pointer::offset.
 ///
 /// `size_bound` is checked before anything is built, as for [`zcashlc_propose_transfer`]; all
 /// `-1` checks consensus only, which the builder does regardless.
@@ -3989,12 +4033,17 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
     network_id: u32,
     ovk_policy: u32,
     size_bound: ffi::FfiTransactionSizeBound,
+    seed: *const u8,
+    seed_len: usize,
 ) -> *mut ffi::TxIds {
     const CONTEXT: &str = "create_proposed_transactions";
 
     let res = catch_panic(|| {
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
+        // The seed is copied into a value that erases it when dropped, at the end of this call.
+        let seed = (!seed.is_null())
+            .then(|| Secret::new((unsafe { slice::from_raw_parts(seed, seed_len) }).to_vec()));
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
         let ovk_policy = parse_ovk_policy(ovk_policy)?;
@@ -4022,6 +4071,8 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
         let proposal = proposal_proto.try_into_standard_proposal(&network, &db_data)?;
         size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
         let usk = unsafe { decode_usk(usk_ptr, usk_len) }?;
+        let spending_keys = quantum_safe::spending_keys(&db_data, &network, usk, seed)
+            .map_err(|e| e.into_ffi_error(CONTEXT))?;
         let expiry_height = requested_expiry_height(&network, &db_data, &proposal);
 
         let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -4031,7 +4082,7 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
             &mut system_rng(),
             &prover,
             &prover,
-            &SpendingKeys::from_unified_spending_key(usk),
+            &spending_keys,
             ovk_policy,
             &proposal,
             expiry_height,

@@ -1595,7 +1595,10 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                     outputParamsPath.1,
                     networkType.networkId,
                     ovkPolicy.ffiValue,
-                    sizeBound.ffiValue
+                    sizeBound.ffiValue,
+                    // No seed: a proposal that spends post-quantum funds is refused.
+                    nil,
+                    0
                 )
             }
         }
@@ -1834,8 +1837,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
         return QuantumSafeConditions(
             isSeedAccount: conditionsPtr.pointee.is_seed_account,
-            isUpgradeActive: conditionsPtr.pointee.is_upgrade_active,
-            isNetworkSupported: conditionsPtr.pointee.is_network_supported
+            isUpgradeActive: conditionsPtr.pointee.is_upgrade_active
         )
     }
 

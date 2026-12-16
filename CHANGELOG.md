@@ -56,8 +56,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
     `QuantumSafeMovableFunds`.
   - `quantumSafeAvailability(accountUUID:)` returns `.available` only when the account is derived from the
-    wallet's seed, NU8 is active at the block after the chain tip, and the network is not mainnet. For an
-    account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
+    wallet's seed and NU8 is active at the block after the chain tip, on any network: on mainnet, from NU8's
+    activation at height 3,685,000. For an account the wallet does not know, or before the wallet has
+    scanned, it returns `.notSupported`.
   - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
     `transparent == nil`. The transparent value is what a move can spend now, under the
@@ -67,9 +68,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Freshly received transparent funds become movable only once they meet the transfer confirmations policy. Until the wallet has refreshed its
     chain tip after launch, the balances report nothing as spendable and this call lists nothing. It
     throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: an
-    account not derived from the wallet's seed (Ledger, Keystone, view-only) and mainnet, which do not
-    change, and before NU8, which passes; until the wallet knows the chain tip, for example before its
-    first sync, every account counts as before NU8. A failure to read the wallet is thrown as it is.
+    account not derived from the wallet's seed (Ledger, Keystone, view-only), which does not change, and
+    before NU8, which passes; until the wallet knows the chain tip, for example before its first sync,
+    every account counts as before NU8. A failure to read the wallet is thrown as it is.
     Every source with a non-zero spendable value is listed, including one too small to deliver anything after the network fee; a caller
     that wants to leave such sources out applies its own threshold, using
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
@@ -85,11 +86,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     for the shielded pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's
     whole balance in one shielded pool, post-quantum coins included, and `quantumSafeBalance` is zero.
   - `quantumSafeConditions(accountUUID:)` returns the type `QuantumSafeConditions` (`isSeedAccount`,
-    `isUpgradeActive`, `isNetworkSupported` and `allHold`), the three conditions behind availability as the
-    wallet reports them. Availability is `.available` exactly when they all hold. It throws for an account the wallet does not know
+    `isUpgradeActive` and `allHold`), the two conditions behind availability as the wallet reports them.
+    The network is not a condition. Availability is `.available` exactly when both hold. It throws for an account the wallet does not know
     and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
     conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`). `QuantumSafeConditions` has a public
-    initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
+    initializer, `init(isSeedAccount:isUpgradeActive:)`, for tests and app-side simulators.
   - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum transparent address, a unified
     address whose only receiver is post-quantum transparent. When the wallet has issued none for the account,
     the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one
@@ -366,16 +367,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The transparent dust check counts serialized sizes.
   - Transaction history can show a transparent-pool output whose recipient is a unified address, a
     post-quantum output.
-- Mainnet activates NU8 at height 3,685,000. From a chain tip of 3,684,999, whose next block is
-  NU8's first, `quantumSafeConditions(accountUUID:)` reports `isUpgradeActive` true on mainnet.
-  `isNetworkSupported` stays false there, so `quantumSafeAvailability(accountUUID:)` still returns
-  `.notSupported` and `quantumSafeMovableFunds(accountUUID:)` still throws
-  `ZcashError.quantumSafeNotSupported` on mainnet. `provisionQuantumSafeReceivers(accountUUID:seed:)`
-  and `quantumSafeAddress(accountUUID:)` work on mainnet, so the post-quantum address is now issued
-  there. Payments to it are neither detected nor spendable by this version, so an app gates its
-  display on `quantumSafeAvailability(accountUUID:)`, which stays not supported on mainnet. The
-  ZIP 219 Sapling rule, the migration's pause until NU8 and the ZIP 317 Revision 3 fees, each
-  described below, apply on mainnet from that height.
+- Mainnet activates NU8 at height 3,685,000, and Quantum Safe is offered on mainnet from then on.
+  From a chain tip of 3,684,999, whose next block is NU8's first, `quantumSafeConditions(accountUUID:)`
+  reports `isUpgradeActive` true on mainnet, `quantumSafeAvailability(accountUUID:)` returns
+  `.available` for an account derived from the wallet's seed, and `quantumSafeMovableFunds(accountUUID:)`
+  lists its funds instead of throwing `ZcashError.quantumSafeNotSupported`. An app that hid Quantum
+  Safe on mainnet by network shows it there once NU8 is active, unless it keeps its own gate.
+  `provisionQuantumSafeReceivers(accountUUID:seed:)` and `quantumSafeAddress(accountUUID:)` work on
+  mainnet, so the post-quantum address is issued there. The ZIP 219 Sapling rule, the migration's
+  pause until NU8 and the ZIP 317 Revision 3 fees, each described below, apply on mainnet from that
+  height.
 - From NU8 (mainnet 3,685,000, testnet 4,726,000), fees follow ZIP 317 Revision 3: a transparent
   input counts 160 bytes per logical action, where it counted 150, and a post-quantum transparent
   input counts at a fifth of its size. A transaction with 16 or more standard P2PKH inputs can cost

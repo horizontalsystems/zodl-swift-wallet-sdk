@@ -1265,7 +1265,7 @@ public enum ZcashError: Equatable, Error {
     /// Attempt to init TxId with invalid hex encoding.
     /// ZMODEL0002
     case txIdInvalidHexEncoding
-    /// Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet.
+    /// Quantum Safe is not available for this account: the account is not derived from the wallet's seed, or NU8 is not active yet.
     /// ZQSAFE0001
     case quantumSafeNotSupported
     /// The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it.
@@ -1714,7 +1714,7 @@ public enum ZcashError: Equatable, Error {
         case .giftCardRoundExpired: return "A redemption round was not mined before it expired or the redeemer stopped waiting for it."
         case .txIdNot32Bytes: return "Attempt to init TxId with input that is not 32 bytes."
         case .txIdInvalidHexEncoding: return "Attempt to init TxId with invalid hex encoding."
-        case .quantumSafeNotSupported: return "Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet."
+        case .quantumSafeNotSupported: return "Quantum Safe is not available for this account: the account is not derived from the wallet's seed, or NU8 is not active yet."
         case .quantumSafeMoveProposalNotSubmittable: return "The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it."
         case .quantumSafeMoveDuplicateSource: return "The sources of a Quantum Safe move name one shielded pool more than once. Give each pool at most one source."
         case .quantumSafeMoveInvalidAmount: return "A Quantum Safe move source asks for an amount below zero."

@@ -8,6 +8,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_create_proposed_transactions` takes two trailing arguments after `size_bound`:
+  `seed: *const u8` and `seed_len: usize`, the seed the spending key's account was derived from, which
+  signs the proposal's post-quantum transparent inputs. Null means no seed. The seed is checked against
+  the account's seed fingerprint before anything is derived; it is used for the call only, never stored,
+  logged or put in an error message. A proposal that spends a post-quantum coin, created without a
+  seed, fails with the new `ErrorKind` value `37` (`QuantumSafeSeedRequired`) and stores nothing. With a
+  seed, the call fails with `QuantumSafeSeedMismatch` (26) for a seed that is not the account's,
+  `QuantumSafeAccountNotSeedDerived` (25) for an account not derived from a seed, and
+  `QuantumSafeDerivationRefused` (27) when librustzcash refuses the derivation. Existing callers must pass
+  a null `seed` and `0` to keep their behavior.
+- `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` spend the account's post-quantum
+  transparent coins once its shielded funds do not cover the payment and its fee. The shielded notes are
+  selected first and kept, and post-quantum coins cover the rest, so a proposal can spend both. Legacy
+  transparent funds are still never spent by a transfer, and coinbase post-quantum coins are not spent.
+  Creating such a proposal needs the account's seed (see `zcashlc_create_proposed_transactions`). No
+  other proposer spends post-quantum coins: not `zcashlc_propose_send_max_transfer`, not shielding, not
+  the migration.
 - `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
@@ -92,27 +109,35 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is
   ignored, as when a payment is proposed. It returns false for any other
   text, for an address of another network, and on any failure.
-- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
+- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the two
   conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
-  (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
-  wallet has no such account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and
-  is never active for a wallet that has not scanned. On mainnet, NU8 activates at 3,685,000, so
-  `is_upgrade_active` is true from a chain tip of 3,684,999, while `is_network_supported` stays false.
-  Free the result with `zcashlc_free_quantum_safe_conditions`.
+  (`is_seed_account`, `is_upgrade_active`), or null with the last error set when the wallet has no such
+  account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and is never active
+  for a wallet that has not scanned. The network is not a condition: on mainnet, NU8 activates at
+  3,685,000, so both can hold from a chain tip of 3,684,999. Free the result with
+  `zcashlc_free_quantum_safe_conditions`.
+- `ErrorKind` value `37` (`QuantumSafeSeedRequired`) in the error report of
+  `zcashlc_create_proposed_transactions`: the proposal spends a post-quantum transparent coin and no seed
+  was given to sign it. Nothing is stored; call again with the account's seed.
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.
 - `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)`
   derives an account's post-quantum P2SH receivers from its seed, as ZIP 333 specifies, and stores in the
-  wallet those it lacks, in one write. A second call stores only what is missing, and nothing when nothing
-  is. It returns `true` on success, and `false` with the last error set otherwise; nothing is stored then.
+  wallet those it lacks, in one write. It then registers with the wallet the spending key of every receiver
+  the account has, so that the coins they receive can be spent. A second call stores only what is missing,
+  and nothing when nothing is, and registers every key again, including those of receivers stored before
+  keys were registered: call it again for an account provisioned by an earlier build. It returns `true` on
+  success, and `false` with the last error set otherwise. A failure before the receivers are stored stores
+  nothing; a failure to register a key leaves the receivers stored, and the next call registers it.
   The seed is checked against the account's seed fingerprint before anything is derived. It is never
   logged and never appears in an error message. It never creates a wallet database. Its error report
   carries kind `AccountNotFound` for an unknown account, and the new `ErrorKind` values
   `25` (`QuantumSafeAccountNotSeedDerived`) for an account not derived from a seed,
   `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including one of an invalid
-  length, and `27` (`QuantumSafeDerivationRefused`) when librustzcash refuses the derivation. Any other failure, such as a wallet that cannot be read or
-  receivers that cannot be stored, is `Unclassified` with a redacted message.
+  length, and `27` (`QuantumSafeDerivationRefused`) when librustzcash refuses the derivation. Any other failure, such as a wallet that cannot be read,
+  receivers that cannot be stored or keys that cannot be registered, is `Unclassified` with a redacted
+  message.
 - `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
   for the network. When the wallet has issued none for the account, the call issues one from the receivers

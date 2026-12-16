@@ -46,7 +46,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         XCTAssertEqual(ZcashError.quantumSafeNotSupported.code.rawValue, "ZQSAFE0001")
         XCTAssertEqual(
             ZcashError.quantumSafeNotSupported.message,
-            "Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet."
+            "Quantum Safe is not available for this account: the account is not derived from the wallet's seed, or NU8 is not active yet."
         )
     }
 
@@ -415,8 +415,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = QuantumSafeConditions(
             isSeedAccount: true,
-            isUpgradeActive: true,
-            isNetworkSupported: true
+            isUpgradeActive: true
         )
         backend.provisionQuantumSafeReceiversAccountUUIDSeedClosure = { _, _ in }
         backend.quantumSafeAddressAccountUUIDReturnValue = backendAddress

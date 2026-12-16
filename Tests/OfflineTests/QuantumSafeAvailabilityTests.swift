@@ -9,12 +9,12 @@ import XCTest
 @testable import TestUtils
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
-/// Quantum Safe availability is `.available` only when the three conditions hold, and `.notSupported` when any
+/// Quantum Safe availability is `.available` only when the two conditions hold, and `.notSupported` when any
 /// fails or the wallet cannot answer.
 final class QuantumSafeAvailabilityTests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
 
-    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: true)
+    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true)
 
     // MARK: - The gate
 
@@ -24,9 +24,8 @@ final class QuantumSafeAvailabilityTests: ZcashTestCase {
 
     func testAnyConditionThatFailsIsNotSupported() {
         let failing = [
-            QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true, isNetworkSupported: true),
-            QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false, isNetworkSupported: true),
-            QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: false)
+            QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true),
+            QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false)
         ]
         for conditions in failing {
             XCTAssertFalse(conditions.allHold)
@@ -175,7 +174,7 @@ final class QuantumSafeAvailabilityTests: ZcashTestCase {
 
     // MARK: - Helpers
 
-    private let mixed = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false, isNetworkSupported: true)
+    private let mixed = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false)
 
     private func makeInitializer(backend: ZcashRustBackendWeldingMock) throws -> Initializer {
         mockContainer.mock(type: ZcashRustBackendWelding.self, isSingleton: true) { _ in backend }

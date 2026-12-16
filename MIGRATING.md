@@ -69,8 +69,8 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
   `quantumSafeAddress(accountUUID:)` throw it, although the SDK's synchronizers price and build the move,
   read the conditions, store the receivers and return the address.
   `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for an account not
-  derived from the wallet's seed and on mainnet, which do not change, and before NU8 is active,
-  including before the wallet knows the chain tip, which passes.
+  derived from the wallet's seed, which does not change, and before NU8 is active, including before
+  the wallet knows the chain tip, which passes.
   Otherwise it returns the account's movable funds. `quantumSafeAvailability(accountUUID:)` throws
   neither case: it reports `.notSupported`.
 - `provisionQuantumSafeReceivers(accountUUID:seed:)` throws the next five, none of which carries the
@@ -188,6 +188,32 @@ After:
 ```swift
 let move = try await synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
 let results = try await synchronizer.submitQuantumSafeMove(move, spendingKey: key)
+```
+
+## `QuantumSafeConditions` has no network condition, and Quantum Safe is offered on mainnet
+
+`QuantumSafeConditions` (SPI group `QuantumSafe`) has two conditions, `isSeedAccount` and `isUpgradeActive`.
+`isNetworkSupported` is gone, and so is the third argument of the public initializer:
+`init(isSeedAccount:isUpgradeActive:)`. `allHold` is `isSeedAccount && isUpgradeActive`. A call that passes
+`isNetworkSupported:`, or a read of the property, does not compile.
+
+Quantum Safe is offered on mainnet once NU8 activates there, at height 3,685,000:
+`quantumSafeAvailability(accountUUID:)` returns `.available` for a seed-derived account from a chain tip of
+3,684,999, and `quantumSafeMovableFunds(accountUUID:)` no longer throws `ZcashError.quantumSafeNotSupported`
+for the network. An app that must keep Quantum Safe hidden on mainnet gates it on the network itself.
+
+Before:
+
+```swift
+let conditions = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: true)
+let offered = conditions.isSeedAccount && conditions.isUpgradeActive && conditions.isNetworkSupported
+```
+
+After:
+
+```swift
+let conditions = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true)
+let offered = conditions.allHold
 ```
 
 ## `RustErrorKind` gained cases — `gapLimitReached` and the post-quantum receiver and address refusals
