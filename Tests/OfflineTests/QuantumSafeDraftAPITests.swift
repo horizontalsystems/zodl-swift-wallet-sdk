@@ -46,7 +46,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         XCTAssertEqual(ZcashError.quantumSafeNotSupported.code.rawValue, "ZQSAFE0001")
         XCTAssertEqual(
             ZcashError.quantumSafeNotSupported.message,
-            "Quantum Safe is not supported by this librustzcash revision."
+            "Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet."
         )
     }
 

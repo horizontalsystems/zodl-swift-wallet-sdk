@@ -566,9 +566,10 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         }
         let balances = try await getAccountsBalances()
         // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
-        // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
-        // the balance, which the stale-tip mask zeroes, because this read is not masked.
-        let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
+        // only those the transfer confirmations policy allows, the policy it selects every input under, so
+        // that is the policy this read applies. `spendable(in:transparent:)` caps this value at the balance,
+        // which the stale-tip mask zeroes, because this read is not masked.
+        let transparent = try await initializer.rustBackend.getTransferVerifiedTransparentBalance(accountUUID: accountUUID)
         return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
     }
 

@@ -1382,7 +1382,7 @@ enum ZcashErrorDefinition {
 
     // MARK: - Quantum Safe
 
-    /// Quantum Safe is not supported by this librustzcash revision.
+    /// Quantum Safe is not available for this account or network: the account is not derived from the wallet's seed, the network is mainnet, or NU8 is not active yet.
     // sourcery: code="ZQSAFE0001"
     case quantumSafeNotSupported
     /// The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it.

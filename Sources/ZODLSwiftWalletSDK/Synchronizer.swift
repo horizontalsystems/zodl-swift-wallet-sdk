@@ -390,7 +390,8 @@ public protocol Synchronizer: AnyObject {
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
     /// A shielded pool is listed with its spendable value, and the transparent funds with the value that
-    /// shielding could spend now, under the confirmations
+    /// a move can spend now, under the transfer confirmations policy the move selects its inputs under, which can
+    /// be stricter than the confirmations
     /// `proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` requires. A source whose
     /// value is zero is left out, so an account with nothing to move gets no pools and `transparent == nil`.
     /// Value that is pending or locked, and transparent outputs without those confirmations, are not
@@ -399,7 +400,7 @@ public protocol Synchronizer: AnyObject {
     /// so the answer is as current as its balances: until the wallet has refreshed its chain tip after
     /// launch, the balances report nothing as spendable, and this call lists nothing either.
     ///
-    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: for an account
+    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move is available: for an account
     /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account) and on mainnet,
     /// which do not change, and before NU8 is active at the block after the chain tip, which passes. The
     /// wallet judges NU8 only once it knows the chain tip, so until then, for example before its first

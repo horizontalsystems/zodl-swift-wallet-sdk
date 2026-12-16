@@ -186,6 +186,12 @@ protocol ZcashRustBackendWelding {
     ///     - `rustGetVerifiedTransparentBalance` if rust layer returns error.
     func getVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64
 
+    /// Get the cached transparent balance of the given account that the transfer confirmations policy lets the wallet
+    /// spend: the policy under which `proposeQuantumSafeMove(accountUUID:sources:)` selects its transparent inputs.
+    /// `getVerifiedTransparentBalance(accountUUID:)` reads the same balance under the shielding policy instead.
+    /// - Throws: `rustGetVerifiedTransparentBalance` if rust layer returns error.
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64
+
     /// Resets the state of the database to only contain block and transaction information up to the given height. clears up all derived data as well
     /// - parameter height: height to rewind to.
     /// - Throws: `rustRewindToHeight` if rust layer returns error.

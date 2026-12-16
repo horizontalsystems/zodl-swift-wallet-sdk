@@ -950,6 +950,26 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         return balance
     }
 
+    // DB-READ: the same SELECT-only read as `getVerifiedTransparentBalance`, under the transfer policy.
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        let balance = zcashlc_get_verified_transparent_balance_for_account(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            confirmationsPolicy.toBackend()
+        )
+
+        guard balance >= 0 else {
+            throw ZcashError.rustGetVerifiedTransparentBalance(
+                accountUUID,
+                lastErrorMessage(fallback: "Error getting transfer-verified transparent balance from accountUUID \(accountUUID.id)")
+            )
+        }
+
+        return balance
+    }
+
     @DBActor
     func initDataDb(seed: [UInt8]?) async throws -> DbInitResult {
         let initResult = zcashlc_init_data_database(dbData.0, dbData.1, seed, UInt(seed?.count ?? 0), networkType.networkId)

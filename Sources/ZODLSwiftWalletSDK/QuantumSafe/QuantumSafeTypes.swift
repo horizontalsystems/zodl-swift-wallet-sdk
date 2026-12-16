@@ -160,8 +160,8 @@ extension QuantumSafeMovableFunds {
     /// each only when it is not zero. Shielded value that is pending, change awaiting confirmation or
     /// locked is not spendable and so is not movable. A missing balance holds no funds.
     ///
-    /// `transparent` is the account's spendable transparent value, as `getVerifiedTransparentBalance`
-    /// reads it under the shielding confirmations policy. It is not taken from `balance`, because
+    /// `transparent` is the account's spendable transparent value, as `getTransferVerifiedTransparentBalance`
+    /// reads it under the transfer confirmations policy, the one a move selects its inputs under. It is not taken from `balance`, because
     /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth, but it never
     /// exceeds `balance.unshielded`. Until the wallet has refreshed its chain tip, the balances report
     /// every spendable value as zero, transparent included, and the direct read is not held back that

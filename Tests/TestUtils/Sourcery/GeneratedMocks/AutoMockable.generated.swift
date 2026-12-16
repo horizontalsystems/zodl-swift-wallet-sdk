@@ -5207,6 +5207,30 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - getTransferVerifiedTransparentBalance
+
+    var getTransferVerifiedTransparentBalanceAccountUUIDThrowableError: Error?
+    var getTransferVerifiedTransparentBalanceAccountUUIDCallsCount = 0
+    var getTransferVerifiedTransparentBalanceAccountUUIDCalled: Bool {
+        return getTransferVerifiedTransparentBalanceAccountUUIDCallsCount > 0
+    }
+    var getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
+    var getTransferVerifiedTransparentBalanceAccountUUIDReturnValue: Int64!
+    var getTransferVerifiedTransparentBalanceAccountUUIDClosure: ((AccountUUID) async throws -> Int64)?
+
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        if let error = getTransferVerifiedTransparentBalanceAccountUUIDThrowableError {
+            throw error
+        }
+        getTransferVerifiedTransparentBalanceAccountUUIDCallsCount += 1
+        getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = getTransferVerifiedTransparentBalanceAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return getTransferVerifiedTransparentBalanceAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - rewindToHeight
 
     var rewindToHeightHeightThrowableError: Error?

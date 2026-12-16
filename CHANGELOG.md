@@ -60,9 +60,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
   - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
-    `transparent == nil`. The transparent value is what shielding could spend now, under the
-    confirmations `proposeShielding` requires, so it can be below `AccountBalance.unshielded`, which
-    counts outputs at any confirmation depth, and is never above it. Until the wallet has refreshed its
+    `transparent == nil`. The transparent value is what a move can spend now, under the
+    transfer confirmations policy the move selects every input under, so it can be below
+    `AccountBalance.unshielded`, which counts outputs at any confirmation depth, and below what shielding
+    could spend, which a lower confirmations policy governs. It is never above `AccountBalance.unshielded`.
+    Freshly received transparent funds become movable only once they meet the transfer confirmations policy. Until the wallet has refreshed its
     chain tip after launch, the balances report nothing as spendable and this call lists nothing. It
     throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: an
     account not derived from the wallet's seed (Ledger, Keystone, view-only) and mainnet, which do not
