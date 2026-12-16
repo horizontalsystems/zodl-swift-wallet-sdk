@@ -6026,6 +6026,54 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - proposeQuantumSafeMove
+
+    var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?
+    var proposeQuantumSafeMoveAccountUUIDSourcesCallsCount = 0
+    var proposeQuantumSafeMoveAccountUUIDSourcesCalled: Bool {
+        return proposeQuantumSafeMoveAccountUUIDSourcesCallsCount > 0
+    }
+    var proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var proposeQuantumSafeMoveAccountUUIDSourcesReturnValue: FfiProposal!
+    var proposeQuantumSafeMoveAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> FfiProposal)?
+
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal {
+        if let error = proposeQuantumSafeMoveAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        proposeQuantumSafeMoveAccountUUIDSourcesCallsCount += 1
+        proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = proposeQuantumSafeMoveAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return proposeQuantumSafeMoveAccountUUIDSourcesReturnValue
+        }
+    }
+
     // MARK: - getSingleUseTransparentAddress
 
     var getSingleUseTransparentAddressAccountUUIDThrowableError: Error?

@@ -9,9 +9,8 @@ import XCTest
 @testable import TestUtils
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
-/// Quantum Safe availability is `.available` only when the move is buildable and the three conditions hold.
-/// While librustzcash cannot build the move, the switch is off and the answer is `.notSupported` whatever the
-/// wallet reports.
+/// Quantum Safe availability is `.available` only when the three conditions hold, and `.notSupported` when any
+/// fails or the wallet cannot answer.
 final class QuantumSafeAvailabilityTests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
 
@@ -19,12 +18,8 @@ final class QuantumSafeAvailabilityTests: ZcashTestCase {
 
     // MARK: - The gate
 
-    func testAllConditionsAndABuildableMoveAreAvailable() {
-        XCTAssertEqual(QuantumSafeGate.availability(conditions: allHold, isMoveBuildable: true), .available)
-    }
-
-    func testAllConditionsWithoutABuildableMoveAreNotSupported() {
-        XCTAssertEqual(QuantumSafeGate.availability(conditions: allHold, isMoveBuildable: false), .notSupported)
+    func testAllConditionsAreAvailable() {
+        XCTAssertEqual(QuantumSafeGate.availability(conditions: allHold), .available)
     }
 
     func testAnyConditionThatFailsIsNotSupported() {
@@ -35,42 +30,36 @@ final class QuantumSafeAvailabilityTests: ZcashTestCase {
         ]
         for conditions in failing {
             XCTAssertFalse(conditions.allHold)
-            XCTAssertEqual(QuantumSafeGate.availability(conditions: conditions, isMoveBuildable: true), .notSupported)
-            XCTAssertEqual(QuantumSafeGate.availability(conditions: conditions, isMoveBuildable: false), .notSupported)
+            XCTAssertEqual(QuantumSafeGate.availability(conditions: conditions), .notSupported)
         }
         XCTAssertTrue(allHold.allHold)
     }
 
     func testNoConditionsAreNotSupported() {
-        XCTAssertEqual(QuantumSafeGate.availability(conditions: nil, isMoveBuildable: true), .notSupported)
-        XCTAssertEqual(QuantumSafeGate.availability(conditions: nil, isMoveBuildable: false), .notSupported)
-    }
-
-    func testTheMoveIsNotBuildableYet() {
-        XCTAssertFalse(QuantumSafeGate.isMoveBuildable)
+        XCTAssertEqual(QuantumSafeGate.availability(conditions: nil), .notSupported)
     }
 
     // MARK: - The synchronizers
 
-    func testSDKSynchronizerStaysNotSupportedWhenAllConditionsHold() async throws {
+    func testSDKSynchronizerIsAvailableWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let availability = await synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
 
-        XCTAssertEqual(availability, .notSupported)
+        XCTAssertEqual(availability, .available)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
     }
 
-    func testSlipstreamSynchronizerStaysNotSupportedWhenAllConditionsHold() async throws {
+    func testSlipstreamSynchronizerIsAvailableWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         let synchronizer = SlipstreamSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let availability = await synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
 
-        XCTAssertEqual(availability, .notSupported)
+        XCTAssertEqual(availability, .available)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
     }
 

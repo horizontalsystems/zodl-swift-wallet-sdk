@@ -339,9 +339,6 @@ public protocol Synchronizer: AnyObject {
     /// does not know, before the wallet has scanned, or when the wallet cannot be read, the answer is
     /// `.notSupported`.
     ///
-    /// Currently always `.notSupported` even when all three hold: the librustzcash revision this SDK builds
-    /// against cannot build the move yet.
-    ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
@@ -430,12 +427,11 @@ public protocol Synchronizer: AnyObject {
     /// so it can tell whether a source is worth moving, for example by comparing a pool's spendable value
     /// with the fee of `.shielded(pool, .max)`.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet price a move for chosen sources.
+    /// The fee is taken out of the moved amount, not added to it. This call throws the errors of
+    /// `proposeQuantumSafeMove(accountUUID:sources:)` for the same sources.
     ///
     /// - Parameter accountUUID: the account whose funds would move.
-    /// - Parameter sources: where the move would take funds from.
-    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    /// - Parameter sources: where the move would take funds from. A pool may appear once.
     @_spi(QuantumSafe)
     func quantumSafeMoveFee(
         accountUUID: AccountUUID,
@@ -474,18 +470,29 @@ public protocol Synchronizer: AnyObject {
     /// The move is always a single transaction from the chosen pools to the account's post-quantum
     /// transparent address, never from its post-quantum transparent funds. The total moved is the sum of
     /// the chosen amounts: `.amount(_:)` asks for exactly that amount from its pool, `.max` for all of
-    /// the pool's spendable value, and `.transparent` for the account's transparent funds. The network
-    /// fee is paid out of that total, so `amountReceived` is the sum of `amountsBySource` less
-    /// `networkFee`.
+    /// the pool's spendable value, and `.transparent` for all of the account's transparent funds. The
+    /// network fee is paid out of the moved amount, so what arrives is less than what leaves, and
+    /// whatever the notes selected for an exact amount hold beyond it returns to the account as change in
+    /// an Ironwood note.
     ///
-    /// The user chooses the pools and the total, and librustzcash's coin selection does the rest: which
-    /// pool each zatoshi comes from, whether the transparent funds move in full, and where change goes.
-    /// `amountsBySource` therefore reports what was actually taken from each source, which can differ
-    /// from the amounts asked for. The moved amount, and the address's balance and later payments, are
-    /// public on the blockchain.
+    /// `amountsBySource` reports the value of the notes and coins the move spends from each source, under
+    /// the source it was asked for, change included: it can exceed an exact amount asked for. `amountReceived`
+    /// is the total spent less `networkFee` and the change. The moved amount, and the address's balance and
+    /// later payments, are public on the blockchain.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet build the move.
+    /// Throws `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) before
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` has run,
+    /// `ZcashError.rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`) when change has no Ironwood receiver to return
+    /// to, `ZcashError.rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below the
+    /// smallest a post-quantum output may carry, `ZcashError.rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`) when a
+    /// shielded source cannot give the value asked for or holds notes that are not spendable yet,
+    /// `ZcashError.rustQuantumSafeMoveExactLegacyUnsupported` (`ZRUST0198`) for an exact transparent amount,
+    /// `ZcashError.rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`) when the move would leave worthwhile transparent
+    /// funds behind, `ZcashError.rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`) when NU8 is not active at the
+    /// next block, `ZcashError.rustProposalScanRequired` and `ZcashError.rustProposalInsufficientFunds` as any proposal
+    /// does, and `ZcashError.rustQuantumSafeMove` (`ZRUST0201`) with a redacted message for any other failure.
+    /// Two sources of one pool throw `ZcashError.quantumSafeMoveDuplicateSource` (`ZQSAFE0003`), and a negative
+    /// amount `ZcashError.quantumSafeMoveInvalidAmount` (`ZQSAFE0004`).
     ///
     /// - Parameter accountUUID: the account whose funds to move.
     /// - Parameter sources: where to take funds from, and how much of each.
@@ -501,8 +508,10 @@ public protocol Synchronizer: AnyObject {
     /// pending or failed move is handled like any other transaction: the transaction is created and
     /// stored in the wallet before this returns, and iterating the stream submits it to the network.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, because
-    /// librustzcash cannot yet build the move.
+    /// Only a proposal returned by `proposeQuantumSafeMove(accountUUID:sources:)` can be submitted: one built
+    /// with `QuantumSafeMoveProposal`'s public initializer throws `ZcashError.quantumSafeMoveProposalNotSubmittable`
+    /// (`ZQSAFE0002`). Errors of creating the transaction are thrown as `createProposedTransactions(proposal:spendingKey:)`
+    /// throws them.
     ///
     /// - Parameter proposal: the proposal the user confirmed.
     /// - Parameter spendingKey: the spending key of the account the proposal moves funds of.

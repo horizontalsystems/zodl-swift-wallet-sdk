@@ -555,6 +555,24 @@ protocol ZcashRustBackendWelding {
     ///   `rustQuantumSafeAddress` with a redacted message for any other failure.
     func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress
 
+    /// Prices the move of the account's funds to its post-quantum receiver: the fee of the transaction
+    /// `proposeQuantumSafeMove(accountUUID:sources:)` builds for the same `sources`. Nothing is written.
+    /// - Parameters:
+    ///   - accountUUID: the account whose funds would move.
+    ///   - sources: where the move takes funds from. A pool appears at most once.
+    /// - Throws: `quantumSafeMoveDuplicateSource` or `quantumSafeMoveInvalidAmount` for sources the FFI cannot express, one of
+    ///   `rustQuantumSafeMoveNoReceiver`, `rustQuantumSafeMoveNoIronwoodReceiver`, `rustQuantumSafeMovePaymentBelowDustThreshold`,
+    ///   `rustQuantumSafeMoveInsufficientSource`, `rustQuantumSafeMoveExactLegacyUnsupported`,
+    ///   `rustQuantumSafeMoveShieldingIncomplete` or `rustQuantumSafeMoveIncompatibleTxVersion` for those refusals,
+    ///   `rustProposalScanRequired` or `rustProposalInsufficientFunds`, and `rustQuantumSafeMove` with a redacted message for
+    ///   any other failure.
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi
+
+    /// Proposes the move of the account's funds to its post-quantum receiver, as one transaction whose fee comes out of
+    /// the moved amount and whose change returns as an Ironwood note. The wallet is not modified.
+    /// - Throws: the errors of `quantumSafeMoveFee(accountUUID:sources:)`.
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal
+
     /// Get an ephemeral single use transparent address
     func getSingleUseTransparentAddress(accountUUID: AccountUUID) async throws -> SingleUseTransparentAddress
 

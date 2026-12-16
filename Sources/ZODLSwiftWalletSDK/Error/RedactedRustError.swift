@@ -55,6 +55,20 @@ public enum RustErrorKind: UInt32, Equatable {
     /// Every post-quantum receiver of the account's issue window is already used, so the wallet has none left to issue
     /// as the account's post-quantum address.
     case quantumSafeAddressWindowFull = 29
+    /// The account's post-quantum receiver at external index 0, which the move to Quantum Safe pays, is not stored.
+    case pqTransferNoReceiver = 30
+    /// The move leaves change, which returns as an Ironwood note, but the account has no Ironwood receiver for it.
+    case pqTransferNoIronwoodReceiver = 31
+    /// What the move pays, after the fee, is below the smallest amount a post-quantum output may carry.
+    case pqPaymentBelowDustThreshold = 32
+    /// A shielded source of the move cannot give the requested value, or holds notes that are not spendable yet.
+    case pqTransferInsufficientSource = 33
+    /// The move asked for an exact value from the legacy transparent source, which can give only everything.
+    case pqTransferExactLegacyUnsupported = 34
+    /// The move would leave legacy transparent funds behind that are worth moving.
+    case shieldingIncomplete = 35
+    /// NU8 is not active at the next block, and the move needs a version 7 transaction.
+    case incompatibleTxVersion = 36
 
     init(ffiValue: UInt32) {
         self = RustErrorKind(rawValue: ffiValue) ?? .unclassified

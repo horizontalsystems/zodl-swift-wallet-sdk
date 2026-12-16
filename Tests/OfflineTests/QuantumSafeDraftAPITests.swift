@@ -9,13 +9,12 @@ import XCTest
 @testable import TestUtils
 @_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
-/// The draft Quantum Safe API reports not supported until librustzcash can build the move:
-/// availability is `.notSupported` and the move fee, propose and submit calls throw
-/// `ZcashError.quantumSafeNotSupported`. Receiver provisioning and the post-quantum address are real:
-/// both shipped synchronizers hand them to the rust backend, mocked here, and the protocol defaults still
-/// throw. Movable funds is real and is covered by `QuantumSafeMovableFundsTests`. Checked on both
-/// shipped synchronizers, on the closure and Combine adapters over a real synchronizer, and on the
-/// protocol defaults.
+/// The Quantum Safe API on both shipped synchronizers hands availability, receiver provisioning, the
+/// post-quantum address, the move fee and the move proposal to the rust backend, mocked here, and the
+/// protocol defaults still throw `ZcashError.quantumSafeNotSupported`. Submitting a proposal the SDK did not
+/// build throws `ZcashError.quantumSafeMoveProposalNotSubmittable`. The move itself is covered by
+/// `QuantumSafeMoveTests` and movable funds by `QuantumSafeMovableFundsTests`. Checked on both shipped
+/// synchronizers, on the closure and Combine adapters over a real synchronizer, and on the protocol defaults.
 final class QuantumSafeDraftAPITests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
     private let sources: Set<QuantumSafeMoveSource> = [
@@ -83,14 +82,16 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
     // MARK: - SDKSynchronizer
 
-    func testSDKSynchronizerReportsNotSupported() async throws {
+    func testSDKSynchronizerReportsAvailable() async throws {
         let synchronizer = try makeSDKSynchronizer()
-        await assertReportsNotSupported(synchronizer)
+        let availability = await synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        XCTAssertEqual(availability, .available)
     }
 
-    func testSlipstreamSynchronizerReportsNotSupported() async throws {
+    func testSlipstreamSynchronizerReportsAvailable() async throws {
         let synchronizer = try makeSlipstreamSynchronizer()
-        await assertReportsNotSupported(synchronizer)
+        let availability = await synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        XCTAssertEqual(availability, .available)
     }
 
     // MARK: - Receiver provisioning
@@ -139,13 +140,13 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
     // MARK: - Closure and Combine adapters
 
-    func testTheClosureAdapterReportsNotSupported() async throws {
+    func testTheClosureAdapterForwardsTheMove() async throws {
         let synchronizer = ClosureSDKSynchronizer(synchronizer: try makeSDKSynchronizer())
 
         let availability = await withCheckedContinuation { continuation in
             synchronizer.quantumSafeAvailability(accountUUID: accountUUID) { continuation.resume(returning: $0) }
         }
-        XCTAssertEqual(availability, .notSupported)
+        XCTAssertEqual(availability, .available)
 
         let address = await withCheckedContinuation { continuation in
             synchronizer.quantumSafeAddress(accountUUID: accountUUID) { continuation.resume(returning: $0) }
@@ -155,7 +156,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let fee = await withCheckedContinuation { continuation in
             synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]) { continuation.resume(returning: $0) }
         }
-        assertFailure(fee)
+        XCTAssertEqual(try? fee.get(), Zatoshi(10_000), "the mocked backend prices the move")
 
         let provisioning = await withCheckedContinuation { continuation in
             synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed) {
@@ -167,7 +168,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         let move = await withCheckedContinuation { continuation in
             synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources) { continuation.resume(returning: $0) }
         }
-        assertFailure(move)
+        XCTAssertEqual(try? move.get().networkFee, Zatoshi(10_000), "the mocked backend proposes the move")
 
         let submission = await withCheckedContinuation { continuation in
             synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey) { continuation.resume(returning: $0) }
@@ -179,7 +180,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
     /// the synchronizer underneath answers. That synchronizer is a real `SDKSynchronizer`, behind a
     /// mock that holds its answers until the gate opens. Receiver provisioning completes and the
     /// address is published, because the mocked backend stores the receivers and issues the address.
-    func testTheCombineAdapterReportsNotSupported() async throws {
+    func testTheCombineAdapterForwardsTheMove() async throws {
         let underlying = try makeSDKSynchronizer()
         let gate = SubscriptionGate()
         let mock = SynchronizerMock()
@@ -212,8 +213,11 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
 
         let availability = expectation(description: "availability")
         let availabilities = OSAllocatedUnfairLock(initialState: [QuantumSafeAvailability]())
-        let failures = expectation(description: "the three unsupported calls fail")
-        failures.expectedFulfillmentCount = 3
+        let failures = expectation(description: "the hand-built proposal is refused")
+        let fee = expectation(description: "the fee is published")
+        let fees = OSAllocatedUnfairLock(initialState: [Zatoshi]())
+        let move = expectation(description: "the proposal is published")
+        let moves = OSAllocatedUnfairLock(initialState: [Zatoshi]())
         let errors = OSAllocatedUnfairLock(uncheckedState: [Error]())
         let address = expectation(description: "the address is published")
         let addresses = OSAllocatedUnfairLock(initialState: [QuantumSafeAddress]())
@@ -235,7 +239,7 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
                         }
                         failures.fulfill()
                     },
-                    receiveValue: { _ in XCTFail("Expected ZQSAFE0001") }
+                    receiveValue: { _ in XCTFail("Expected ZQSAFE0002") }
                 )
             )
         }
@@ -251,7 +255,13 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
                     receiveValue: { value in addresses.withLock { $0.append(value) } }
                 )
         )
-        record(synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent]))
+        cancellables.append(
+            synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: [.transparent])
+                .sink(
+                    receiveCompletion: { _ in fee.fulfill() },
+                    receiveValue: { value in fees.withLock { $0.append(value) } }
+                )
+        )
         cancellables.append(
             synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
                 .sink(
@@ -264,19 +274,27 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
                     receiveValue: { _ in }
                 )
         )
-        record(synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources))
+        cancellables.append(
+            synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+                .sink(
+                    receiveCompletion: { _ in move.fulfill() },
+                    receiveValue: { value in moves.withLock { $0.append(value.networkFee) } }
+                )
+        )
         record(synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey))
 
         await gate.open()
-        await fulfillment(of: [availability, failures, provisioning, address], timeout: 3)
+        await fulfillment(of: [availability, failures, provisioning, address, fee, move], timeout: 3)
         withExtendedLifetime(cancellables) {}
 
-        XCTAssertEqual(availabilities.withLock { $0 }, [.notSupported])
+        XCTAssertEqual(availabilities.withLock { $0 }, [.available])
+        XCTAssertEqual(fees.withLock { $0 }, [Zatoshi(10_000)])
+        XCTAssertEqual(moves.withLock { $0 }, [Zatoshi(10_000)])
         XCTAssertEqual(addresses.withLock { $0 }, [Self.backendAddress])
         XCTAssertTrue(addressErrors.withLockUnchecked { $0 }.isEmpty, "the address is published without an error")
         let received = errors.withLockUnchecked { $0 }
-        XCTAssertEqual(received.count, 3)
-        XCTAssertTrue(received.allSatisfy { ($0 as? ZcashError) == .quantumSafeNotSupported })
+        XCTAssertEqual(received.count, 1)
+        XCTAssertTrue(received.allSatisfy { ($0 as? ZcashError) == .quantumSafeMoveProposalNotSubmittable })
         XCTAssertTrue(provisioningErrors.withLockUnchecked { $0 }.isEmpty, "provisioning finishes without an error")
     }
 
@@ -385,14 +403,14 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
     private func assertFailure<Value>(_ result: Result<Value, Error>, file: StaticString = #filePath, line: UInt = #line) {
         switch result {
         case .success:
-            XCTFail("Expected ZQSAFE0001", file: file, line: line)
+            XCTFail("Expected ZQSAFE0002", file: file, line: line)
         case let .failure(error):
-            XCTAssertEqual(error as? ZcashError, .quantumSafeNotSupported, file: file, line: line)
+            XCTAssertEqual(error as? ZcashError, .quantumSafeMoveProposalNotSubmittable, file: file, line: line)
         }
     }
 
-    /// A rust backend on which every condition holds, so only the switch keeps availability `.notSupported`, on which
-    /// receiver provisioning succeeds, and which issues `backendAddress`.
+    /// A rust backend on which every condition holds, on which receiver provisioning succeeds, which issues
+    /// `backendAddress`, and which prices the move at 10 000 zatoshis and proposes one that pays that fee.
     private static func makeBackend() -> ZcashRustBackendWeldingMock {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = QuantumSafeConditions(
@@ -402,6 +420,12 @@ final class QuantumSafeDraftAPITests: ZcashTestCase {
         )
         backend.provisionQuantumSafeReceiversAccountUUIDSeedClosure = { _, _ in }
         backend.quantumSafeAddressAccountUUIDReturnValue = backendAddress
+        backend.quantumSafeMoveFeeAccountUUIDSourcesReturnValue = Zatoshi(10_000)
+        var proposal = FfiProposal()
+        var step = FfiProposalStep()
+        step.balance.feeRequired = 10_000
+        proposal.steps = [step]
+        backend.proposeQuantumSafeMoveAccountUUIDSourcesReturnValue = proposal
         return backend
     }
 

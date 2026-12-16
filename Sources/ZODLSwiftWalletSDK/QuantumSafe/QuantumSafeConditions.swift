@@ -28,20 +28,12 @@ public struct QuantumSafeConditions: Equatable, Sendable {
     }
 }
 
-/// The one switch between the conditions and the availability the synchronizers report.
+/// The one place the conditions become the availability the synchronizers report.
 enum QuantumSafeGate {
-    // UPSTREAM(lrz): build and submit the move (COR-3362)
-    /// Whether librustzcash can build the move. Until it can, availability stays `.notSupported` however the
-    /// conditions stand.
-    static let isMoveBuildable = false
-
-    /// `.available` only when the move is buildable and every condition holds. A missing answer, such as an
-    /// unknown account or a failed read, is `.notSupported`.
-    static func availability(
-        conditions: QuantumSafeConditions?,
-        isMoveBuildable: Bool
-    ) -> QuantumSafeAvailability {
-        guard isMoveBuildable, let conditions, conditions.allHold else {
+    /// `.available` only when every condition holds. A missing answer, such as an unknown account or a failed
+    /// read, is `.notSupported`.
+    static func availability(conditions: QuantumSafeConditions?) -> QuantumSafeAvailability {
+        guard let conditions, conditions.allHold else {
             return .notSupported
         }
         return .available

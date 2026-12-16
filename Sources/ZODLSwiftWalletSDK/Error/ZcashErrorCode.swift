@@ -441,6 +441,22 @@ public enum ZcashErrorCode: String {
     case rustSlipstreamOhttpEnvelopeStateFailed = "ZRUST0192"
     /// Error from rust layer when calling OHTTPEndpoints.resetEnvelopeV2State
     case rustOhttpEnvelopeV2StateReset = "ZRUST0193"
+    /// The account's post-quantum receiver at external index 0, which a move to Quantum Safe pays, is not stored.
+    case rustQuantumSafeMoveNoReceiver = "ZRUST0194"
+    /// The move leaves change, which returns as an Ironwood note, and the account has no Ironwood receiver to return it to.
+    case rustQuantumSafeMoveNoIronwoodReceiver = "ZRUST0195"
+    /// What the move pays after its fee is below the smallest amount a post-quantum output may carry.
+    case rustQuantumSafeMovePaymentBelowDustThreshold = "ZRUST0196"
+    /// A shielded source of the move cannot give the requested value, or, for a source that takes everything, holds notes that are not spendable yet.
+    case rustQuantumSafeMoveInsufficientSource = "ZRUST0197"
+    /// The move asked for an exact amount of the account's legacy transparent funds, which can only move in full.
+    case rustQuantumSafeMoveExactLegacyUnsupported = "ZRUST0198"
+    /// The move would leave legacy transparent funds behind that are worth moving.
+    case rustQuantumSafeMoveShieldingIncomplete = "ZRUST0199"
+    /// NU8 is not active at the next block, and the move needs a version 7 transaction.
+    case rustQuantumSafeMoveIncompatibleTxVersion = "ZRUST0200"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove
+    case rustQuantumSafeMove = "ZRUST0201"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
     /// Fetched accounts from SQLite but can't decode them.
@@ -671,6 +687,12 @@ public enum ZcashErrorCode: String {
     case txIdInvalidHexEncoding = "ZMODEL0002"
     /// Quantum Safe is not supported by this librustzcash revision.
     case quantumSafeNotSupported = "ZQSAFE0001"
+    /// The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it.
+    case quantumSafeMoveProposalNotSubmittable = "ZQSAFE0002"
+    /// The sources of a Quantum Safe move name one shielded pool more than once. Give each pool at most one source.
+    case quantumSafeMoveDuplicateSource = "ZQSAFE0003"
+    /// A Quantum Safe move source asks for an amount below zero.
+    case quantumSafeMoveInvalidAmount = "ZQSAFE0004"
     /// The user declined on the Ledger device.
     case ledgerUserRejected = "ZLEDG0001"
     /// The Ledger device is not running the Zcash app.

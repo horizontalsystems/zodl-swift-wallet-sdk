@@ -47,18 +47,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch ID of NU8.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
-  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability and the move currently report not
-  supported, as does the move fee, because librustzcash cannot yet price or build the move. Movable funds, the
-  conditions, the provisioning of post-quantum receivers and the account's post-quantum address work now:
+  `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, movable funds, the conditions, the
+  provisioning of post-quantum receivers, the account's post-quantum address, the move fee, the move
+  proposal and its submission all work:
   - Types `QuantumSafeAvailability` (`.available`, `.notSupported`), `QuantumSafeAddress`,
     `ShieldedPool` (`.sapling`, `.orchard`, `.ironwood`),
     `QuantumSafeMoveSource` (`.shielded(ShieldedPool, QuantumSafeMoveAmount)`, `.transparent`),
     `QuantumSafeMoveAmount` (`.amount(Zatoshi)`, `.max`), `QuantumSafeMoveProposal` and
     `QuantumSafeMovableFunds`.
   - `quantumSafeAvailability(accountUUID:)` returns `.available` only when the account is derived from the
-    wallet's seed, NU8 is active at the block after the chain tip, and the network is not mainnet, and
-    the SDK can build the move. It currently returns `.notSupported` even when the three conditions hold,
-    because librustzcash cannot build the move yet. For an
+    wallet's seed, NU8 is active at the block after the chain tip, and the network is not mainnet. For an
     account the wallet does not know, or before the wallet has scanned, it returns `.notSupported`.
   - `quantumSafeMovableFunds(accountUUID:)` returns the spendable value of each shielded pool and of the
     transparent funds, leaving out what is zero: an account with nothing spendable gets no pools and
@@ -86,8 +84,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     whole balance in one shielded pool, post-quantum coins included, and `quantumSafeBalance` is zero.
   - `quantumSafeConditions(accountUUID:)` returns the type `QuantumSafeConditions` (`isSeedAccount`,
     `isUpgradeActive`, `isNetworkSupported` and `allHold`), the three conditions behind availability as the
-    wallet reports them. They are read from the wallet, and availability can stay `.notSupported` while they
-    all hold, because it also needs librustzcash to build the move. It throws for an account the wallet does not know
+    wallet reports them. Availability is `.available` exactly when they all hold. It throws for an account the wallet does not know
     and when the wallet cannot be read. It has Closure and Combine variants, and the default for a
     conformer throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`). `QuantumSafeConditions` has a public
     initializer, `init(isSeedAccount:isUpgradeActive:isNetworkSupported:)`, for tests and app-side simulators.
@@ -107,14 +104,39 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (`ZRUST0187`) for an account the wallet does not know; and `rustQuantumSafeAddress(_:)` (`ZRUST0191`),
     with a redacted message, when the wallet cannot be read or written. Nothing is issued when it throws. It
     has Closure and Combine variants.
-  - `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` (returning the
-    same `AsyncThrowingStream` of `TransactionSubmitResult` as `createProposedTransactions`) throw
-    `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`).
+  - `proposeQuantumSafeMove(accountUUID:sources:)` proposes the move and returns a `QuantumSafeMoveProposal`:
+    `amountsBySource` is the value of the notes and coins the move spends from each requested source, change
+    included, `networkFee` its fee, and `amountReceived` what arrives at the account's post-quantum transparent
+    address. `submitQuantumSafeMove(_:spendingKey:)` (returning the same `AsyncThrowingStream` of
+    `TransactionSubmitResult` as `createProposedTransactions`) creates the transaction of such a proposal and
+    submits it. A `QuantumSafeMoveProposal` made with its public initializer cannot be submitted: the call
+    throws `ZcashError.quantumSafeMoveProposalNotSubmittable` (`ZQSAFE0002`). Equality of
+    `QuantumSafeMoveProposal` covers the proposal the SDK built, so a proposal is not equal to a hand-built
+    one with the same amounts.
+  - What a move does on the blockchain and costs: it is one version 7 transaction that spends the chosen
+    sources and pays the account's post-quantum transparent address. The network fee is taken out of the
+    moved amount, not added to it, so the address receives `amountReceived`, which is less than what leaves.
+    Whatever the notes selected for an exact amount hold beyond it returns to the account as change in an
+    Ironwood note. A move pays only if what arrives is above the smallest amount a post-quantum output can
+    carry. The moved amount is public on the blockchain.
   - `quantumSafeMoveFee(accountUUID:sources:)` returns the fee `proposeQuantumSafeMove(accountUUID:sources:)`
-    would charge for the same sources and amounts, as its coin selection would choose them, including
-    amounts below that fee; the fee can differ between amounts from the same source.
-    It has Closure and Combine variants and throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) until
-    librustzcash supports it.
+    would charge for the same sources and amounts, as its coin selection would choose them; the fee can
+    differ between amounts from the same source. It has Closure and Combine variants.
+  - `proposeQuantumSafeMove(accountUUID:sources:)` and `quantumSafeMoveFee(accountUUID:sources:)` throw,
+    for the refusals of a move: `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) before
+    `provisionQuantumSafeReceivers(accountUUID:seed:)` has run, `rustQuantumSafeMoveNoIronwoodReceiver`
+    (`ZRUST0195`) when change has no Ironwood receiver to return to,
+    `rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below that
+    smallest amount, `rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`) when a shielded source cannot give
+    the amount asked for or holds notes that are not spendable yet,
+    `rustQuantumSafeMoveExactLegacyUnsupported` (`ZRUST0198`) for an exact amount of transparent funds, which
+    can only move in full, `rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`) when the move would leave
+    transparent funds behind that are worth moving, `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`)
+    when NU8 is not active at the next block, and `rustQuantumSafeMove(_:)` (`ZRUST0201`), with a redacted
+    message, for any other failure. A wallet that must scan further or lacks the funds throws
+    `rustProposalScanRequired` or `rustProposalInsufficientFunds`, as any proposal does. Sources that name
+    one shielded pool twice throw `quantumSafeMoveDuplicateSource` (`ZQSAFE0003`), and an exact amount below
+    zero `quantumSafeMoveInvalidAmount` (`ZQSAFE0004`), before the wallet is read.
   - `provisionQuantumSafeReceivers(accountUUID:seed:)` derives the account's post-quantum receivers from its seed
     (`seed: WalletSeed`), as ZIP 333 specifies, and stores those the wallet does not have yet;
     `quantumSafeAddress(accountUUID:)` then reads them from the wallet. Call it before the first
@@ -131,18 +153,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
     `CompletablePublisher<Error>`, as `start(retry:)` does.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is `nil` for every transaction.
+  - `Proposal` is `Sendable`.
   - A conformer that does not implement these members inherits defaults that report not supported:
     `quantumSafeAvailability(accountUUID:)` returns `.notSupported`, and the other members throw
     `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`), `quantumSafeMovableFunds(accountUUID:)`
     included, although the SDK's synchronizers return movable funds.
-  - Once supported, a move is a single transaction from the chosen pools to the account's post-quantum
-    address. Its total is the sum of the chosen amounts (all spendable for `.max`) and it pays its network
-    fee out of that total. Which pool each zatoshi comes from, whether the transparent funds move in full
-    and where change goes are decided by librustzcash's coin selection, and
-    `QuantumSafeMoveProposal.amountsBySource` reports what was taken, so it can differ from the amounts
-    asked for. The moved amount is public on the blockchain. Post-quantum transparent funds are
-    reported by `AccountBalance.quantumSafeBalance`, not in `AccountBalance.unshielded`, and shielding
-    never spends them.
+  - Post-quantum transparent funds are reported by `AccountBalance.quantumSafeBalance`, not in
+    `AccountBalance.unshielded`, and shielding never spends them.
 - Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
   configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
   sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a

@@ -1830,6 +1830,53 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
     }
 
+    // DB-READ: the quote and the proposal read the wallet and write nothing, as the FFI documents.
+    @DBActor
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        let ffiSources = try quantumSafeMoveFFISources(from: sources)
+
+        let fee = zcashlc_quote_quantum_safe_move(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            ffiSources,
+            confirmationsPolicy.toBackend()
+        )
+
+        guard fee >= 0 else {
+            throw quantumSafeMoveError(for: lastErrorReport(fallback: "`quantumSafeMoveFee` failed with unknown error"))
+        }
+
+        return Zatoshi(fee)
+    }
+
+    // DB-READ: see `quantumSafeMoveFee`.
+    @DBActor
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal {
+        let ffiSources = try quantumSafeMoveFFISources(from: sources)
+
+        let proposal = zcashlc_propose_quantum_safe_move(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            ffiSources,
+            confirmationsPolicy.toBackend()
+        )
+
+        guard let proposal else {
+            throw quantumSafeMoveError(for: lastErrorReport(fallback: "`proposeQuantumSafeMove` failed with unknown error"))
+        }
+
+        defer { zcashlc_free_boxed_slice(proposal) }
+
+        return try FfiProposal(serializedBytes: Data(
+            bytes: proposal.pointee.ptr,
+            count: Int(proposal.pointee.len)
+        ))
+    }
+
     @DBActor
     func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
         // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns.
@@ -3423,6 +3470,101 @@ nonisolated func quantumSafeAddressError(for report: RedactedRustError) -> Zcash
     default:
         return ZcashError.rustQuantumSafeAddress(report.message)
     }
+}
+
+/// Maps a failed `quantumSafeMoveFee` or `proposeQuantumSafeMove` to the `ZcashError` the wallet should act on: each
+/// refusal of the move is its own case, a wallet that must scan further or lacks funds is reported as every proposal
+/// reports it, and anything else is `rustQuantumSafeMove` with the redacted message.
+nonisolated func quantumSafeMoveError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .pqTransferNoReceiver:
+        return ZcashError.rustQuantumSafeMoveNoReceiver
+
+    case .pqTransferNoIronwoodReceiver:
+        return ZcashError.rustQuantumSafeMoveNoIronwoodReceiver
+
+    case .pqPaymentBelowDustThreshold:
+        return ZcashError.rustQuantumSafeMovePaymentBelowDustThreshold
+
+    case .pqTransferInsufficientSource:
+        return ZcashError.rustQuantumSafeMoveInsufficientSource
+
+    case .pqTransferExactLegacyUnsupported:
+        return ZcashError.rustQuantumSafeMoveExactLegacyUnsupported
+
+    case .shieldingIncomplete:
+        return ZcashError.rustQuantumSafeMoveShieldingIncomplete
+
+    case .incompatibleTxVersion:
+        return ZcashError.rustQuantumSafeMoveIncompatibleTxVersion
+
+    default:
+        return proposalError(for: report) { ZcashError.rustQuantumSafeMove($0.message) }
+    }
+}
+
+/// The kind of one shielded source of a move, as the FFI reads it.
+enum QuantumSafeSourceKind {
+    static let none = UInt32(QUANTUM_SAFE_SOURCE_NONE)
+    static let exact = UInt32(QUANTUM_SAFE_SOURCE_EXACT)
+    static let max = UInt32(QUANTUM_SAFE_SOURCE_MAX)
+}
+
+/// Converts the sources of a move to the struct the FFI reads. A pool may appear once, and an exact amount may not be
+/// negative: both are programming errors, refused here rather than resolved by picking one of the entries.
+nonisolated func quantumSafeMoveFFISources(from sources: Set<QuantumSafeMoveSource>) throws -> FfiQuantumSafeMoveSources {
+    var result = FfiQuantumSafeMoveSources(
+        sapling_kind: QuantumSafeSourceKind.none,
+        sapling_value: 0,
+        orchard_kind: QuantumSafeSourceKind.none,
+        orchard_value: 0,
+        ironwood_kind: QuantumSafeSourceKind.none,
+        ironwood_value: 0,
+        transparent: false
+    )
+    var seen: Set<ShieldedPool> = []
+
+    for source in sources {
+        switch source {
+        case .transparent:
+            result.transparent = true
+
+        case let .shielded(pool, amount):
+            guard seen.insert(pool).inserted else {
+                throw ZcashError.quantumSafeMoveDuplicateSource
+            }
+
+            let kind: UInt32
+            var value: UInt64 = 0
+            switch amount {
+            case .max:
+                kind = QuantumSafeSourceKind.max
+
+            case let .amount(zatoshi):
+                guard let exact = UInt64(exactly: zatoshi.amount) else {
+                    throw ZcashError.quantumSafeMoveInvalidAmount
+                }
+                kind = QuantumSafeSourceKind.exact
+                value = exact
+            }
+
+            switch pool {
+            case .sapling:
+                result.sapling_kind = kind
+                result.sapling_value = value
+
+            case .orchard:
+                result.orchard_kind = kind
+                result.orchard_value = value
+
+            case .ironwood:
+                result.ironwood_kind = kind
+                result.ironwood_value = value
+            }
+        }
+    }
+
+    return result
 }
 
 /// Maps a failed bounded `createPCZTFromProposal` to the `ZcashError` the wallet should act on:
