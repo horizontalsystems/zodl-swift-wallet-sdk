@@ -33,7 +33,7 @@ pub(crate) const LEGACY_VALUE: Zatoshis = Zatoshis::const_from_u64(50_000);
 pub(crate) const PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(70_000);
 /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the fixture's target height
 /// (5_000 on testnet below the fee reduction), which librustzcash treats as dust.
-const DUST_PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(3_000);
+pub(crate) const DUST_PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(3_000);
 const SEED: [u8; 32] = [0xA5; 32];
 
 fn policy() -> ConfirmationsPolicy {
@@ -158,6 +158,11 @@ impl Wallet {
             path,
             account,
         }
+    }
+
+    /// The path of the wallet database.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
     }
 
     /// Adds a second account derived from [`SEED`], with its post-quantum receivers provisioned.

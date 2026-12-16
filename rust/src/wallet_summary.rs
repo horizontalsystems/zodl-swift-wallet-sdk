@@ -4,16 +4,21 @@
 //! confirmations when the policy allows zero-confirmation shielding, yet a payment selects a
 //! transparent coin only once it has the policy's untrusted confirmations. Reading the Quantum
 //! Safe balance under the policy the caller gave would therefore report a coin as spendable
-//! before a payment can spend it. The reader here reads the summary a second time under
-//! [`payment_policy`], which turns the allowance off, and takes only the post-quantum balances
-//! from that read. Everything else keeps the caller's policy.
+//! before a payment can spend it. The reader here reads the summary once under the caller's
+//! policy, then reads each account's transparent receiver balances under [`payment_policy`],
+//! which turns the allowance off, and takes the Quantum Safe balance from the post-quantum
+//! entries of those. Everything else keeps the caller's policy.
 
 use std::{collections::HashMap, fmt, hash::Hash};
 
-use zcash_client_backend::data_api::{
-    Balance, WalletRead, WalletSummary,
-    wallet::{ConfirmationsPolicy, ConfirmationsPolicyError},
+use zcash_client_backend::{
+    address::TransparentReceiver,
+    data_api::{
+        Balance, WalletRead, WalletSummary,
+        wallet::{ConfirmationsPolicy, ConfirmationsPolicyError, TargetHeight},
+    },
 };
+use zcash_protocol::value::BalanceError;
 
 /// A wallet summary together with each account's post-quantum balance as a payment can spend it.
 #[derive(Clone, Debug)]
@@ -34,16 +39,13 @@ impl<AccountId: Copy + Eq + Hash> SummaryWithPq<AccountId> {
     }
 }
 
-/// The summary read under the payment policy has no balance for an account of the first read.
+/// No post-quantum balance was read for the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PqBalanceMissing;
 
 impl fmt::Display for PqBalanceMissing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the payment-policy summary has no balance for an account of the summary"
-        )
+        write!(f, "no post-quantum balance was read for the account")
     }
 }
 
@@ -57,8 +59,8 @@ pub(crate) enum SummaryReadError<DbE> {
     Read(DbE),
     /// The payment policy could not be built from the caller's policy.
     Policy(ConfirmationsPolicyError),
-    /// The two reads disagree about which accounts exist.
-    AccountMissing(PqBalanceMissing),
+    /// An account's post-quantum receiver balances add up to more than a balance can hold.
+    PqBalanceOverflow(BalanceError),
 }
 
 impl<DbE: fmt::Display> fmt::Display for SummaryReadError<DbE> {
@@ -66,7 +68,9 @@ impl<DbE: fmt::Display> fmt::Display for SummaryReadError<DbE> {
         match self {
             Self::Read(e) => write!(f, "{e}"),
             Self::Policy(e) => write!(f, "could not build the payment policy: {e}"),
-            Self::AccountMissing(e) => write!(f, "{e}"),
+            Self::PqBalanceOverflow(e) => {
+                write!(f, "the post-quantum receiver balances overflow: {e}")
+            }
         }
     }
 }
@@ -81,10 +85,10 @@ pub(crate) fn payment_policy(
     ConfirmationsPolicy::new(policy.trusted(), policy.untrusted(), false)
 }
 
-/// Reads the wallet summary under `policy`, and each account's `pq_balance` from a second read
-/// under [`payment_policy`].
+/// Reads the wallet summary under `policy`, and each account's `pq_balance` as the sum of its
+/// post-quantum receiver balances under [`payment_policy`].
 ///
-/// A wallet with no summary yet has none under either read.
+/// A wallet with no summary yet has no balances to read.
 pub(crate) fn read_wallet_summary<DB>(
     db: &DB,
     policy: ConfirmationsPolicy,
@@ -100,21 +104,20 @@ where
     else {
         return Ok(None);
     };
-    // Both reads see the same wallet, but a write between them can add an account to the second,
-    // which this ignores, or leave one out of it, which is an error.
-    let Some(payable) = db
-        .get_wallet_summary(payment)
-        .map_err(SummaryReadError::Read)?
-    else {
-        return Err(SummaryReadError::AccountMissing(PqBalanceMissing));
-    };
+    // The summary counts from the block after the chain tip.
+    let target = TargetHeight::from(summary.chain_tip_height() + 1);
     let mut pq_balances = HashMap::new();
     for account in summary.account_balances().keys() {
-        let balance = payable
-            .account_balances()
-            .get(account)
-            .ok_or(SummaryReadError::AccountMissing(PqBalanceMissing))?;
-        pq_balances.insert(*account, *balance.pq_balance());
+        let receivers = db
+            .get_transparent_balances(*account, target, payment)
+            .map_err(SummaryReadError::Read)?;
+        let mut total = Balance::ZERO;
+        for (receiver, (_, balance)) in &receivers {
+            if matches!(receiver, TransparentReceiver::PqP2sh(_)) {
+                total = (total + *balance).map_err(SummaryReadError::PqBalanceOverflow)?;
+            }
+        }
+        pq_balances.insert(*account, total);
     }
     Ok(Some(SummaryWithPq {
         summary,
