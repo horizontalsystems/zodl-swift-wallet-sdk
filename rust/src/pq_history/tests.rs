@@ -451,6 +451,55 @@ fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
     assert_eq!(next.block_range_start, end);
 }
 
+/// A request narrowed to the first part of its range, as the SDK does when a busy reply is split,
+/// is recorded through the end of that part, and the wallet's next request for the receiver starts
+/// there. The end of the whole window, or a height other than the last of the narrowed range, is
+/// refused.
+#[test]
+fn a_narrowed_request_is_recorded_through_the_end_of_its_piece() {
+    let wallet = Wallet::new(NETWORK_ID_TESTNET);
+    assert_eq!(
+        wallet.complete_pre_upgrade_history(),
+        PQ_HISTORY_PRE_UPGRADE_COMPLETED
+    );
+    let listed = wallet.pq_requests().remove(0);
+    let start = listed.block_range_start;
+    let piece_end = start + 45;
+    assert!(
+        u32::try_from(listed.block_range_end).expect("a bounded range") > piece_end,
+        "the window is longer than the piece"
+    );
+    let narrowed = ListedRequest {
+        block_range_end: i64::from(piece_end),
+        ..listed.clone()
+    };
+
+    assert!(
+        !wallet.notify_address_checked(&narrowed, piece_end),
+        "the first height after the piece is refused"
+    );
+    assert!(
+        !wallet.notify_address_checked(&listed, piece_end - 1),
+        "the unnarrowed request with the piece's last height is refused"
+    );
+    assert!(
+        wallet
+            .pq_requests()
+            .iter()
+            .any(|request| request == &listed),
+        "refused notifications record nothing"
+    );
+
+    assert!(wallet.notify_address_checked(&narrowed, piece_end - 1));
+
+    let next = wallet
+        .pq_requests()
+        .into_iter()
+        .find(|request| request.address == listed.address)
+        .expect("the receiver is still watched");
+    assert_eq!(next.block_range_start, piece_end);
+}
+
 /// A notification naming an address that is not the lookup address of a receiver is refused.
 #[test]
 fn a_notification_for_another_address_is_refused() {

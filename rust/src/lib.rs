@@ -4896,14 +4896,17 @@ pub unsafe extern "C" fn zcashlc_complete_pre_upgrade_pq_history(
 ///
 /// For a post-quantum receiver, call it only after the server's whole reply to the request is
 /// stored with [`zcashlc_store_pq_history`], even when the reply was empty, with `as_of_height`
-/// the request's `block_range_end - 1`. Never call it after a request the server cannot serve, a
-/// partial or failed reply, or a failed store.
+/// the request's `block_range_end - 1`. The request may be passed back with a smaller
+/// `block_range_end`, covering the first part of the listed range: its receiver, start, request
+/// time and filters stay the same, `as_of_height` is then its end - 1, and the wallet's next
+/// request for the receiver starts after it. Never call it after a request the server cannot
+/// serve, a partial or failed reply, or a failed store.
 ///
 /// Returns `true` on success. Returns `false`, with the last error set, when the fields are not
 /// those of a request (an address that is not a lookup address, an end or a request time out of
 /// range), or when the wallet refuses the notification, as it does for an `as_of_height` other
-/// than the last height of a request that has an end (a request without one, `block_range_end` of
-/// `-1`, is not checked), or fails to record it.
+/// than the last height of a request that has an end (for a request without one, `block_range_end`
+/// of `-1`, its `as_of_height` is not compared with an end), or fails to record it.
 ///
 /// # Safety
 ///

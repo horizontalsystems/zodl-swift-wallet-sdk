@@ -535,8 +535,10 @@ protocol ZcashRustBackendWelding {
     func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws
 
     /// Records that the transactions involving the receiver of `request` were checked through `height`, which must be
-    /// the last height of the request's range: `blockRangeEnd - 1`. `request` must be exactly as
-    /// `transactionDataRequests()` returned it.
+    /// the last height of the request's range: `blockRangeEnd - 1`. `request` is as `transactionDataRequests()`
+    /// returned it, except that a post-quantum history request may be passed back with a smaller `blockRangeEnd`.
+    /// Its receiver, start, request time and filters stay the same. The narrowed request covers the first part of the
+    /// listed range, `height` is then its end - 1, and the next request for the receiver starts after it.
     /// - Throws: `rustNotifyAddressChecked` with a redacted message, including when the wallet refuses the height.
     func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws
 

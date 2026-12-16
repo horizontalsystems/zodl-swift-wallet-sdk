@@ -127,7 +127,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
   block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
   `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`
-  returned, was checked through `as_of_height`, which must be `block_range_end - 1`. It returns false with
+  returned, was checked through `as_of_height`, which must be `block_range_end - 1`. A post-quantum
+  history request may be passed back with a smaller `block_range_end`, covering the first part of the
+  listed range, with the same address, `block_range_start`, `request_at` and filters: `as_of_height` is
+  then its end - 1, and the next request for the receiver starts after it. It returns false with
   the last error set, `Unclassified`, for any other height, an address that is not the request's lookup
   address, or a wallet that cannot be written.
 - `zcashlc_quote_quantum_safe_move(db_data, db_data_len, network_id, account_uuid_bytes, sources,

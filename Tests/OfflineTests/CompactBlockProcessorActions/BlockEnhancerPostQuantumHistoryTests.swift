@@ -82,9 +82,22 @@ private final class PostQuantumHistoryWallet: Sendable {
     func notify(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) {
         state.withLock { recorded in
             recorded.notified[request.address, default: []].append(height)
-            if let end = request.blockRangeEnd, height == BlockHeight(end) - 1 {
-                recorded.starts[request.address] = end
+            // Like the wallet, accept the listed request or one narrowed to its first part, and nothing else.
+            guard
+                let listedStart = recorded.starts[request.address],
+                request.isPostQuantum,
+                request.blockRangeStart == listedStart,
+                request.requestAt == requestAt,
+                request.txStatusFilter == .mined,
+                request.outputStatusFilter == .all,
+                let end = request.blockRangeEnd,
+                end > listedStart,
+                end <= self.request(address: request.address, start: listedStart).blockRangeEnd ?? end,
+                height == BlockHeight(end) - 1
+            else {
+                return
             }
+            recorded.starts[request.address] = end
         }
     }
 }
