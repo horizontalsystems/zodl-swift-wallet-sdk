@@ -317,20 +317,18 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
     func testStoppingTheSyncWhileAReplyStreamsStoresAndRecordsNothing() async throws {
         let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
         let rustBackend = rustBackend(for: wallet)
-        let (signal, signalContinuation) = AsyncStream.makeStream(of: Void.self)
+        let replyOpened = expectation(description: "The reply is open and has delivered its transaction.")
         let open = OSAllocatedUnfairLock<AsyncThrowingStream<RawTransaction, Error>.Continuation?>(initialState: nil)
         let service = service(for: wallet, supported: true) { continuation in
             continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
             // The reply stays open until the test finishes it, as a reply a stop interrupts does.
             open.withLock { $0 = continuation }
-            signalContinuation.yield()
+            replyOpened.fulfill()
         }
         let enhancer = makeEnhancer(rustBackend: rustBackend, service: service)
 
         let task = Task { try await enhancer.enhance(at: 0...1) { _ in } }
-        for await _ in signal {
-            break
-        }
+        await fulfillment(of: [replyOpened], timeout: 5)
         task.cancel()
 
         do {

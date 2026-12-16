@@ -323,10 +323,7 @@ final class BlockEnhancerImplTests: XCTestCase {
         let repository = TransactionRepositoryMock()
 
         rustBackend.transactionDataRequestsReturnValue = [.enhancement(rawID.bytes)]
-        // The generated mock throws its `ThrowableError` before it counts the call, so a closure counts the attempts.
-        let attempts = CallCounter()
         downloader.fetchTransactionTxIdModeClosure = { _, _ in
-            _ = attempts.next()
             throw CancellationError()
         }
         repository.findInLimitKindReturnValue = []
@@ -339,6 +336,6 @@ final class BlockEnhancerImplTests: XCTestCase {
             // Expected.
         }
 
-        XCTAssertEqual(attempts.next(), 2, "the fetch is attempted once, so the next count is 2")
+        XCTAssertEqual(downloader.fetchTransactionTxIdModeCallsCount, 1, "the fetch is attempted once")
     }
 }

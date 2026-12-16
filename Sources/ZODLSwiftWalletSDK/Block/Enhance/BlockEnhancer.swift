@@ -453,7 +453,7 @@ extension BlockEnhancerImpl {
     /// Fetches the server's reply to `request` over `[blockRangeStart, blockRangeEnd)`, bounded by
     /// `maxPostQuantumHistoryTransactions` (when more than one block is asked about), `maxTransactionBytes` and
     /// `postQuantumHistoryByteBudget(blocks:)`. Throws `CancellationError` when its task is cancelled before the reply's end,
-    /// however the stream ended.
+    /// even when the stream ended without an error.
     private func fetchPostQuantumHistory(
         _ request: TransactionsInvolvingAddress,
         blockRangeEnd: UInt32
