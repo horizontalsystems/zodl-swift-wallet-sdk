@@ -4,7 +4,8 @@
 //! librustzcash asks for a post-quantum receiver's history one window at a time, from the
 //! account's birthday on, through `TransactionsInvolvingAddress` requests. No post-quantum
 //! transparent output can exist before NU8, so [`complete_pre_upgrade_history`] records every
-//! window before NU8 as checked without asking a server. A window a server answers is stored with
+//! window before NU8 as checked without asking a server (through the chain tip while the tip is
+//! before NU8, and through the block before NU8 from NU8 on). A window a server answers is stored with
 //! [`store_history`], in the order librustzcash requires, and then recorded as checked through
 //! the request [`address_request`] rebuilds from the fields the caller was given.
 
@@ -76,7 +77,8 @@ pub(crate) fn empty_through(range_start: BlockHeight, nu8: Nu8Height) -> Option<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PreUpgradeHistory {
     /// Every post-quantum history request that started before NU8, if there was any, was recorded
-    /// as checked through the block before NU8.
+    /// as checked through the block before NU8, or through the chain tip while the tip is before
+    /// NU8. The wallet's next request then starts after that height.
     Completed,
     /// NU8's height on the network is unknown ([`Nu8Height::Unknown`]), so nothing was recorded.
     /// No server may be asked for the history either: it could not be recorded as checked.
@@ -104,7 +106,10 @@ pub(crate) enum CompletionError<DbE> {
 ///
 /// The wallet accepts a notification only for the last height of the request it names, so each
 /// request is rebuilt to end right after the block before NU8: the same receiver, start, request
-/// time and filters. The request time does not matter here, as no server is asked.
+/// time and filters. The request time does not matter here, as no server is asked. While the
+/// chain tip is before NU8 the wallet records the history through the tip instead, so the next
+/// request starts after the tip; from NU8 on it records through the block before NU8, and the
+/// next request starts at NU8.
 pub(crate) fn complete_pre_upgrade_history<W>(
     db: &mut W,
     nu8: Nu8Height,

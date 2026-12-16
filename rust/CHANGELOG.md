@@ -44,7 +44,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the policy's `untrusted` confirmations (10 under the default policy), which a payment needs before it
   spends a transparent coin, also under a policy that allows zero-confirmation shielding; before
   that, and for a coin without that key, it is pending spendability. A post-quantum coin worth no more than the
-  ZIP 317 marginal fee (5,000 zatoshis today) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
+  ZIP 317 marginal fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
   balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
   post-quantum coins.
 - `zcashlc_get_total_transparent_balance_for_account` and
@@ -102,7 +102,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `zcashlc_complete_pre_upgrade_pq_history(db_data, db_data_len, network_id)` records the history of the
   wallet's post-quantum receivers before NU8 as checked, with no server call: every post-quantum
-  `TransactionsInvolvingAddress` request that starts before NU8 then starts at NU8. It returns
+  `TransactionsInvolvingAddress` request that starts before NU8 is recorded through the chain tip while the
+  tip is before NU8, so the next request starts after the tip, and through the block before NU8 from NU8 on, so
+  the next request starts at NU8. It returns
   `PQ_HISTORY_PRE_UPGRADE_COMPLETED` (0), `PQ_HISTORY_NU8_HEIGHT_UNKNOWN` (1) on a custom network registered
   without an NU8 height, where it records nothing and the caller must skip every post-quantum request, or
   `PQ_HISTORY_PRE_UPGRADE_FAILED` (-1) with the last error set.
@@ -141,10 +143,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   would be left behind. The transaction is version 7, the fee is deducted from what the receiver is
   paid, and change returns as one internal Ironwood note. The account's receivers must be set up first,
   as `zcashlc_provision_pq_receivers` describes. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
-  `PqTransferNoIronwoodReceiver` (31), `PqPaymentBelowDustThreshold` (32),
-  `PqTransferInsufficientSource` (33), `PqTransferExactLegacyUnsupported` (34),
-  `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is not active at the next block),
-  and with `InsufficientFunds` and `ScanRequired` as `zcashlc_propose_transfer` does. An unknown
+  `PqTransferNoIronwoodReceiver` (31), `PqTransferInsufficientSource` (33),
+  `PqTransferExactLegacyUnsupported` (34), `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is
+  not active at the next block), and with `ScanRequired` as `zcashlc_propose_transfer` does. Only the proposal
+  fails with `PqPaymentBelowDustThreshold` (32) and `InsufficientFunds`: the quote is returned even when the
+  move would pay only the fee or a dust payment. An unknown
   source kind, or an exact value above the maximum amount of money, fails with no kind.
 - `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
   unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
@@ -1438,6 +1441,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
     `zcashlc_derive_address_from_ufvk`, `zcashlc_derive_address_from_uivk` and
     `zcashlc_derive_private_use_metadata_key`.
+  - A Revision 0 unified address whose items are only transparent ones and unknown ones is refused
+    (librustzcash `ParseError::OnlyTransparent`).
   - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
     carries typecode `0x04`, are accepted by `zcashlc_is_valid_unified_full_viewing_key`,
     `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,

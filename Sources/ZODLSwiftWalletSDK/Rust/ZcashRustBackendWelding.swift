@@ -516,7 +516,8 @@ protocol ZcashRustBackendWelding {
     ///
     /// The wallet asks for a post-quantum receiver's history from the account's birthday on, but no post-quantum
     /// transparent output can exist before NU8. Every post-quantum history request that starts before NU8 is recorded
-    /// as checked through the block before NU8, in one step, whatever its `requestAt`; afterwards it starts at NU8.
+    /// as checked in one step, whatever its `requestAt`. Before the chain tip reaches NU8 that is through the tip, and the
+    /// next request starts after it; from NU8 on it is through the block before NU8, and the next request starts at NU8.
     /// - Returns: `.completed`, or `.upgradeHeightUnknown` when NU8's height on the network is unknown, as on a custom
     ///   network registered without one. Then nothing is recorded, and no post-quantum history request may be
     ///   answered.

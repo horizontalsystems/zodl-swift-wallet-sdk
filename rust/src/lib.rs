@@ -907,8 +907,6 @@ const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
 ///   0 is not stored, as for an account whose receivers are not set up yet;
 /// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
 ///   Ironwood receiver to return it to;
-/// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
-///   smallest amount a post-quantum output may carry;
 /// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
 ///   value, or, for a source that takes everything, holds notes that are not spendable yet;
 /// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
@@ -916,10 +914,12 @@ const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
 /// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
 ///   funds behind;
 /// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
-/// - [`ErrorKind::InsufficientFunds`] when the selected value does not cover the fee and a positive
-///   payment, with its amounts;
-/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs.
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs;
 /// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// The quote does not fail with [`ErrorKind::PqPaymentBelowDustThreshold`] or
+/// [`ErrorKind::InsufficientFunds`]: only the proposal does, when what the move pays after the fee
+/// is below the smallest amount a post-quantum output may carry or does not cover it.
 ///
 /// # Safety
 ///
@@ -4843,8 +4843,9 @@ pub const PQ_HISTORY_PRE_UPGRADE_FAILED: i32 = -1;
 /// before NU8, this records the receiver's history as checked through the block before NU8, in one
 /// step: the request rebuilt to end right after that block (same receiver, start, request time and
 /// filters) is passed to `notify_address_checked` with that block's height. The request time is
-/// ignored, as no server is asked. Afterwards the wallet's next request for such a receiver starts
-/// at NU8. Requests that start at or after NU8, and every legacy request, are left alone.
+/// ignored, as no server is asked. Before the chain tip reaches NU8 the wallet records the history
+/// through the tip, and the next request for such a receiver starts after it; from NU8 on it records
+/// through the block before NU8, and the next request starts at NU8. Requests that start at or after NU8, and every legacy request, are left alone.
 ///
 /// Returns:
 /// - [`PQ_HISTORY_PRE_UPGRADE_COMPLETED`] when every such request is recorded, or there is none;
@@ -4901,7 +4902,8 @@ pub unsafe extern "C" fn zcashlc_complete_pre_upgrade_pq_history(
 /// Returns `true` on success. Returns `false`, with the last error set, when the fields are not
 /// those of a request (an address that is not a lookup address, an end or a request time out of
 /// range), or when the wallet refuses the notification, as it does for an `as_of_height` other
-/// than the last height of the request's range, or fails to record it.
+/// than the last height of a request that has an end (a request without one, `block_range_end` of
+/// `-1`, is not checked), or fails to record it.
 ///
 /// # Safety
 ///

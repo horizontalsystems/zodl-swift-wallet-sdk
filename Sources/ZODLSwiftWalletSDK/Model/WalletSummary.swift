@@ -62,7 +62,7 @@ public struct AccountBalance: Equatable {
     /// post-quantum transparent addresses, and not through a server reached directly over Tor yet (through an OHTTP
     /// gateway it does, the server then seeing each receiver's lookup address); coins it has not found are not in the value.
     /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317 marginal
-    /// fee (5,000 zatoshis today) is in neither this balance nor `unshielded`. A Quantum Safe
+    /// fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
     /// the moved value never leaves the account's total. It is read right after the other balances, under
@@ -72,7 +72,7 @@ public struct AccountBalance: Equatable {
     public let quantumSafeBalance: PoolBalance
     /// The account's transparent balance. It leaves out every post-quantum transparent coin:
     /// `quantumSafeBalance` reports them, except a coin worth no more than the ZIP 317 marginal fee
-    /// (5,000 zatoshis today), which neither reports.
+    /// (1,000 zatoshis), which neither reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.

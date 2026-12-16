@@ -25,7 +25,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
   (`ZRUST0206`, a reply with a transaction that cannot be parsed),
   `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply with more bytes of
-  transactions than the blocks it asks about can hold, 2,000,000 bytes a block) and
+  transactions than the blocks it asks about can hold, 2,000,000 bytes a block, each transaction counting as at
+  least 20 bytes, so too many tiny or empty transactions raise it too) and
   `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`, a reply with a transaction
   longer than the largest block, 2,000,000 bytes). None of the reply is stored after any of the last four.
 - `DerivationTool.isPostQuantumTransparentAddress(_:)` (SPI group `QuantumSafe`) takes the `Recipient`
@@ -101,8 +102,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs
     before it spends a transparent coin; this holds for a coin a Quantum Safe move paid too) and in
     `valuePendingSpendability` before that, even under a policy that allows zero-confirmation shielding.
-    A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
-    zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
+    A post-quantum coin worth no more than the ZIP 317 marginal fee (1,000
+    zatoshis, as post-quantum coins exist only from NU8) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
     only from a light wallet server that supports post-quantum transparent addresses, and not through a
     server reached directly over Tor yet; coins it has not found are not in the value. Shielding never spends it, and it is not
     part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
@@ -152,7 +153,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     would charge for the same sources and amounts, as its coin selection would choose them; the fee can
     differ between amounts from the same source. It has Closure and Combine variants.
   - `proposeQuantumSafeMove(accountUUID:sources:)` and `quantumSafeMoveFee(accountUUID:sources:)` throw,
-    for the refusals of a move: `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) while the
+    for the refusals of a move (`quantumSafeMoveFee` throws only the ones its coin selection can reach; it never
+    throws `rustQuantumSafeMovePaymentBelowDustThreshold` or `rustProposalInsufficientFunds`, and answers for a
+    move that would pay only the fee or a dust payment): `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) while the
     account's post-quantum receiver is not set up, `rustQuantumSafeMoveNoIronwoodReceiver`
     (`ZRUST0195`) when change has no Ironwood receiver to return to,
     `rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below that
@@ -162,8 +165,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     can only move in full, `rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`) when the move would leave
     transparent funds behind that are worth moving, `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`)
     when NU8 is not active at the next block, and `rustQuantumSafeMove(_:)` (`ZRUST0201`), with a redacted
-    message, for any other failure. A wallet that must scan further or lacks the funds throws
-    `rustProposalScanRequired` or `rustProposalInsufficientFunds`, as any proposal does. Sources that name
+    message, for any other failure. A wallet that must scan further throws `rustProposalScanRequired`, and
+    `proposeQuantumSafeMove` throws `rustProposalInsufficientFunds` when the selection cannot cover the fee,
+    as any proposal does. Sources that name
     one shielded pool twice throw `quantumSafeMoveDuplicateSource` (`ZQSAFE0003`), and an exact amount below
     zero `quantumSafeMoveInvalidAmount` (`ZQSAFE0004`), before the wallet is read.
   - librustzcash sets up each seed-derived account's post-quantum receiver itself, as ZIP 333 specifies, with its
@@ -428,6 +432,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
     carries typecode `0x04`, are accepted.
   - The transparent dust check counts serialized sizes.
+  - A Revision 0 unified address whose items are only transparent ones and unknown ones is refused
+    (librustzcash `ParseError::OnlyTransparent`).
   - Transaction history can show a transparent-pool output whose recipient is a unified address, a
     post-quantum output.
 - Mainnet activates NU8 at height 3,685,000, and Quantum Safe is offered on mainnet from then on.

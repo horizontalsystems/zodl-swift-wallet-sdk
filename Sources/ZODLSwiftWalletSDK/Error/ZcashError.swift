@@ -1187,6 +1187,7 @@ public enum ZcashError: Equatable, Error {
     /// ZCBPEO0025
     case compactBlockProcessorServerBlockHeightOutOfRange
     /// The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold.
+    /// Each transaction counts as at least 20 bytes, so a reply with too many tiny or empty transactions raises it too.
     /// Only a broken or malicious server sends that. Nothing of the reply was stored.
     /// ZCBPEO0026
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge
