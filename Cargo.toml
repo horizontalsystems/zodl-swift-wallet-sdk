@@ -38,7 +38,9 @@ zcash_client_backend = { version = "0.25", features = [
   "transparent-inputs",
   "unstable",
 ] }
-zcash_client_sqlite = { version = "0.23", features = ["orchard", "transparent-inputs", "unstable", "serde"] }
+# `pq-transparent`: the wallet sets up each seed-derived account's post-quantum receiver (ZIP 333)
+# and registers its key itself, whenever it is opened with the seed and when it creates an account.
+zcash_client_sqlite = { version = "0.23", features = ["orchard", "pq-transparent", "transparent-inputs", "unstable", "serde"] }
 zcash_note_encryption = "0.5.1"
 zcash_primitives = "0.32"
 zcash_proofs = "0.32"

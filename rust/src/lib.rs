@@ -71,7 +71,7 @@ use zcash_client_sqlite::{
     chain::{BlockMeta, init::init_blockmeta_db},
     error::SqliteClientError,
     util::SystemClock,
-    wallet::init::{WalletMigrationError, WalletMigrator},
+    wallet::init::WalletMigrationError,
 };
 use zcash_primitives::{
     block::BlockHash,
@@ -612,8 +612,7 @@ pub unsafe extern "C" fn zcashlc_init_data_database(
             ))
         };
 
-        let migrator =
-            WalletMigrator::new().with_external_migrations(ext_schema::external_migrations());
+        let migrator = ext_schema::wallet_migrator();
         let migrator = match seed {
             Some(seed) => migrator.with_seed(seed),
             None => migrator,
@@ -756,26 +755,31 @@ pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
     unwrap_exc_or_null(res)
 }
 
-/// Sets up the account's post-quantum P2SH receivers from its seed, as specified in ZIP 333: derives
-/// each receiver the wallet lacks and stores it, so that the wallet can issue the account's
-/// post-quantum addresses, then registers the spending key of every receiver the account has, so
-/// that the wallet can spend the coins they receive. Call it before asking for the account's
-/// post-quantum address, and again whenever that call reports that the receivers are not set up. A
-/// second call stores only what is missing, and nothing when nothing is, and registers every key
-/// again, including those of receivers an earlier version stored without registering them.
+/// Sets up the account's post-quantum P2SH receiver from its seed, as specified in ZIP 333, for a
+/// wallet opened without the seed.
+///
+/// librustzcash sets up the receivers itself: whenever [`zcashlc_init_data_database`] is given the
+/// seed, for every account the seed derives, and when [`zcashlc_create_account`] creates an
+/// account. It stores the receiver each account requests, key index 0 under ZIP 333's window of
+/// one, so that the wallet can issue the account's post-quantum address, and registers the
+/// receiver's public key, so that the wallet can spend the coins it receives. This call asks it to
+/// do the same, once `seed` is known to be the account's, by opening the wallet with the seed
+/// through the same migrator as [`zcashlc_init_data_database`], and then checks that the account
+/// holds its receiver at key index 0 with its key. A second call changes nothing.
 ///
 /// `seed` must be the seed the account was derived from; it is checked against the account before
-/// anything is derived, and it never enters an error message or a log line.
+/// librustzcash is given it, and it never enters an error message or a log line.
 ///
 /// Returns `true` on success. Returns `false` on failure, with the error report's kind set to:
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
 /// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] for an account not derived from a seed (a
 ///   Ledger, Keystone or view-only account);
 /// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
-///   nothing was derived;
-/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
-/// - [`ErrorKind::Unclassified`] when the wallet cannot be read, or the receivers cannot be stored
-///   or their keys registered.
+///   nothing was set up;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash opened the wallet with the seed
+///   but the account still holds no receiver with a registered key at key index 0;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or librustzcash fails to set up
+///   the receivers, including when it cannot derive a key.
 ///
 /// The wallet database is never created by this call: a missing one is refused.
 ///
@@ -817,33 +821,9 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
         require_wallet_db(db_path, "provisioning post-quantum receivers")?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
-        let outcome =
-            quantum_safe::provision_pq_receivers(&mut db_data, &network, account_uuid, seed)
-                .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?;
-        match outcome.stored() {
-            quantum_safe::StoredReceivers::NothingMissing => {
-                debug!("provision_pq_receivers: the wallet lacks no post-quantum receiver");
-            }
-            quantum_safe::StoredReceivers::Stored(indices) => {
-                debug!(
-                    "provision_pq_receivers: stored post-quantum receivers at key indices {}..={}",
-                    indices.range().start().to_u32(),
-                    indices.range().end().to_u32()
-                );
-            }
-        }
-        match outcome.registered() {
-            quantum_safe::RegisteredKeys::NoReceivers => {
-                debug!("provision_pq_receivers: the account has no post-quantum receiver");
-            }
-            quantum_safe::RegisteredKeys::Registered(indices) => {
-                debug!(
-                    "provision_pq_receivers: registered post-quantum spending keys at key indices {}..={}",
-                    indices.range().start().to_u32(),
-                    indices.range().end().to_u32()
-                );
-            }
-        }
+        quantum_safe::provision_pq_receivers(&mut db_data, account_uuid, seed)
+            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?;
+        debug!("provision_pq_receivers: the account's post-quantum receiver is set up");
         Ok(true)
     });
     unwrap_exc_or(res, false)
@@ -851,9 +831,9 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 
 /// Returns the account's post-quantum P2SH address: a Unified Address whose only receiver is a
 /// post-quantum P2SH receiver, encoded for the network. When the wallet has issued none for the
-/// account, it issues one now, from the receivers `zcashlc_provision_pq_receivers` stored, and
-/// records it as issued at the wallet's chain tip. Once one is issued, every call returns that same
-/// address, whether or not it has been paid: this call never issues a second one. No seed is needed:
+/// account, it issues one now, from the account's stored receivers, and records it as issued at the
+/// wallet's chain tip. Once one is issued, every call returns that same address, whether or not it
+/// has been paid: this call never issues a second one. No seed is needed:
 /// the receivers are read from the wallet. The wallet finds payments to this address through the
 /// post-quantum history requests of [`zcashlc_transaction_data_requests`], once the caller answers
 /// them from a server that supports post-quantum transparent addresses.
@@ -862,8 +842,8 @@ pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
 /// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
 /// - [`ErrorKind::ScanRequired`] when the wallet knows no chain tip yet, as before its first scan;
 /// - [`ErrorKind::QuantumSafeReceiversNotProvisioned`] when the wallet has no stored receiver of the
-///   account left to issue, as before `zcashlc_provision_pq_receivers` has run: set them up, then
-///   call again;
+///   account left to issue, as for an account whose receivers are not set up yet: set them up (see
+///   `zcashlc_provision_pq_receivers`), then call again;
 /// - [`ErrorKind::QuantumSafeAddressWindowFull`] when every receiver of the account's issue window
 ///   is already used, so the wallet has none left to issue. This can happen only before the
 ///   account's address is issued;
@@ -917,13 +897,13 @@ const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
 
 /// Prices the move of the account's funds to its post-quantum receiver: the fee, in zatoshis, of the
 /// transaction `zcashlc_propose_quantum_safe_move` proposes for the same `sources`. The move pays
-/// the account's post-quantum receiver at external index 0, which `zcashlc_provision_pq_receivers`
-/// stores, and it deducts the fee from the payment. The quote is returned even when the selected
-/// value would pay only the fee. Nothing is written.
+/// the account's post-quantum receiver at external index 0, which librustzcash stores when it sets
+/// up the account's receivers, and it deducts the fee from the payment. The quote is returned even
+/// when the selected value would pay only the fee. Nothing is written.
 ///
 /// Returns `-1` on failure, with the error report's kind set to one of:
 /// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
-///   0 is not stored, as before `zcashlc_provision_pq_receivers` has run;
+///   0 is not stored, as for an account whose receivers are not set up yet;
 /// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
 ///   Ironwood receiver to return it to;
 /// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
@@ -982,15 +962,15 @@ pub unsafe extern "C" fn zcashlc_quote_quantum_safe_move(
 }
 
 /// Proposes the move of the account's funds to its post-quantum receiver: one version 7 transaction
-/// that pays the account's post-quantum receiver at external index 0, which
-/// `zcashlc_provision_pq_receivers` stores, from the pools `sources` chooses. The fee is deducted
+/// that pays the account's post-quantum receiver at external index 0, which librustzcash stores
+/// when it sets up the account's receivers, from the pools `sources` chooses. The fee is deducted
 /// from the payment, and change returns as one internal Ironwood note. The proposal is returned as
 /// `zcashlc_propose_transfer` returns one, and can be authorized and made ready for submission to
 /// the network with `zcashlc_create_proposed_transaction`. The wallet is not modified.
 ///
 /// Returns null on failure, with the error report's kind set to one of:
 /// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
-///   0 is not stored, as before `zcashlc_provision_pq_receivers` has run;
+///   0 is not stored, as for an account whose receivers are not set up yet;
 /// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
 ///   Ironwood receiver to return it to;
 /// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the

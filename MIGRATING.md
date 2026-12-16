@@ -92,11 +92,11 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
     seed (Ledger, Keystone, view-only), which has no post-quantum receivers to set up.
   - `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when the seed is not the one the
     account was derived from. Nothing is derived or stored: ask for the account's own seed and try again.
-  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses to derive the
-    account's post-quantum keys.
+  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when the account still has no receiver
+    with a registered key after librustzcash's setup.
   - `rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
-    read, the receivers cannot be stored or a key cannot be registered. In the last case the receivers stay
-    stored and calling it again is safe.
+    read or librustzcash fails to set up the receivers. A call that fails while librustzcash sets them up
+    stores none of them.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
   once it is issued, whether or not it has been paid. The sync finds payments to this address only from a light
   wallet server that supports post-quantum transparent addresses, and not over Tor yet; until then they do not
@@ -238,7 +238,7 @@ into transactions with the wallet's seed, which signs those inputs. The seedless
 `createProposedTransactions` throw the new `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`)
 for such a proposal before anything is stored; a proposal that spends none is created as before.
 
-Three things change:
+Two things change:
 
 - `Synchronizer` gains one requirement,
   `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`, with `seed: WalletSeed`, and the
@@ -251,8 +251,6 @@ Three things change:
   `Broadcaster` gains the same overload as `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`
   with a default that throws, so its conformers keep compiling.
 - An app that sends to a recipient, or fulfils a payment URI, passes the seed when it creates the transactions.
-- An account whose Quantum Safe receivers an earlier version provisioned has no registered spending keys, so its
-  Quantum Safe coins cannot be spent until `provisionQuantumSafeReceivers(accountUUID:seed:)` runs again for it.
 
 Before:
 
@@ -264,9 +262,6 @@ let results = try await synchronizer.createProposedTransactions(proposal: propos
 After:
 
 ```swift
-// Once for an account provisioned by an earlier version, so that its spending keys get registered.
-try await synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
-
 let proposal = try await synchronizer.proposeTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: nil)
 let results = try await synchronizer.createProposedTransactions(proposal: proposal, spendingKey: key, seed: seed)
 ```
@@ -280,7 +275,8 @@ let results = try await synchronizer.createProposedTransactions(proposal: propos
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) for it.
 - `quantumSafeAccountNotSeedDerived` (25), `quantumSafeSeedMismatch` (26) and
   `quantumSafeDerivationRefused` (27): `provisionQuantumSafeReceivers(accountUUID:seed:)` refused the
-  account, the seed or the derivation. It throws `rustProvisionQuantumSafeReceiversNotSeedAccount`
+  account or the seed, or the account still had no receiver with a registered key after librustzcash's
+  setup. It throws `rustProvisionQuantumSafeReceiversNotSeedAccount`
   (`ZRUST0183`), `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) and
   `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) for them.
 - `quantumSafeReceiversNotProvisioned` (28) and `quantumSafeAddressWindowFull` (29):

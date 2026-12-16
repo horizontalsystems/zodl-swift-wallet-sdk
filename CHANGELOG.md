@@ -110,7 +110,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     initializer, `init(isSeedAccount:isUpgradeActive:)`, for tests and app-side simulators.
   - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum transparent address, a unified
     address whose only receiver is post-quantum transparent. When the wallet has issued none for the account,
-    the call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)` stored. Once one
+    the call issues one from the receivers stored for the account. Once one
     is issued, every call returns that same address, whether or not it has been paid: the call never issues a
     second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
     on the blockchain. The sync finds payments to this address only from a light wallet server that supports
@@ -144,8 +144,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     would charge for the same sources and amounts, as its coin selection would choose them; the fee can
     differ between amounts from the same source. It has Closure and Combine variants.
   - `proposeQuantumSafeMove(accountUUID:sources:)` and `quantumSafeMoveFee(accountUUID:sources:)` throw,
-    for the refusals of a move: `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) before
-    `provisionQuantumSafeReceivers(accountUUID:seed:)` has run, `rustQuantumSafeMoveNoIronwoodReceiver`
+    for the refusals of a move: `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) while the
+    account's post-quantum receiver is not set up, `rustQuantumSafeMoveNoIronwoodReceiver`
     (`ZRUST0195`) when change has no Ironwood receiver to return to,
     `rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below that
     smallest amount, `rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`) when a shielded source cannot give
@@ -158,24 +158,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `rustProposalScanRequired` or `rustProposalInsufficientFunds`, as any proposal does. Sources that name
     one shielded pool twice throw `quantumSafeMoveDuplicateSource` (`ZQSAFE0003`), and an exact amount below
     zero `quantumSafeMoveInvalidAmount` (`ZQSAFE0004`), before the wallet is read.
-  - `provisionQuantumSafeReceivers(accountUUID:seed:)` derives the account's post-quantum receivers from its seed
-    (`seed: WalletSeed`), as ZIP 333 specifies, and stores those the wallet does not have yet, in one write;
-    `quantumSafeAddress(accountUUID:)` then reads them from the wallet. It then registers with the wallet the
-    spending key of every receiver the account has, so that the post-quantum coins those receivers receive can be
-    spent. Call it before the first `quantumSafeAddress(accountUUID:)`, and again whenever that call reports that the
-    account's receivers are not set up. Call it again, too, for an account whose receivers an earlier build set up:
-    that build stored the receivers without registering their keys, so their coins are not spendable until this
-    call runs. A repeated call stores only what is missing, and nothing when nothing is, and registers every key
-    again, which is harmless. The seed must be the one the account was derived from: it is checked against the
-    account before anything is derived, and it is never logged or put in an error. It throws `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for
+  - librustzcash sets up each seed-derived account's post-quantum receiver itself, as ZIP 333 specifies, with its
+    spending key registered, on every network: whenever `prepare(with:walletBirthday:name:keySource:)` opens the
+    wallet with the seed, for every account the seed derives, and when `prepare` creates the account.
+    `quantumSafeAddress(accountUUID:)` reads the receiver from the wallet, and the registered key makes the
+    post-quantum coins it receives spendable. An account of a wallet an earlier SDK version created has no receiver
+    until the wallet is prepared with the seed. `provisionQuantumSafeReceivers(accountUUID:seed:)`
+    (`seed: WalletSeed`) asks librustzcash to set up the account's receiver for a wallet prepared without the seed:
+    call it when `quantumSafeAddress(accountUUID:)` reports that the account's receivers are not set up. A wallet
+    prepared with its seed needs no call to it, and a repeated call changes nothing. The seed must be the one the
+    account was derived from: it is checked against the account before librustzcash is given it, and it is never
+    logged or put in an error. It throws `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for
     an account the wallet does not know, `rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an
     account not derived from a seed (Ledger, Keystone, view-only), `rustProvisionQuantumSafeReceiversSeedMismatch`
-    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) where librustzcash
-    refuses the derivation, and
-    `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), with a redacted message, when the wallet cannot be read,
-    the receivers cannot be stored or a key cannot be registered. A call that throws before the receivers are
-    stored stores nothing. A call that throws because a key cannot be registered leaves the receivers stored, and
-    calling it again is safe: it stores nothing more and registers the keys. It has Closure and Combine variants: the
+    (`ZRUST0184`) for another seed, `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when the
+    account still has no receiver with a registered key after librustzcash's setup, and
+    `rustProvisionQuantumSafeReceivers(_:)` (`ZRUST0186`), with a redacted message, when the wallet cannot be read
+    or librustzcash fails to set up the receivers. librustzcash sets them up in one database transaction, so a call
+    that fails while setting them up stores none of them. It has Closure and Combine variants: the
     Closure form is `completion: @escaping (Error?) -> Void`, and the Combine form returns
     `CompletablePublisher<Error>`, as `start(retry:)` does.
   - `ZcashTransaction.Overview.quantumSafeMoveValue` is the value that arrived at the account's post-quantum
@@ -302,9 +302,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `quantumSafeSeedRequired` (37), and an exhaustive `switch` over it, over `ZcashError` or over `ZcashErrorCode`
   stops compiling until the new case is handled. The seed is used for the call only and is never stored. A
   seed that is not the account's throws `ZcashError.rustCreateToAddress`. An app passes the seed when it creates
-  the transactions, and calls `provisionQuantumSafeReceivers(accountUUID:seed:)` again for an account an earlier
-  version provisioned, so that the wallet registers the keys that spend its Quantum Safe coins; until it does, those
-  coins are not spent. See [MIGRATING.md](MIGRATING.md).
+  the transactions. See [MIGRATING.md](MIGRATING.md).
 - A memo to a recipient that is paid only through a transparent output fails with
   `ZcashError.rustProposalTransparentMemo` where it failed with the call's own error case. For a
   payment URI it applies to a transparent, TEX or post-quantum-only unified address:

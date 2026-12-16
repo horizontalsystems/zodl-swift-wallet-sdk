@@ -104,21 +104,8 @@ pub(super) fn zip333_origin<P: Parameters>(
 
 /// The key of one post-quantum receiver the wallet holds for an account.
 pub(super) struct StoredReceiverKey {
-    index: PqKeyIndex,
     origin: PqKeyOrigin,
     public_key: PublicKey,
-}
-
-impl StoredReceiverKey {
-    /// The key index of the receiver.
-    pub(super) fn index(&self) -> PqKeyIndex {
-        self.index
-    }
-
-    /// The public key, to which the receiver commits.
-    pub(super) fn public_key(&self) -> &PublicKey {
-        &self.public_key
-    }
 }
 
 /// Why [`stored_receiver_keys`] could not derive the keys of an account's receivers.
@@ -177,11 +164,7 @@ where
         let public_key = signer
             .public_key(&origin)
             .map_err(StoredKeysError::Derivation)?;
-        keys.push(StoredReceiverKey {
-            index,
-            origin,
-            public_key,
-        });
+        keys.push(StoredReceiverKey { origin, public_key });
         next = index.to_u32().checked_add(1).and_then(PqKeyIndex::from_u32);
     }
     Ok(keys)
@@ -302,7 +285,7 @@ impl<DbE: fmt::Debug + fmt::Display> std::error::Error for PqSignerError<DbE> {}
 /// fingerprint before anything is derived, and a seed that does not match, or is not a ZIP 32 seed
 /// at all, is refused as [`PqSignerError::SeedMismatch`]. Each key is derived at the account's
 /// ZIP 32 index on `params`' network, in the external scope, with the Bonsai scheme in the regular
-/// key mode, as [`super::provision_pq_receivers`] derives the receivers.
+/// key mode, as librustzcash derives the receivers it sets up.
 pub(crate) fn pq_signer<DbT, P>(
     db: &DbT,
     params: &P,

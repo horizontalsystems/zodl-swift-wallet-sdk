@@ -366,12 +366,13 @@ public protocol Synchronizer: AnyObject {
     /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
     ///
     /// The address is a unified address whose only receiver is post-quantum transparent. When the wallet has issued
-    /// none for the account, this call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)`
-    /// stored and records it as issued. Once one is issued, every call returns that same address, whether or not it has
-    /// been paid: this call never issues a second one. It needs no seed, because it reads the receivers from the wallet
-    /// and cannot derive them. Like any transparent address, its balance and the payments to it are public on the
-    /// blockchain. The sync finds payments to this address only from a light wallet server that supports post-quantum
-    /// transparent addresses, and not over Tor yet; until then they do not appear in balances or history.
+    /// none for the account, this call issues one from the account's stored receivers, which librustzcash sets up (see
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)`), and records it as issued. Once one is issued, every call
+    /// returns that same address, whether or not it has been paid: this call never issues a second one. It needs no
+    /// seed, because it reads the receivers from the wallet and cannot derive them. Like any transparent address, its
+    /// balance and the payments to it are public on the blockchain. The sync finds payments to this address only from a
+    /// light wallet server that supports post-quantum transparent addresses, and not over Tor yet; until then they do
+    /// not appear in balances or history.
     ///
     /// Throws:
     /// - `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
@@ -444,36 +445,38 @@ public protocol Synchronizer: AnyObject {
         sources: Set<QuantumSafeMoveSource>
     ) async throws -> Zatoshi
 
-    /// Derives the account's post-quantum receivers from its seed, as ZIP 333 specifies, and stores in the wallet those it
-    /// does not have yet, then registers with the wallet the spending key of every receiver the account has.
+    /// Sets up the account's post-quantum receiver from its seed, as ZIP 333 specifies, and registers its spending key with
+    /// the wallet, for a wallet prepared without the seed.
     ///
     /// Only the holder of the seed can derive these receivers: none can be derived from public data, so the wallet cannot
-    /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. The registered keys are what make
-    /// the post-quantum coins those receivers receive spendable. Call this before the first
-    /// `quantumSafeAddress(accountUUID:)`, and again whenever that call throws
-    /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Call it again, too, for an account whose
-    /// receivers an earlier SDK version set up: that version stored the receivers without registering their keys. Calling
-    /// it again is harmless: it stores only the receivers the wallet does not have yet, and nothing when it has them all,
-    /// and registers every key again.
+    /// make them without it. librustzcash sets up an account's receiver itself, with its key registered, on every network:
+    /// whenever `prepare(with:walletBirthday:name:keySource:)` opens the wallet with the seed, for every account the seed
+    /// derives, and when `prepare` creates the account. A wallet prepared with its seed needs no call to this. An account of
+    /// a wallet an earlier SDK version created has no receiver until the wallet is prepared with the seed or this call runs,
+    /// so call it when `quantumSafeAddress(accountUUID:)` throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned`
+    /// (`ZRUST0189`): it asks librustzcash to set the receiver up with the seed. `quantumSafeAddress(accountUUID:)` reads
+    /// the receiver afterwards, and the registered key is what makes the post-quantum coins it receives spendable. Calling
+    /// it again is harmless: once the account holds its receiver, a call changes nothing.
     ///
-    /// The seed must be the one the account was derived from: it is checked against the account before anything is derived,
-    /// and nothing is stored when it does not match. It is used for the derivation only, and it is never logged or put in
-    /// an error.
+    /// The seed must be the one the account was derived from: it is checked against the account before librustzcash is
+    /// given it, and nothing is set up when it does not match. It is never logged or put in an error.
     ///
     /// Throws:
     /// - `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for an account the wallet does not know;
     /// - `ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an account not derived from a seed
     ///   (a Ledger, Keystone or view-only account);
     /// - `ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when `seed` is not the account's seed;
-    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses the derivation;
+    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when the account still has no
+    ///   receiver with a registered key after librustzcash's setup;
     /// - `ZcashError.rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
-    ///   read, the receivers cannot be stored or a key cannot be registered.
+    ///   read or librustzcash fails to set up the receivers, including when it cannot derive a key.
     ///
-    /// A call that throws before the receivers are stored stores nothing. A call that throws because a key cannot be
-    /// registered leaves the receivers stored; calling it again is safe, and registers the keys.
+    /// librustzcash sets up the receivers in one database transaction, so a call that fails while setting them up stores
+    /// none of them.
     ///
     /// - Parameter accountUUID: the account to set up.
-    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receivers and is not kept.
+    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receiver and is
+    ///   not kept.
     @_spi(QuantumSafe)
     func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
@@ -492,8 +495,8 @@ public protocol Synchronizer: AnyObject {
     /// is the total spent less `networkFee` and the change. The moved amount, and the address's balance and
     /// later payments, are public on the blockchain.
     ///
-    /// Throws `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) before
-    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` has run,
+    /// Throws `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) while the account's post-quantum receiver is
+    /// not set up (see `provisionQuantumSafeReceivers(accountUUID:seed:)`),
     /// `ZcashError.rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`) when change has no Ironwood receiver to return
     /// to, `ZcashError.rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below the
     /// smallest a post-quantum output may carry, `ZcashError.rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`) when a
@@ -648,8 +651,8 @@ public protocol Synchronizer: AnyObject {
     /// used for this call only and is never stored, logged or put in an error. A proposal that spends no Quantum Safe funds is
     /// created as without a seed.
     ///
-    /// The account's receivers must have been provisioned with `provisionQuantumSafeReceivers(accountUUID:seed:)`,
-    /// again for an account an earlier SDK version provisioned, so that the wallet holds the keys that spend them.
+    /// The wallet must hold the keys that spend the account's Quantum Safe funds, which librustzcash registers when it sets
+    /// up the account's receiver: see `provisionQuantumSafeReceivers(accountUUID:seed:)`.
     ///
     /// - Parameter proposal: the proposal for which to create transactions.
     /// - Parameter spendingKey: the `UnifiedSpendingKey` associated with the account for which the proposal was created.

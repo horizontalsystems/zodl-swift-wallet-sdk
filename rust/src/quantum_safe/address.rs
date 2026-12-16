@@ -1,5 +1,5 @@
-//! The account's post-quantum P2SH address, which the wallet issues from the receivers that
-//! [`super::provision_pq_receivers`] stored.
+//! The account's post-quantum P2SH address, which the wallet issues from the receivers librustzcash
+//! stored when it set up the account (see [`super::provision_pq_receivers`]).
 //!
 //! The wallet cannot derive a post-quantum receiver on its own, so it issues an address only from a
 //! receiver stored before. The address returned is the one the wallet last issued for the account;
@@ -129,7 +129,8 @@ impl<DbE: fmt::Debug + fmt::Display> std::error::Error for QuantumSafeAddressErr
 ///
 /// Issuing records the address as issued at the wallet's chain tip. Once one is issued, every
 /// call returns that same address: nothing here issues another. The wallet issues an address only
-/// from a receiver [`super::provision_pq_receivers`] stored, so before that the call is refused as
+/// from a stored receiver, so before librustzcash sets up the account's receivers (see
+/// [`super::provision_pq_receivers`]) the call is refused as
 /// [`QuantumSafeAddressError::NotProvisioned`]. A wallet that knows no chain tip, as before its
 /// first scan, is refused as [`QuantumSafeAddressError::ChainTipUnknown`], and one whose issue
 /// window has every receiver already used as [`QuantumSafeAddressError::WindowFull`]. The wallet

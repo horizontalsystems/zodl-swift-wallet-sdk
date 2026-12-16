@@ -152,7 +152,7 @@ fn wallet(funds: Funds) -> TestWallet {
 
     let account = account(&st);
     let seed = account_seed(&st);
-    provision_pq_receivers(st.wallet_mut(), &nu8_network(), account, seed).unwrap();
+    provision_pq_receivers(st.wallet_mut().db_mut(), account, seed).unwrap();
     if funds.pq_coin == Holding::Held {
         store_pq_coin(&mut st, first);
     }

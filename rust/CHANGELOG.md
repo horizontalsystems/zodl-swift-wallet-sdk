@@ -130,8 +130,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `transparent`, which takes every legacy transparent output. A maximum source takes the notes that
   are spendable now. Legacy transparent funds cannot be moved in an exact amount, and fail if any
   would be left behind. The transaction is version 7, the fee is deducted from what the receiver is
-  paid, and change returns as one internal Ironwood note. The receivers must be set up first with
-  `zcashlc_provision_pq_receivers`. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
+  paid, and change returns as one internal Ironwood note. The account's receivers must be set up first,
+  as `zcashlc_provision_pq_receivers` describes. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
   `PqTransferNoIronwoodReceiver` (31), `PqPaymentBelowDustThreshold` (32),
   `PqTransferInsufficientSource` (33), `PqTransferExactLegacyUnsupported` (34),
   `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is not active at the next block),
@@ -155,34 +155,35 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.
-- `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)`
-  derives an account's post-quantum P2SH receivers from its seed, as ZIP 333 specifies, and stores in the
-  wallet those it lacks, in one write. It then registers with the wallet the spending key of every receiver
-  the account has, so that the coins they receive can be spent. A second call stores only what is missing,
-  and nothing when nothing is, and registers every key again, including those of receivers stored before
-  keys were registered: call it again for an account provisioned by an earlier build. It returns `true` on
-  success, and `false` with the last error set otherwise. A failure before the receivers are stored stores
-  nothing; a failure to register a key leaves the receivers stored, and the next call registers it.
-  The seed is checked against the account's seed fingerprint before anything is derived. It is never
-  logged and never appears in an error message. It never creates a wallet database. Its error report
-  carries kind `AccountNotFound` for an unknown account, and the new `ErrorKind` values
-  `25` (`QuantumSafeAccountNotSeedDerived`) for an account not derived from a seed,
-  `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including one of an invalid
-  length, and `27` (`QuantumSafeDerivationRefused`) when librustzcash refuses the derivation. Any other failure, such as a wallet that cannot be read,
-  receivers that cannot be stored or keys that cannot be registered, is `Unclassified` with a redacted
-  message.
+- librustzcash sets up each seed-derived account's post-quantum P2SH receiver, as ZIP 333 specifies, on every
+  network: whenever `zcashlc_init_data_database` is given the seed, for every account the seed derives, and
+  when `zcashlc_create_account` creates an account. It stores the receiver the account requests, key index 0,
+  and registers its public key, so that the coins it receives can be spent, in one database transaction.
+  `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)` asks it
+  to do the same for an account of a wallet opened without the seed: it checks the seed against the account's
+  seed fingerprint, opens the wallet with the seed through the migrator `zcashlc_init_data_database` uses, and
+  then checks that the account holds its receiver at key index 0 with a registered key. A second call changes
+  nothing. It returns `true` on success, and `false` with the last error set otherwise; a failure while
+  librustzcash sets up the receivers stores none of them. The seed is never logged and never appears in an
+  error message. It never creates a wallet database. Its error report carries kind `AccountNotFound` for an
+  unknown account, and the new `ErrorKind` values `25` (`QuantumSafeAccountNotSeedDerived`) for an account
+  not derived from a seed, `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including
+  one of an invalid length, and `27` (`QuantumSafeDerivationRefused`) when the account still has no receiver
+  with a registered key after librustzcash's setup. Any other failure, such as a wallet that cannot be read or
+  a setup that librustzcash cannot complete, including a key it cannot derive, is `Unclassified` with a
+  redacted message.
 - `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
-  for the network. When the wallet has issued none for the account, the call issues one from the receivers
-  `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address, whether
+  for the network. When the wallet has issued none for the account, the call issues one from the account's
+  stored receivers. Once one is issued, every call returns that same address, whether
   or not it has been paid: the call never issues a second one. It needs no seed. The wallet finds payments to
   this address through the post-quantum history requests of `zcashlc_transaction_data_requests`, once the
   caller answers them. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
   and then issues nothing. It never creates a wallet database. Its
   error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
   no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the
-  wallet has no stored receiver of the account left to issue, as before `zcashlc_provision_pq_receivers`
-  has run, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
+  wallet has no stored receiver of the account left to issue, as for an account whose receivers are not
+  set up yet, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
   already used, so the wallet has none left to issue, which can happen only before the account's address is
   issued. Any other failure, such as a wallet that cannot be read or written, is `Unclassified` with a
   redacted message.
