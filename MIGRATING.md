@@ -32,7 +32,7 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain twenty-seven cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-three cases, listed in the next section,
 and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
@@ -272,7 +272,7 @@ let results = try await synchronizer.createProposedTransactions(proposal: propos
 
 ## `RustErrorKind` gained cases — `gapLimitReached` and the post-quantum receiver and address refusals
 
-`RustErrorKind`, the type of `RedactedRustError.kind`, has fourteen new cases:
+`RustErrorKind`, the type of `RedactedRustError.kind`, has fifteen new cases:
 
 - `gapLimitReached` (24): the account has reached its gap limit of single-use transparent addresses.
   `getSingleUseTransparentAddress(accountUUID:)` throws
@@ -294,14 +294,18 @@ let results = try await synchronizer.createProposedTransactions(proposal: propos
 - `quantumSafeSeedRequired` (37): the transaction spends Quantum Safe funds and the call passed no seed. The
   seedless `createProposedTransactions` overloads throw `rustCreateToAddressQuantumSafeSeedRequired`
   (`ZRUST0202`) for it.
+- `pqHistoryTransactionInvalid` (38): a transaction of a light wallet server's reply to a post-quantum history
+  request cannot be parsed, or is longer than the largest block. The sync logs
+  `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`) for it and throws nothing.
 
 The SDK does not hand any of them out in a `RedactedRustError` today. An exhaustive `switch` over
 `RustErrorKind` stops compiling until the new cases are handled. Treat `gapLimitReached` as "wait for
 earlier deposits to confirm, then try again", `quantumSafeReceiversNotProvisioned` as "set up the account's
 post-quantum receivers first",
 `quantumSafeAddressWindowFull` as "no post-quantum address to show", `quantumSafeSeedMismatch` as "ask for
-the account's own seed and try again", and the other two as "this account cannot have post-quantum receivers
-here", not as a bad request.
+the account's own seed and try again", `quantumSafeAccountNotSeedDerived` and `quantumSafeDerivationRefused` as
+"this account cannot have post-quantum receivers here", not as a bad request, and `pqHistoryTransactionInvalid`
+as a fault of the server's reply, not of the app's request.
 
 ```swift
 // Before: exhaustive over the cases the last release had.
