@@ -10,8 +10,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
   for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. It asks
-  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0), and only
-  without Tor for now: over Tor the SDK cannot read that support yet. With any other server, or on a custom
+  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Over Tor,
+  post-quantum history is not fetched yet, because librustzcash's protocol definitions do not carry the
+  server's post-quantum flag. With a server that does not advertise that support, over Tor, or on a custom
   network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
   asking about a transparent address does. The sync logs and does not throw the six new errors of this

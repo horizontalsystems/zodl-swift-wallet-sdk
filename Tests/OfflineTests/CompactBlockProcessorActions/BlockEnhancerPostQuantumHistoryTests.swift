@@ -93,7 +93,11 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
     private let first = "utest1firstlookupaddress"
     private let second = "utest1secondlookupaddress"
 
-    private func makeEnhancer(rustBackend: ZcashRustBackendWeldingMock, service: LightWalletServiceMock) -> BlockEnhancerImpl {
+    private func makeEnhancer(
+        rustBackend: ZcashRustBackendWeldingMock,
+        service: LightWalletServiceMock,
+        torEnabled: Bool = false
+    ) -> BlockEnhancerImpl {
         BlockEnhancerImpl(
             blockDownloaderService: BlockDownloaderServiceMock(),
             rustBackend: rustBackend,
@@ -101,7 +105,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
             metrics: SDKMetricsImpl(),
             service: service,
             logger: OSLogger(logLevel: .debug),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: torEnabled, exchangeRateEnabled: false)
         )
     }
 
@@ -203,6 +207,27 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
         XCTAssertEqual(service.getInfoModeCallsCount, 1)
+        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// Over Tor, the server's info reaches the SDK through librustzcash's copy of the lightwalletd protocol, which has no
+    /// post-quantum flag, so even a v0.7.0 server that supports post-quantum history reads as unsupported. No post-quantum
+    /// history is asked for and nothing is recorded, although the history before NU8 is still completed locally.
+    func testOverTorASupportingServerReadsAsUnsupportedAndNothingIsAsked() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+        // A v0.7.0 server's info as the Tor connection decodes it: the flag is unset, whatever the server sent.
+        var torInfo = LightdInfo()
+        torInfo.lightwalletProtocolVersion = "v0.7.0"
+        service.getInfoModeReturnValue = torInfo
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        XCTAssertTrue(rustBackend.completePreUpgradePostQuantumHistoryCalled)
+        XCTAssertEqual(service.getInfoModeReceivedMode, ServiceMode.defaultTor)
         XCTAssertFalse(service.getTaddressTransactionsModeCalled)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
