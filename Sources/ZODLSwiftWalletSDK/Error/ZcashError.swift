@@ -913,8 +913,8 @@ public enum ZcashError: Equatable, Error {
     /// - `rustError` is the redacted message of the failure from the rust layer.
     /// ZRUST0205
     case rustStorePostQuantumHistory(_ rustError: String)
-    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, or is longer than the
-    /// largest block, so the reply is malformed. Nothing of the reply was stored.
+    /// A transaction in the server's reply to a post-quantum history request is malformed.
+    /// It cannot be parsed, or it is longer than the largest block. Nothing of the reply was stored.
     /// Raised by ZcashRustBackend.storePostQuantumHistory.
     /// ZRUST0206
     case rustPostQuantumHistoryTransactionInvalid
@@ -1178,12 +1178,12 @@ public enum ZcashError: Equatable, Error {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     /// ZCBPEO0025
     case compactBlockProcessorServerBlockHeightOutOfRange
-    /// The server's reply to a post-quantum history request holds more transactions, or more bytes of them, than one
-    /// request can. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request is larger than one request can hold.
+    /// It has too many transactions, or too many bytes of them. Only a broken or malicious server sends that. Nothing of the reply was stored.
     /// ZCBPEO0026
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge
-    /// The server's reply to a post-quantum history request holds a transaction longer than the largest block, which no
-    /// valid transaction is. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request holds a transaction that is too large.
+    /// It is longer than the largest block, which no valid transaction is. Only a broken or malicious server sends that. Nothing of the reply was stored.
     /// ZCBPEO0027
     case compactBlockProcessorPostQuantumHistoryTransactionTooLarge
     /// The synchronizer is unprepared.
@@ -1634,7 +1634,7 @@ public enum ZcashError: Equatable, Error {
         case .rustCompletePreUpgradePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory"
         case .rustNotifyAddressChecked: return "Error from rust layer when calling ZcashRustBackend.notifyAddressChecked"
         case .rustStorePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory"
-        case .rustPostQuantumHistoryTransactionInvalid: return "A transaction of the server's reply to a post-quantum history request cannot be parsed, or is longer than the"
+        case .rustPostQuantumHistoryTransactionInvalid: return "A transaction in the server's reply to a post-quantum history request is malformed."
         case .accountDAOGetAll: return "SQLite query failed when fetching all accounts from the database."
         case .accountDAOGetAllCantDecode: return "Fetched accounts from SQLite but can't decode them."
         case .accountDAOFindBy: return "SQLite query failed when seaching for accounts in the database."
@@ -1718,8 +1718,8 @@ public enum ZcashError: Equatable, Error {
         case .compactBlockProcessorPutIronwoodSubtreeRoots: return "Put Ironwood subtree roots to the DB failed."
         case .compactBlockProcessorServerMissingIronwoodSupport: return "The chain is past the Ironwood (NU6.3) activation but the connected server does not serve Ironwood data, which the wallet needs in order to detect its shielded transactions by scanning."
         case .compactBlockProcessorServerBlockHeightOutOfRange: return "The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that."
-        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return "The server's reply to a post-quantum history request holds more transactions, or more bytes of them, than one"
-        case .compactBlockProcessorPostQuantumHistoryTransactionTooLarge: return "The server's reply to a post-quantum history request holds a transaction longer than the largest block, which no"
+        case .compactBlockProcessorPostQuantumHistoryReplyTooLarge: return "The server's reply to a post-quantum history request is larger than one request can hold."
+        case .compactBlockProcessorPostQuantumHistoryTransactionTooLarge: return "The server's reply to a post-quantum history request holds a transaction that is too large."
         case .synchronizerNotPrepared: return "The synchronizer is unprepared."
         case .synchronizerSendMemoToTransparentAddress: return "Memos can't be sent to transparent addresses."
         case .synchronizerShieldFundsInsuficientTransparentFunds: return "There is not enough transparent funds to cover fee for the shielding."

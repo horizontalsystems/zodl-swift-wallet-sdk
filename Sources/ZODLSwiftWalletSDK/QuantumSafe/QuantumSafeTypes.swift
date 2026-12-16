@@ -6,8 +6,8 @@ import Foundation
 
 /// Whether an account can hold funds under the post-quantum protections.
 ///
-/// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is active
-/// at the block after the chain tip, and the network is not mainnet.
+/// `.available` needs two conditions to hold: the account is derived from the wallet's seed, and NU8 is active
+/// at the block after the chain tip.
 @_spi(QuantumSafe)
 public enum QuantumSafeAvailability: Equatable, Sendable {
     case available

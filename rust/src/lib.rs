@@ -3975,7 +3975,9 @@ where
 ///   nothing was derived;
 /// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] when a seed is given for an account that is not
 ///   derived from a seed;
-/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation.
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
+/// - [`ErrorKind::AccountNotFound`] when a seed is given and no account of the wallet matches the
+///   spending key.
 ///
 /// # Safety
 ///

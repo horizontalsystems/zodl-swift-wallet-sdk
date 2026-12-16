@@ -25,7 +25,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seed, fails with the new `ErrorKind` value `37` (`QuantumSafeSeedRequired`) and stores nothing. With a
   seed, the call fails with `QuantumSafeSeedMismatch` (26) for a seed that is not the account's,
   `QuantumSafeAccountNotSeedDerived` (25) for an account not derived from a seed, and
-  `QuantumSafeDerivationRefused` (27) when librustzcash refuses the derivation. Existing callers must pass
+  `QuantumSafeDerivationRefused` (27) when librustzcash refuses the derivation, and `AccountNotFound` when no
+  account of the wallet matches the spending key. Existing callers must pass
   a null `seed` and `0` to keep their behavior.
 - `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` spend the account's post-quantum
   transparent coins once its shielded funds do not cover the payment and its fee. The shielded notes are

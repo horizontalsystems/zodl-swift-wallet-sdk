@@ -970,8 +970,8 @@ enum ZcashErrorDefinition {
     /// - `rustError` is the redacted message of the failure from the rust layer.
     // sourcery: code="ZRUST0205"
     case rustStorePostQuantumHistory(_ rustError: String)
-    /// A transaction of the server's reply to a post-quantum history request cannot be parsed, or is longer than the
-    /// largest block, so the reply is malformed. Nothing of the reply was stored.
+    /// A transaction in the server's reply to a post-quantum history request is malformed.
+    /// It cannot be parsed, or it is longer than the largest block. Nothing of the reply was stored.
     /// Raised by ZcashRustBackend.storePostQuantumHistory.
     // sourcery: code="ZRUST0206"
     case rustPostQuantumHistoryTransactionInvalid
@@ -1281,12 +1281,12 @@ enum ZcashErrorDefinition {
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     // sourcery: code="ZCBPEO0025"
     case compactBlockProcessorServerBlockHeightOutOfRange
-    /// The server's reply to a post-quantum history request holds more transactions, or more bytes of them, than one
-    /// request can. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request is larger than one request can hold.
+    /// It has too many transactions, or too many bytes of them. Only a broken or malicious server sends that. Nothing of the reply was stored.
     // sourcery: code="ZCBPEO0026"
     case compactBlockProcessorPostQuantumHistoryReplyTooLarge
-    /// The server's reply to a post-quantum history request holds a transaction longer than the largest block, which no
-    /// valid transaction is. Only a broken or malicious server sends that. Nothing of the reply was stored.
+    /// The server's reply to a post-quantum history request holds a transaction that is too large.
+    /// It is longer than the largest block, which no valid transaction is. Only a broken or malicious server sends that. Nothing of the reply was stored.
     // sourcery: code="ZCBPEO0027"
     case compactBlockProcessorPostQuantumHistoryTransactionTooLarge
 
