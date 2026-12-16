@@ -336,8 +336,8 @@ case .quantumSafeAccountNotSeedDerived, .quantumSafeDerivationRefused:
 A transaction that exceeds a shielded action limit of ZIP 218 cannot be included in any block. It used to
 reach the wallet as the call site's own case (`rustProposeTransfer`, `rustCreateToAddress`,
 `rustCreatePCZTFromProposal` and the like) with an unclassified, redacted message. It is now
-`ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and `RustErrorKind` gains
-`shieldedActionLimitExceeded` (39) in the report of the cases it replaces.
+`ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and the redacted report of those failures
+now carries kind `shieldedActionLimitExceeded` (39).
 
 It is thrown when a transfer is proposed, when a proposal is turned into transactions or into a PCZT, and for
 a send-max or a Quantum Safe move whose transaction is created over the limits. A send-max proposal or a

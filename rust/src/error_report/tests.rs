@@ -189,10 +189,6 @@ fn any_other_proposal_error_is_still_an_invalid_proposal() {
     assert_eq!(e.kind(), ErrorKind::ProposalInvalid);
 }
 
-/// The three refusals `zcash_client_backend` raises for a post-quantum receiver are each their
-/// own kind, with a constant message that carries neither the amount nor the version.
-///
-/// `PqReceiverRequiresV7` is not reached from any SDK path today: upstream raises it only once
 /// The refusal `zcash_client_backend` reports for a transaction over a ZIP 218 limit, built from
 /// counts since `ShieldedLimitExceeded` has no public constructor.
 fn over_the_action_limit(counts: ShieldedCounts) -> ProposalError {
@@ -233,6 +229,10 @@ fn a_transaction_over_a_zip_218_limit_is_classified_and_names_the_limit() {
     }
 }
 
+/// The three refusals `zcash_client_backend` raises for a post-quantum receiver are each their
+/// own kind, with a constant message that carries neither the amount nor the version.
+///
+/// `PqReceiverRequiresV7` is not reached from any SDK path today: upstream raises it only once
 /// NU8 is active and a proposal is pinned to a version other than 7, and the SDK never pins one.
 /// Before NU8 the input selector refuses the address instead, which proposing classifies as
 /// `NoSupportedReceivers` too (see `pool_selection::tests` and `send_max::tests`).

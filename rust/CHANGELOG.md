@@ -115,6 +115,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then has stored nothing of the reply: the new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a
   transaction cannot be parsed or is longer than the largest block (2,000,000 bytes); `Unclassified` when the
   lengths do not add up or storing a transaction fails.
+- The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
+  action limit of ZIP 218, which no block can include. It is the kind of the last error when
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, `zcashlc_create_proposed_transactions` or
+  `zcashlc_create_pczt_from_proposal` fails because of it. `zcashlc_propose_send_max_transfer` and
+  `zcashlc_propose_quantum_safe_move` do not check the limits, and their transaction is refused with it when it
+  is created. The shielding proposals still report it as unclassified. The message names the limit and carries
+  none of the transaction's counts.
 - `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
   block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
   `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`
