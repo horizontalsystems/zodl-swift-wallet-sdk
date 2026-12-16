@@ -4089,7 +4089,7 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
         let proposal = proposal_proto.try_into_standard_proposal(&network, &db_data)?;
         size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
         let usk = unsafe { decode_usk(usk_ptr, usk_len) }?;
-        let spending_keys = quantum_safe::spending_keys(&db_data, &network, usk, seed)
+        let spending_keys = quantum_safe::spending_keys(&db_data, usk, seed)
             .map_err(|e| e.into_ffi_error(CONTEXT))?;
         let expiry_height = requested_expiry_height(&network, &db_data, &proposal);
 

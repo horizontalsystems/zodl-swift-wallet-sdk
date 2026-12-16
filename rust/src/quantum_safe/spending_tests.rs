@@ -252,7 +252,7 @@ fn create(
 ) -> Result<TxId, ClassifiedError> {
     let network = *st.network();
     let usk = st.test_account().unwrap().usk().clone();
-    let keys = spending_keys(st.wallet(), &network, usk, seed)
+    let keys = spending_keys(st.wallet(), usk, seed)
         .expect("the spending key and seed are the test account's");
     let clock = st.clock().clone();
     create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -445,23 +445,22 @@ fn creating_a_pq_spend_with_seed_signs_and_stores() {
     );
 }
 
-/// The signer is built from the key origins librustzcash lists for the account: the list is
-/// non-empty after provisioning, each listed key is the one the seed derives at its origin, and a
-/// transaction spending the account's post-quantum coin is signed with it. `SeedPqSigner` offers no
-/// read of its registered keys, so the spend proves the registration.
+/// Each key origin librustzcash lists for the account derives, from the account's seed, the key it
+/// is listed with, and a spend of the account's post-quantum coin with the signer built from those
+/// origins succeeds. `SeedPqSigner` offers no read of its registered set, so the spend is the proof
+/// that the origins were registered.
 #[test]
-fn the_signer_holds_exactly_the_registered_key_origins() {
+fn the_signer_built_from_the_listed_origins_signs_a_post_quantum_spend() {
     let mut st = wallet(Funds {
         orchard: SMALL_ORCHARD,
         pq_coin: Holding::Held,
         legacy_coin: Holding::NotHeld,
     });
-    let network = *st.network();
     let account = account(&st);
     let listed = st.wallet().get_pq_spending_key_origins(account).unwrap();
     assert!(!listed.is_empty(), "provisioning registered key origins");
 
-    let signer = pq_signer(st.wallet(), &network, account, account_seed(&st))
+    let signer = pq_signer(st.wallet(), account, account_seed(&st))
         .expect("the account's own seed builds the signer");
     for (public_key, origin) in &listed {
         assert!(
@@ -493,13 +492,11 @@ fn a_signer_for_another_seed_is_refused() {
         pq_coin: Holding::Held,
         legacy_coin: Holding::NotHeld,
     });
-    let network = *st.network();
     let usk = st.test_account().unwrap().usk().clone();
     let another_seed = [0x5A; 32];
 
     let refused = spending_keys(
         st.wallet(),
-        &network,
         usk,
         Some(SecretVec::new(another_seed.to_vec())),
     )
