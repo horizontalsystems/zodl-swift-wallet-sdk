@@ -1,0 +1,20 @@
+# lightwallet-protocol/ is a git subtree, vendored byte-for-byte from upstream. GitHub runs only this
+# repository's own .github/workflows, never the subtree's, so the subtree's proto-validation.yml is not
+# part of this repository's CI. zizmor releases before 1.32 still audit it; these rules skip that one
+# file. Ignore rules match a workflow by its base filename.
+rules:
+  artipacked:
+    ignore:
+      - proto-validation.yml
+  cache-poisoning:
+    ignore:
+      - proto-validation.yml
+  excessive-permissions:
+    ignore:
+      - proto-validation.yml
+  template-injection:
+    ignore:
+      - proto-validation.yml
+  unpinned-uses:
+    ignore:
+      - proto-validation.yml
