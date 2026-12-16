@@ -401,7 +401,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash revision 3479db43 (`zcash_client_backend` 0.25.0,
+- The Rust core builds against librustzcash revision 794d6269 (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
   `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
   `zcash_script` 0.7), and runs `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack

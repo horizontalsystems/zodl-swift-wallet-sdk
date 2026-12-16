@@ -573,6 +573,45 @@ fn a_payment_reads_with_a_sent_note_in_history() {
 
 // The other proposers
 
+/// Shielding proposes from the account's legacy receivers, so its transparent inputs are the
+/// legacy coin and never the post-quantum coin the account also holds.
+#[test]
+fn shielding_never_spends_a_post_quantum_coin() {
+    let mut st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::Held,
+    });
+    let account = account(&st);
+    let network = *st.network();
+    let policy = ConfirmationsPolicy::default();
+    let threshold = Zatoshis::const_from_u64(1);
+    let target = crate::transparent_target_height(st.wallet()).unwrap();
+    let balances = st
+        .wallet()
+        .get_transparent_balances(account, target, policy)
+        .unwrap();
+    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
+    let (change_strategy, input_selector) =
+        crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
+
+    let shielding = propose_shielding::<_, _, _, _, Infallible>(
+        st.wallet_mut(),
+        &network,
+        &input_selector,
+        &change_strategy,
+        threshold,
+        &sources,
+        account,
+        policy,
+        CoinbaseFilter::AllTransparentOutputs,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(transparent_inputs(&shielding), [legacy_outpoint()]);
+}
+
 /// Shielding spends the legacy transparent coin alone, and neither migration lane spends a
 /// transparent coin, though the account holds a spendable post-quantum coin.
 #[test]
@@ -597,7 +636,7 @@ fn shielding_and_migration_never_spend_pq_coins() {
         .wallet()
         .get_transparent_balances(account, target, policy)
         .unwrap();
-    let sources = crate::shielding_sources(balances, None, threshold);
+    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
     let (change_strategy, input_selector) =
         crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
     let shielding = propose_shielding::<_, _, _, _, Infallible>(
@@ -634,6 +673,36 @@ fn shielding_and_migration_never_spend_pq_coins() {
     )
     .unwrap();
     assert_eq!(transparent_inputs(&lane), []);
+}
+
+/// The verified transparent balance is the legacy coin's value: the post-quantum coin the account
+/// also holds is not transparent balance, though its receiver is among the wallet's receivers.
+#[test]
+fn verified_transparent_balance_leaves_out_post_quantum_coins() {
+    let st = wallet(Funds {
+        orchard: LARGE_ORCHARD,
+        pq_coin: Holding::Held,
+        legacy_coin: Holding::Held,
+    });
+    let target = crate::transparent_target_height(st.wallet()).unwrap();
+    assert!(
+        st.wallet()
+            .get_transparent_receivers(account(&st), true, false)
+            .unwrap()
+            .keys()
+            .any(|receiver| !receiver.is_legacy()),
+        "the wallet lists the post-quantum receiver"
+    );
+
+    let verified = crate::verified_legacy_transparent_value(
+        st.wallet(),
+        account(&st),
+        target,
+        ConfirmationsPolicy::default(),
+    )
+    .unwrap();
+
+    assert_eq!(verified, LEGACY_COIN);
 }
 
 /// The user's send-max spends shielded funds only: it leaves the post-quantum coin behind.

@@ -1899,6 +1899,55 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
     unwrap_exc_or(res, -1)
 }
 
+/// Why [`verified_legacy_transparent_value`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum VerifiedBalanceError<E: std::fmt::Debug + std::fmt::Display> {
+    /// The wallet could not list the account's receivers or their spendable outputs.
+    #[error("Error while fetching the verified transparent balance: {0}")]
+    Source(E),
+    /// The outputs' values sum to more than `MAX_MONEY`.
+    #[error("Balance overflowed MAX_MONEY.")]
+    Overflow,
+}
+
+/// The value of the account's spendable outputs at its legacy transparent receivers.
+///
+/// A post-quantum coin is not part of the transparent balance: it is spent only by a user's
+/// payment, and only when the shielded funds fall short, so `get_transparent_receivers`' watched
+/// post-quantum receivers are left out.
+fn verified_legacy_transparent_value<DbT>(
+    db: &DbT,
+    account: <DbT as WalletRead>::AccountId,
+    target: wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<Zatoshis, VerifiedBalanceError<<DbT as WalletRead>::Error>>
+where
+    DbT: WalletRead + InputSource<Error = <DbT as WalletRead>::Error>,
+    <DbT as WalletRead>::Error: std::fmt::Debug + std::fmt::Display,
+{
+    // Zashi does not support standalone keys, so we do not request standalone receivers.
+    let receivers = db
+        .get_transparent_receivers(account, true, false)
+        .map_err(VerifiedBalanceError::Source)?;
+    let mut total = Zatoshis::ZERO;
+    for receiver in receivers.keys().filter(|receiver| receiver.is_legacy()) {
+        let outputs = db
+            .get_spendable_transparent_outputs(
+                receiver,
+                target,
+                confirmations_policy,
+                CoinbaseFilter::AllTransparentOutputs,
+                LockFilter::Policy(&LockedInputPolicy::Exclude),
+            )
+            .map_err(VerifiedBalanceError::Source)?;
+        for output in outputs {
+            total = (total + output.value()).ok_or(VerifiedBalanceError::Overflow)?;
+        }
+    }
+    Ok(total)
+}
+
 /// Returns the verified transparent balance for `account`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
 ///
@@ -1928,38 +1977,10 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
         let target = transparent_target_height(&db_data)?;
-        // Zashi does not support standalone keys, so we do not request standalone receivers.
-        let receivers = db_data
-            .get_transparent_receivers(account_uuid, true, false)
-            .map_err(|e| {
-                anyhow!(
-                    "Error while fetching transparent receivers for {:?}: {}",
-                    account_uuid,
-                    e,
-                )
-            })?;
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let amount = receivers
-            .keys()
-            .map(|taddr| {
-                db_data
-                    .get_spendable_transparent_outputs(
-                        taddr,
-                        target,
-                        confirmations_policy,
-                        CoinbaseFilter::AllTransparentOutputs,
-                        LockFilter::Policy(&LockedInputPolicy::Exclude),
-                    )
-                    .map_err(|e| {
-                        anyhow!("Error while fetching verified transparent balance: {}", e)
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .iter()
-            .flatten()
-            .map(|utxo| utxo.value())
-            .sum::<Option<Zatoshis>>()
-            .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
+        let amount =
+            verified_legacy_transparent_value(&db_data, account_uuid, target, confirmations_policy)
+                .map_err(|e| anyhow!("{}", e))?;
 
         Ok(ZatBalance::from(amount).into())
     });
@@ -3780,8 +3801,11 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                 )
             })?;
 
-        let from_addrs =
-            shielding_sources(account_receivers, transparent_receiver, shielding_threshold);
+        let from_addrs = legacy_receivers(&shielding_sources(
+            account_receivers,
+            transparent_receiver,
+            shielding_threshold,
+        ));
 
         if from_addrs.is_empty() {
             return Ok(ffi::BoxedSlice::none());
@@ -3812,6 +3836,16 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
+}
+
+/// The receivers `propose_shielding` takes for `addresses`: legacy ones, because a shielding
+/// transaction never spends a post-quantum coin.
+fn legacy_receivers(addresses: &[TransparentAddress]) -> Vec<TransparentReceiver> {
+    addresses
+        .iter()
+        .copied()
+        .map(TransparentReceiver::Legacy)
+        .collect()
 }
 
 /// Selects the legacy transparent addresses a shielding transaction spends from.

@@ -35,6 +35,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Creating such a proposal needs the account's seed (see `zcashlc_create_proposed_transactions`). No
   other proposer spends post-quantum coins: not `zcashlc_propose_send_max_transfer`, not shielding, not
   the migration.
+- `zcashlc_get_verified_transparent_balance_for_account` counts only the account's legacy transparent
+  coins and leaves out its post-quantum (Quantum Safe) coins, as `zcashlc_get_total_transparent_balance_for_account`
+  does. `zcashlc_propose_shielding` spends legacy transparent coins only. No signature changes.
+- `AccountBalance.quantum_safe_balance` reports a confirmed post-quantum coin whose receiver key the wallet
+  holds as spendable (`spendable_value`) rather than as pending spendability, and only a coin without
+  that key as pending spendability. Code that treated every post-quantum coin as not yet spendable must
+  read `spendable_value` too.
 - `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
@@ -1406,7 +1413,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash revision 3479db43 (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash revision 794d6269 (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
   `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
   `zcash_script` 0.7), with `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack

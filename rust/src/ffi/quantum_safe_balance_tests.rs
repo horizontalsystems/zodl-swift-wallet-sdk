@@ -79,11 +79,11 @@ impl Reported {
         }
     }
 
-    /// Only post-quantum value, all of it pending spendability.
-    fn pending_pq(value: Zatoshis) -> Self {
+    /// Only post-quantum value, all of it spendable: the fixture registers the coin's public key.
+    fn spendable_pq(value: Zatoshis) -> Self {
         Self {
             unshielded: 0,
-            quantum_safe: [0, 0, zat_i64(value), 0],
+            quantum_safe: [zat_i64(value), 0, 0, 0],
         }
     }
 }
@@ -255,7 +255,7 @@ fn summary_reports_pq_coins_in_quantum_safe_balance_not_unshielded() {
         account,
         &Reported {
             unshielded: zat_i64(LEGACY_VALUE),
-            quantum_safe: [0, 0, zat_i64(PQ_VALUE), 0],
+            quantum_safe: [zat_i64(PQ_VALUE), 0, 0, 0],
         }
     );
     // Upstream no longer counts the post-quantum coin in its unshielded balance, so the report
@@ -291,7 +291,7 @@ fn pq_coins_count_only_for_their_account() {
 
     let reported = wallet.summary();
 
-    assert_eq!(reported[&wallet.account], Reported::pending_pq(PQ_VALUE));
+    assert_eq!(reported[&wallet.account], Reported::spendable_pq(PQ_VALUE));
     assert_eq!(reported[&other], Reported::NOTHING);
 }
 
@@ -312,7 +312,7 @@ fn a_dust_pq_coin_grouped_with_larger_ones_is_in_neither_field() {
 
     let reported = wallet.summary();
 
-    assert_eq!(reported[&wallet.account], Reported::pending_pq(PQ_VALUE));
+    assert_eq!(reported[&wallet.account], Reported::spendable_pq(PQ_VALUE));
     assert_eq!(
         wallet.upstream_unshielded(wallet.account),
         0,
