@@ -35,23 +35,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Creating such a proposal needs the account's seed (see `zcashlc_create_proposed_transactions`). No
   other proposer spends post-quantum coins: not `zcashlc_propose_send_max_transfer`, not shielding, not
   the migration.
-- `zcashlc_get_verified_transparent_balance_for_account` counts only the account's legacy transparent
-  coins and leaves out its post-quantum (Quantum Safe) coins, as `zcashlc_get_total_transparent_balance_for_account`
-  does. `zcashlc_propose_shielding` spends legacy transparent coins only. No signature changes.
-- `AccountBalance.quantum_safe_balance` reports a confirmed post-quantum coin whose receiver key the wallet
-  holds as spendable (`spendable_value`) rather than as pending spendability, and only a coin without
-  that key as pending spendability. Code that treated every post-quantum coin as not yet spendable must
-  read `spendable_value` too.
 - `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
   field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
-  post-quantum coins there, split into spendable and pending values as librustzcash reports them,
-  and `unshielded` counts legacy transparent outputs. A post-quantum coin worth no more than the
+  post-quantum coins there, and `unshielded` counts legacy transparent outputs. A confirmed
+  post-quantum coin whose receiver key the wallet holds is in `spendable_value`; a coin without that
+  key is pending spendability. A post-quantum coin worth no more than the
   ZIP 317 marginal fee (5,000 zatoshis today) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
   balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
   post-quantum coins.
-- `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only, and
+- `zcashlc_get_total_transparent_balance_for_account` and
+  `zcashlc_get_verified_transparent_balance_for_account` count legacy transparent outputs only, and
   `zcashlc_propose_shielding` never selects a post-quantum receiver as a source.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
