@@ -51,13 +51,19 @@ fn open(path: &str, network_id: u32) -> TestDb {
 /// Removes every post-quantum receiver from the wallet database at `path`, so that its accounts
 /// lack them as the accounts of a wallet created before librustzcash stored them do.
 fn remove_pq_receivers(path: &str) {
-    rusqlite::Connection::open(path)
+    let removed = rusqlite::Connection::open(path)
         .unwrap()
         .execute(
             "DELETE FROM addresses WHERE key_scope = :key_scope",
             named_params![":key_scope": PQ_EXTERNAL_KEY_SCOPE],
         )
         .unwrap();
+    // A delete that matched nothing would leave the receivers in place and let a test that relies
+    // on their absence pass for the wrong reason.
+    assert!(
+        removed > 0,
+        "the wallet had no post-quantum receiver to remove"
+    );
 }
 
 /// The registered post-quantum keys of `account`, with their origins.

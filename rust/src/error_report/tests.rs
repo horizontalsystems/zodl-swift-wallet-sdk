@@ -207,6 +207,11 @@ fn a_transaction_over_a_zip_218_limit_is_classified_and_names_the_limit() {
         (ShieldedCounts::new(0, 0, 0, 4_321, 0), "Ironwood action"),
         (ShieldedCounts::new(2_000, 2_000, 0, 0, 0), "Sapling"),
         (ShieldedCounts::new(0, 0, 0, 0, 7_654), "Sprout"),
+        // ZIP 218's example: each pool is within its own limit, and only the budget is exceeded.
+        (
+            ShieldedCounts::new(0, 0, 200, 200, 0),
+            "global shielded budget",
+        ),
     ];
     for (counts, named) in cases {
         let proposal = over_the_action_limit(counts);
@@ -215,8 +220,14 @@ fn a_transaction_over_a_zip_218_limit_is_classified_and_names_the_limit() {
             &TestError::Proposal(proposal.clone()),
         );
         let from_check = ClassifiedError::classify_proposal("propose_transfer", &proposal);
+        // Creating a transaction or a PCZT is checked against the limits too, and upstream
+        // refuses it there with the same error.
+        let from_creation = ClassifiedError::classify(
+            "create_proposed_transactions",
+            &TestError::Proposal(proposal.clone()),
+        );
 
-        for e in [from_wallet, from_check] {
+        for e in [from_wallet, from_check, from_creation] {
             assert_eq!(e.kind(), ErrorKind::ShieldedActionLimitExceeded);
             assert_eq!(e.kind() as u32, 39);
             assert_eq!(e.amounts(), None);

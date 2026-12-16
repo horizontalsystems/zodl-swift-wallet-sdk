@@ -144,7 +144,7 @@ where
                 ClassifiedError::new(
                     context,
                     ErrorKind::QuantumSafeDerivationRefused,
-                    "post-quantum key derivation is refused for this account on this network",
+                    "post-quantum key derivation was refused",
                 )
             }
             other => return anyhow::Error::from(other),

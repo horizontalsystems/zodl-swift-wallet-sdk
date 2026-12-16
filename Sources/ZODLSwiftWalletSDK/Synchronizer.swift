@@ -255,8 +255,9 @@ public protocol Synchronizer: AnyObject {
     /// The proposal spends the account's shielded funds first. When they do not cover the payment, it spends the
     /// account's Quantum Safe funds for the rest. Creating the transactions of a proposal that spends Quantum Safe
     /// funds needs the wallet's seed: pass it to `createProposedTransactions(proposal:spendingKey:seed:)`. The seedless
-    /// overloads throw `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) for it. A Quantum Safe coin
-    /// can be spent only after the account's receivers have been provisioned with `provisionQuantumSafeReceivers`.
+    /// overloads throw `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) for it. librustzcash registers
+    /// the keys of the account's receivers when the wallet is prepared with its seed (`prepare(with:…)`) or creates the
+    /// account; `provisionQuantumSafeReceivers` is for a wallet prepared without its seed, or to retry.
     ///
     /// - Parameter accountUUID: the account from which to transfer funds.
     /// - Parameter recipient: the recipient's address.

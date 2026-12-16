@@ -56,17 +56,17 @@ public struct AccountBalance: Equatable {
     /// transparent coin, also for a coin a Quantum Safe move paid) and in `valuePendingSpendability`
     /// before that, even under a policy that allows zero-confirmation shielding. A transfer or a
     /// payment URI proposal spends these coins after the account's shielded funds, once
-    /// `provisionQuantumSafeReceivers(accountUUID:seed:)` has registered the keys of the receivers that
-    /// hold them, and creating its transactions takes the wallet's seed. `proposeSendMax` and shielding
-    /// never spend them. The sync finds post-quantum coins only from a light wallet server that supports
+    /// librustzcash has registered the keys of the receivers that hold them, which it does when the wallet is
+    /// prepared with its seed (`prepare(with:…)`) or creates the account, and creating its transactions takes
+    /// the wallet's seed. `proposeSendMax` and shielding never spend them. The sync finds post-quantum coins only from a light wallet server that supports
     /// post-quantum transparent addresses, and not over Tor yet; coins it has not found are not in the value.
     /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317 marginal
     /// fee (5,000 zatoshis today) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
-    /// the moved value never leaves the account's total. It comes from the same snapshot as the other
-    /// pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's whole
-    /// balance in one shielded pool, post-quantum coins included, and this balance is zero.
+    /// the moved value never leaves the account's total. It is read right after the other balances, under
+    /// the payment rule, and a write that lands between the two reads shows up in the next summary. While
+    /// `SlipstreamSynchronizer` restores a wallet, it reports each account's whole balance in one shielded pool, post-quantum coins included, and this balance is zero.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
     /// The account's transparent balance. It leaves out every post-quantum transparent coin:

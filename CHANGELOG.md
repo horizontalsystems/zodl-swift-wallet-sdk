@@ -92,7 +92,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     that wants to leave such sources out applies its own threshold, using
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
-    post-quantum transparent balance, from the same snapshot as the other pools: the value of the
+    post-quantum transparent balance, read right after the other balances under the payment rule (a write that lands between the two reads shows up in the next summary): the value of the
     post-quantum coins the wallet holds for the account, split into spendable and pending values the
     way a payment selects coins. A coin whose receiver key the wallet holds is in `spendableValue` from
     its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs
@@ -289,8 +289,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`) reports a transaction over a shielded
   action limit of ZIP 218, which no block can include. It is thrown when a transfer is proposed
   (`proposeTransfer`), when a proposal is turned into transactions (`createProposedTransactions`) or into a
-  PCZT (`createPCZTFromProposal`), and by the shielding proposals only as the unclassified case they always
-  threw. A send-max proposal or a Quantum Safe move proposal that is over the limits is not refused when it is
+  PCZT (`createPCZTFromProposal`, whatever its size bound). The shielding proposals keep throwing their own
+  case for it. A send-max proposal or a Quantum Safe move proposal that is over the limits is not refused when it is
   proposed: it fails when its transaction is created, with this case. Pay in several smaller transactions, or
   consolidate small notes first.
 

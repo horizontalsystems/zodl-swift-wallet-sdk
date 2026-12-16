@@ -36,6 +36,24 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(pcztProposalError(for: report(.proposalInvalid)), .rustCreatePCZTFromProposal("redacted"))
     }
 
+    func testAConsensusPCZTOverAZip218LimitIsTypedAsTheLimit() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.shieldedActionLimitExceeded), message: "full"),
+            .rustProposalShieldedActionLimitExceeded
+        )
+    }
+
+    func testAnyOtherConsensusPCZTFailureKeepsTheFullMessage() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.transactionTooLarge), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.unclassified), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+    }
+
     func testSendMaxTransactionTooLarge() {
         XCTAssertEqual(sendMaxProposalError(for: report(.transactionTooLarge)), .rustProposalTransactionTooLarge)
     }

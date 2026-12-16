@@ -1882,6 +1882,20 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
     unwrap_exc_or(res, -1)
 }
 
+/// A block height of a wallet summary that does not fit the `i32` the Swift bridge reads it as.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum SummaryHeightError {
+    /// The height is above `i32::MAX`, which no chain this wallet syncs reaches.
+    #[error("A wallet summary height does not fit the FFI height type.")]
+    OutOfRange,
+}
+
+/// A height of a wallet summary, as the `i32` the Swift bridge reads.
+fn ffi_summary_height(height: BlockHeight) -> Result<i32, SummaryHeightError> {
+    i32::try_from(u32::from(height)).map_err(|_| SummaryHeightError::OutOfRange)
+}
+
 /// Why [`verified_legacy_transparent_value`] failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -3992,7 +4006,9 @@ where
 ///   nothing was derived;
 /// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] when a seed is given for an account that is not
 ///   derived from a seed;
-/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation, which
+///   it does only for a seed outside the ZIP 32 length range, and that seed is refused as a
+///   mismatch first, so this kind is not expected here in practice;
 /// - [`ErrorKind::AccountNotFound`] when a seed is given and no account of the wallet matches the
 ///   spending key.
 ///
@@ -11708,12 +11724,15 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
         let upstream_kind = classify_upstream(resolved.is_some(), walked_while_recovering);
         // Heights of a real (Some) upstream summary — the hold reuses them so its synthesized
         // summary carries a real, ≥0 scanned height (the Swift bridge drops `< 0` as "no data").
-        let resolved_heights: Option<(i32, i32)> = resolved.as_ref().map(|s| {
-            (
-                u32::from(s.summary().chain_tip_height()) as i32,
-                u32::from(s.summary().fully_scanned_height()) as i32,
-            )
-        });
+        let resolved_heights: Option<(i32, i32)> = resolved
+            .as_ref()
+            .map(|s| {
+                Ok::<_, SummaryHeightError>((
+                    ffi_summary_height(s.summary().chain_tip_height())?,
+                    ffi_summary_height(s.summary().fully_scanned_height())?,
+                ))
+            })
+            .transpose()?;
         let is_recovering = snap.is_recovering == 1;
 
         let (latch_before, last_is_recovering, last_heights) = {
