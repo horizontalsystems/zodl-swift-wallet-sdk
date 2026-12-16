@@ -138,9 +138,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     // version compare this is the WHOLE emission rule.
     private var lastRevealRecovering = false
     // The fully scanned height the last read was taken at, and whether that read held a
-    // transaction a later scan can still change (unmined, not yet expired). A scan that records
-    // the mined height of a stored send bumps no `txSetVersion`, so the tick also re-reads when the
-    // scan advances past the last read while such a row exists (`needsTransactionReadOnScanAdvance`).
+    // transaction a later scan can still change (unmined, not yet expired). A send that expires
+    // unmined bumps no `txSetVersion`, so the tick also re-reads when the scan advances past the
+    // last read while such a row exists (`needsTransactionReadOnScanAdvance`).
     private var lastReadScannedHeight: BlockHeight = 0
     private var lastReadHadUnexpiredUnmined = false
 
@@ -1111,9 +1111,21 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             let fullyScannedHeight = summary?.fullyScannedHeight ?? latestState.fullyScannedHeight
             let balances = summary?.accountBalances ?? latestState.accountsBalances
 
+            // Read on every tick in the error state (a file of about a hundred bytes), so that each failed pass is
+            // attributed by the state as it is then, whatever happened between two ticks.
+            let envelopeState = snap.state == 2
+                ? OHTTPEndpoints.envelopeV2StateStatus(for: initializer.network.networkType)
+                : nil
             let newStatus: InternalSyncStatus = {
                 switch snap.state {
-                case 2: return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
+                case 2:
+                    // The engine reports every failed pass alike. A failing version 2 anti-rollback state is the one
+                    // the app can act on (it is shared with the SDK's own OHTTP requests), so it gets its own error.
+                    // The attribution is by the state's status, not by the engine's error (it reports none).
+                    if let envelopeState, envelopeState.isFailing {
+                        return .error(ZcashError.rustSlipstreamOhttpEnvelopeStateFailed(envelopeState))
+                    }
+                    return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
                 default: return .disconnected
                 }
             }()
@@ -1152,11 +1164,11 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // Reading first and re-validating with `isCurrent()` after means a wipe in that window is
         // caught before either the mirrors move or anything is emitted; the version comparison
         // below still alone decides whether this tick has anything to report.
-        // The third edge is the scan itself: the block that mines a send the wallet already stores
-        // only sets its mined height, which bumps no version, and a send that is never mined expires
-        // only as the scan passes its expiry height. Both change the published states, so the rows
-        // are read again when the fully scanned height has moved past the last read while that read
-        // still held an unmined, unexpired transaction.
+        // The third edge is the scan itself: a send that is never mined expires only as the scan
+        // passes its expiry height, which bumps no version (the block that mines a stored send does
+        // bump it). The expiry changes the published state, so the rows are read again when the
+        // fully scanned height has moved past the last read while that read still held an unmined,
+        // unexpired transaction.
         let fullyScannedHeight = latestState.fullyScannedHeight
         let scanAdvanced = Self.needsTransactionReadOnScanAdvance(
             lastReadHadUnexpiredUnmined: lastReadHadUnexpiredUnmined,

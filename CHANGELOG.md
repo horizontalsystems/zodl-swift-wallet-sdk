@@ -6,6 +6,152 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- Post-quantum OHTTP (experimental; `zodl-ohttp-client` 2.7.0). A key
+  configuration that offers the hybrid suite MLKEM1024-P384 is sealed under it; one without it is read and
+  sealed exactly as before (the same 33-byte key, the same bytes on the wire). A call's retry after a
+  freshness refusal is sealed under the suite of its first attempt or not at all. Hybrid requests take a
+  context from a per-process pool of up to 16 sender contexts prepared ahead on utility-QoS background
+  threads (dropped on a key change, after 5 minutes, never persisted; inline sealing when the pool is
+  empty): `OHTTPEndpoints.warmSenderPool()`, `clearSenderPool()` and `senderPoolStats()` (counts only).
+  Optional post-quantum values of `OHTTPNetworkConfiguration`: `signingPublicKeyV2Ed25519`,
+  `signingPublicKeyPQ` (and the successor pair `signingPublicKeyV2Ed25519Next`, `signingPublicKeyPQNext`),
+  `minSigningGeneration`, `pqFloor` (`none` or `pq1`, either case) and `relayWeightsPublicKeyPQ`.
+  The version 2 key-configuration envelope (Ed25519 and SLH-DSA-SHA2-256s, with an anti-rollback state) is
+  off by default: `OHTTPConfiguration.envelopeV2StateDirectory` (created with complete-until-first-
+  authentication protection, excluded from backups) and a network's version 2 keys turn it on for that
+  network, which then fetches and accepts only the
+  version 2 envelope (never the version 1 one, from the relay or DNS) and seals under the higher of its `pqFloor` and the floor the
+  envelope signs (`pq1`: only the hybrid suite).
+  This covers the SDK's own OHTTP transport (the light client calls through the gateway and their key fetches) and
+  the routes the Slipstream engine makes on its own (the sync, the anchor lookup, voting): the engine reads the
+  version 2 envelope through the SDK's own verifier of the network (one verification budget and one anti-rollback
+  state per network for both), seals under the same floor, and prepares hybrid contexts in a pool of its own, which
+  `clearSenderPool()` empties too (a running sync refills it as it seals). The version 2 settings reach the engine
+  once `OHTTPEndpoints.configure(_:)` accepted the whole configuration, and again before each sync start, anchor
+  lookup and voting session: a sync session that is running keeps the settings it started with, and the next one
+  uses the new ones, so configure before the first sync. Once the engine has a network's verifier it keeps it for
+  the process: `configure(_:)` then refuses any other post-quantum settings for that network and any configuration
+  without them, `nil` included (`ZcashError.ohttpConfigurationInvalid` naming `signing_pubkey_v2_ed25519`), until
+  the app restarts; a planned key rotation uses the successor pair.
+  A failure of the version 2 envelope's anti-rollback state (it cannot be read or written) ends a key fetch at
+  its first source with `OHTTPError.envelopeStateError`: no other relay and no DNS resolver is asked, since only
+  the app can repair the state. The engine's sync fails the same way, as
+  `ZcashError.rustSlipstreamOhttpEnvelopeStateFailed(_:)` (`ZRUST0192`, carrying an `OHTTPEnvelopeV2StateStatus`).
+  The error is attributed by the state's status as it is at each poll while the sync is in its error state (a write
+  failure only the engine met stays `rustSlipstreamSyncFailed`).
+  `OHTTPEndpoints.envelopeV2StateStatus(for:)` reads the state (shared by the SDK and the engine) and
+  `OHTTPEndpoints.resetEnvelopeV2State(for:)` repairs one that cannot be read by removing its file: the network then
+  fetches its key configuration afresh, with the release's floors and keys alone until the next envelope is
+  accepted. The SDK never resets the state by itself. A reset it refuses (the network does not read the version 2
+  envelope, the state reads, holds the other network's state, or its storage fails) throws `ZcashError.rustOhttpEnvelopeV2StateReset(_:)`
+  (`ZRUST0193`).
+  Sender-context pool policy: up to 16 contexts per network, filled after OHTTPEndpoints.warmSenderPool() (the app's
+  foreground; a sync start calls it) and refilled only when a request asks it for one, at most 2 fill
+  threads on devices of up to 4 cores (else 4), contexts expire 5 minutes after their preparation by the
+  monotonic or the wall clock (the time a device was suspended counts) and are dropped when a context is taken, before a
+  refill, at clearSenderPool() and senderPoolStats(), and at once on a key change; clearSenderPool() (the app's
+  background) empties it, stops a refill that is running and stops refilling until the next warm. The version 2
+  envelope is also read from DNS (its manifest and parts, through the same verifier, budget and
+  anti-rollback state); the version 1 DNS record is never read for such a network. The key
+  configuration read cap is 96 KiB (the version 2 envelope's limit). OHTTPEndpoints.configure(_:) refuses `pqFloor`
+  `pq1` on a network without the version 2 envelope on, version 2 keys without `envelopeV2StateDirectory`, and a
+  `minSigningGeneration` without the key pair or above its generations; a configuration it refuses leaves the one
+  installed before in place, version 2 settings included. A DNS resolver gets one key-fetch timeout for the manifest
+  and all the parts together. The new API is marked Experimental in their documentation.
+- Version 2 relay weights (experimental): on a network with the version 2 envelope on and a
+  `relayWeightsPublicKeyPQ`, the relay weights object a policy version 2 envelope carries (Ed25519 and ML-DSA-87,
+  checked on its own) sets the shares of the network's relays and may exclude relays: no request of any kind (post,
+  key configuration fetch) goes to an excluded relay while a valid object excludes it, and with every relay excluded
+  the key configuration comes from DNS. Its state (the newest object and the rollback floor, which refuses an older
+  object across restarts) is kept in `ohttp-relay-weights-v2-<network>.bin` in `envelopeV2StateDirectory` (mode 0600).
+  Without the key, with a malformed one, without the network's `relayWeightsPublicKey` or without the version 2
+  envelope, the relays work exactly as before (a log line names the field); a state file that cannot be opened or
+  written is logged and the state works from memory, never failing a request. The sealing and envelope benchmark
+  entry points exist only in a library built with the `device-benchmarks` feature (benchmark builds); elsewhere they
+  return false.
+
+- Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
+  URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
+  each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
+  every value accepted before keeps its meaning. Every relay of a list gets an equal share of the
+  requests, chosen afresh for each request; a relay whose request failed (no connection, a broken
+  exchange, an answer that does not open, an outer `429`, `5xx`, redirect, `401`, `403`, `404`,
+  `405`, `407` or `421`) is held out of the choice for a while (once the hold ends, one request at a
+  time probes it), and so is one that answers some requests and hangs others. A relay paused by a
+  `429` is left out of the choice; with every relay paused a request fails locally, nothing sent. The first relay of the list is the stable one:
+  `OHTTPEndpoints.relayURL(for:)` returns it, the route's health and key-configuration cache belong
+  to it, and the signed key configuration is fetched through it first, then through the others in
+  list order, and only then from DNS. The relays of a list share the key-fetch time: the first gets
+  half of it (at least 3 s, at most 10 s), each other one an equal part of what is left. A request
+  is never sent twice, to the same relay or another.
+- OHTTP relay weights (`zodl-ohttp-client` 2.5.0 and later): `OHTTPNetworkConfiguration` takes an optional
+  `relayWeightsPublicKey` (default `""`), the key the gateway's relay weights block (carried in the
+  signed key configuration) is signed with. With a key, a valid block sets the shares of the
+  network's relays while it is valid; without one nothing changes. `OHTTPEndpoints.configure(_:)`
+  throws `ohttpConfigurationInvalid` naming the network and `relay_weights_pubkey` (never the value)
+  for a malformed key, the network's own signing key, or a key of the other network (its signing or
+  relay weights key).
+  `OHTTPEndpoints.relayWeightsBlockID(for:)` returns the id of the block in force, or `""` for the
+  app's own shares, for a diagnostics screen.
+- `api.swapkit.dev` maps to the mainnet-only gateway alias `swapkit.zodl.com`, whose credentials the
+  gateway adds; its traffic counts under the `.swaps` health scope.
+
+## Changed
+
+- TLS: `libzcashlc` installs the Slipstream engine's rustls crypto provider (aws-lc-rs, offering the hybrid
+  post-quantum key exchange X25519MLKEM768 first, with an X25519 share alongside) as the process-wide default
+  when it initializes, unless a provider is installed already, and again before it creates a Tor client or opens a
+  voting session. Arti's TLS to Tor relays (the SDK's `TorClient` and the engine's Tor) and the other TLS clients
+  that use the default provider therefore offer X25519MLKEM768; they were on ring, classical only. A host that
+  installs a rustls provider of its own in the process before the SDK initializes keeps it. TLS 1.2 servers and
+  servers without the hybrid group are reached as before. Certificate signatures stay classical. Arti's ClientHello
+  to Tor relays changes (an extra key share). With two providers linked, Rust code in the process that builds a TLS
+  client from the default before the SDK initializes panics: initialize the SDK first.
+- Binary size: the engine's TLS now links aws-lc (C, built with the `cc` builder: no CMake or NASM needed) while
+  ring stays linked for the Tor support of `zcash_client_backend`; expect each slice of the XCFramework to grow by
+  about 1.5 MB or more. iOS builds must keep `IPHONEOS_DEPLOYMENT_TARGET` set (16.0), as the SDK's build scripts
+  do: without it aws-lc is compiled for another minimum and the link fails (`___chkstk_darwin`).
+- `ZcashError` and `ZcashErrorCode` have two new cases, `rustSlipstreamOhttpEnvelopeStateFailed` (`ZRUST0192`) and
+  `rustOhttpEnvelopeV2StateReset` (`ZRUST0193`): an exhaustive `switch` over either stops compiling until they are
+  handled.
+- The OHTTP core is `zodl-ohttp-client` 2.7.0 (was 2.1.0; see its changelog, sections "2.2.0"
+  to "2.7.0"): relay lists and relay weights (see Added), and a relay weights key of the other
+  network is refused naming `relay_weights_pubkey`.
+- The detail of an OHTTP relay refusal in an error message is the size of its body
+  (`<N bytes>`), never its text (it was at most 120 characters of printable ASCII). Code matching
+  on those messages must be updated.
+- An OHTTP request answered with an outer `400` or `422` is no longer sealed afresh and sent once
+  more: it fails with that status (`httpStatusError`), and the cached key configuration is dropped so
+  that the next request fetches it afresh. An outer status does not prove that the request did not
+  run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
+  the old key may fail once; retry it at the call site only where sending it twice is harmless.
+- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.8.0 (was 0.7.0; see its
+  changelog, section "0.8.0"). The engine's own OHTTP requests now follow the rules above: they are
+  spread over the relays of a `relayURL` list, by the signed relay weights where a
+  `relayWeightsPublicKey` is configured (0.7.0 posted every request through the first relay), an
+  outer `400` or `422` fails the request instead of sending it a second time, and a relay refusal
+  in an error message shows the size of its body, never its text.
+- `SynchronizerState.syncStatus` on `SlipstreamSynchronizer` is
+  `.error(ZcashError.synchronizerDisconnected)` while the server cannot be reached, where it used to
+  stay `.syncing` or `.upToDate`: from 60 seconds into a Tor bootstrap attempt that has not finished
+  until Tor is up (each attempt is now cut after 60 seconds and retried; one that failed sooner
+  already showed it), when an attempt of the first sync fails before it has reached the server, and
+  once synced, from the second failure to reach it until the wallet is back at the server's tip. It
+  leaves that state once the server answers: during the first sync it returns to `.syncing`; once
+  synced it returns to `.upToDate` when the server has no new block, and is `.syncing` only while a
+  catch-up runs. From the fifth failure it is `.error(ZcashError.rustSlipstreamSyncFailed)`, as
+  before.
+
+## Fixed
+
+- A `SlipstreamSynchronizer` sync pass no longer fails when the wallet database is written from
+  another connection while the pass writes to it. Such a pass is retried after 5 seconds, then 15
+  seconds, and `syncStatus` stays `.syncing`; before, the first pass after a start could end in
+  `.error(ZcashError.rustSlipstreamSyncFailed)` and recovered only 15 seconds later. Once those
+  three attempts are spent, it fails as before.
+
 # 8.2.1 - 2026-12-15
 
 ## Added

@@ -101,6 +101,8 @@ nonempty = "0.11"
 
 # FFI
 anyhow = "1.0"
+# Typed errors of the engine hand-off (`rust/src/ohttp_engine.rs`); already in the graph.
+thiserror = "2"
 ffi_helpers = "0.3"
 uuid = "1.1"
 bitflags = "2"
@@ -153,10 +155,11 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
 # drives, published to crates.io as `zodl-slipstream` from zodl-inc/slipstream.
-# 0.7.0 reports a catch-up's own progress (MOB-2651); since 0.6.0 it sends the fixed OHTTP
-# User-Agent that every Zodl client sends.
-# 0.7.1 comes from its release tag; see zodl-slipstream under [patch.crates-io].
-slipstream-core = { version = "0.7", package = "zodl-slipstream" }
+# The post-quantum engine is pinned in `[patch.crates-io]` below (zodl-ohttp-client 2.7.0, the release this
+# package uses); since 0.7.0 it reports a
+# catch-up's own progress (MOB-2651), and since 0.6.0 it sends the fixed OHTTP User-Agent that
+# every Zodl client sends.
+slipstream-core = { version = "0.8", package = "zodl-slipstream" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 base64 = "0.22"
 hex = "0.4"
@@ -164,12 +167,36 @@ hex = "0.4"
 # Shared OHTTP (RFC 9458) client core, sans-IO: the Android, iOS and Slipstream clients run the same
 # key-configuration selection, signed-envelope check, Binary HTTP codec, HPKE sealing and outer
 # status rules. The Swift SDK keeps the I/O (URLSession, Tor) and calls this through the
-# `zcashlc_ohttp_*` C functions. From crates.io, at least 2.1.0. The SDK and Slipstream must take it
-# from the same source: the engine takes the OHTTP configuration as this crate's `OhttpNetworks`,
-# which a second source would make a different type.
-zodl-ohttp-client = { version = "2.1.0", default-features = false }
+# `zcashlc_ohttp_*` C functions. At least 2.6.0: relay lists (`choose_relay_for`, `relays`,
+# `RelaySelector`, 2.2.0), one probe at a time after a relay's hold ends (2.3.0), a choice
+# that passes over the relays the SDK has paused itself (`choose_relay_for_where`, 2.4.0), and
+# relay weights from a signed block under a configured key (`with_relay_weights_key`, 2.5.0;
+# `ConfigError::RelayWeightsKeyShared`, 2.6.0).
+# The SDK and Slipstream must take it from the same source: the engine
+# takes the OHTTP configuration as this crate's `OhttpNetworks`, which a second source would make a
+# different type: both resolve to this one crates.io release.
+# The post-quantum client (`rust/src/ohttp_pq.rs`): the hybrid suite MLKEM1024-P384, prepared
+# sender contexts, and behind `unstable-anti-rollback` the version 2 key-configuration envelope
+# with its anti-rollback state: 2.7.0, from crates.io; the engine's dependency resolves to the same
+# copy (one relay weights state per process). `unstable-relay-weights-v2`: the version 2 relay
+# weights object (Ed25519 + ML-DSA-87, per-relay exclusion) that a policy version 2 envelope
+# carries, read for a network configured with `relay_weights_pubkey_pq`.
+# Exactly 2.7.0: the two features below are outside semantic versioning ("unstable-*"), so a
+# 2.7.x or 2.x release may change their API or their on-disk and wire formats. A later release
+# is taken only by a bump here, together with the engine (one copy of the crate in the graph).
+zodl-ohttp-client = { version = "=2.7.0", default-features = false, features = ["unstable-anti-rollback", "unstable-relay-weights-v2"] }
 
 [dev-dependencies]
+# Signs the key-configuration envelopes of the relay weights test (`rust/src/ohttp.rs`): the same
+# release `zodl-ohttp-client` verifies with, one copy in the graph.
+ed25519-dalek = "2"
+# Signs the version 2 relay weights objects of the tests (`rust/src/ohttp_weights_v2.rs`): the
+# ML-DSA-87 implementation and version `zodl-ohttp-client` verifies with.
+ml-dsa = { version = "=0.1.2", default-features = false }
+# Checks the process-wide TLS provider `zcashlc_init_on_load` installs, and that the later ring
+# installs of the Tor and voting crates are refused without a panic (`rust/src/ohttp_engine.rs`).
+# Already in the graph with ring (through `zcash_client_backend`'s Tor support).
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Authenticated response fixtures exercise the real OHTTP decoder.
 aes-gcm = "0.10"
 hkdf = "0.12"
@@ -213,6 +240,12 @@ gpu = ["slipstream-core/gpu"]
 # prefix too.
 ohttp-trace = ["slipstream-core/client-trace"]
 
+# The device benchmark entry points (`zcashlc_ohttp_seal_benchmark`,
+# `zcashlc_ohttp_envelope_v2_benchmark`) and their synthetic fixtures. Benchmark builds only
+# (init-local-ffi.sh --device-benchmarks, the device benchmark workflow); without it both entry
+# points return false and the library carries no benchmark code or fixture.
+device-benchmarks = []
+
 [lib]
 name = "zcashlc"
 path = "rust/src/lib.rs"
@@ -255,7 +288,7 @@ strip = false
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
 # Tor hotfix: librustzcash 0.25.0 (branch michal/zcb-0.25.0-arti-0.44), moved to Arti 0.44, the
-# Arti that zodl-slipstream 0.7.0 uses. Arti 0.43's guard sampler returns no guards while the Tor
+# Arti that zodl-slipstream uses. Arti 0.43's guard sampler returns no guards while the Tor
 # consensus omits its bandwidth-weights line, so Tor never builds a circuit. Every librustzcash
 # crate in the graph is pinned to the same revision, because they depend on each other by path.
 # Remove these pins once a librustzcash release ships Arti 0.44 or later.
@@ -292,13 +325,13 @@ voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "
 voting-crypto-deps = { git = "https://github.com/zodl-inc/voting-circuits", rev = "107893858cf489e0ff5a3790434142710be915c3" }
 zakura-wallet-lib = { git = "https://github.com/zodl-inc/zakura-wallet-libraries", rev = "5164faa8176afc77063e32bd7ded475cb3f79f88" }
 
-# Slipstream 0.7.1 is the release whose own build uses the librustzcash NU8 backport (revision
-# 39f34953, the pull request's head, with the same file tree as the revision above); the crate
-# itself is unchanged from 0.7.0 apart from its version. It is not on crates.io, so it comes from
-# its signed release tag, and zodl-slipstream-gpuhash, a path dependency in that repository, comes
-# from the same tag with the same 0.1.2 code as on crates.io. Remove this patch once a 0.7 release
-# at 0.7.1 or later is on crates.io.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream", tag = "zodl_slipstream-0.7.1" }
+# The post-quantum engine (zodl-inc/slipstream-internal, the head of `main`, which carries it; not
+# released yet, and no release is planned before NU8): the TLS provider with X25519MLKEM768 (`tls::install_default_crypto_provider`), the
+# version 2 envelope installation this package hands its verifiers to (`envelope_v2::install_verifier`),
+# the engine's sender-context pool and the typed `SlipstreamError::OhttpState`. It takes
+# zodl-ohttp-client =2.7.0 from crates.io with the same two features as this package, so the graph
+# keeps one copy of that crate. Remove this pin once a zodl-slipstream release carries it.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "1f7e4aae56cc0b9c04244c98fc5f5d9c39057c09" }
 
 # The Ledger tests build the Orchard proving key once, to extract and verify a proof-bearing
 # transaction a device signed. Key generation synthesizes the Orchard circuit, which takes minutes

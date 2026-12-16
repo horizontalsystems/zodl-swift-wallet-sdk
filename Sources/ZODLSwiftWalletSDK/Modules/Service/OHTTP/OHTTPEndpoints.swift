@@ -32,6 +32,13 @@ public enum OHTTPEndpoints {
         OHTTPNative.gatewayHost(for: network)
     }
 
+    /// For a diagnostics screen: the id of the relay weights block that sets the shares of `network`'s relays now,
+    /// or an empty string for the app's own (equal) shares (no relay weights key configured, no valid block received
+    /// yet, or OHTTP off for the network).
+    public static func relayWeightsBlockID(for network: NetworkType) -> String {
+        OHTTPNative.relayWeightsBlockID(for: network)
+    }
+
     /// Optional client trace ID prefix for debug end-to-end tracking. When set, every outer OHTTP POST
     /// to the relay carries `X-Client-Trace-Id: <prefix>-<uuid>`.
     ///
@@ -55,17 +62,18 @@ public enum OHTTPEndpoints {
     /// The relay of the installed mainnet gateway; nil while OHTTP is off for mainnet.
     private static var mainnetRelayURL: String? { mainnetGatewayHost.flatMap { OHTTPNative.relayURL(for: $0) } }
 
-    /// The alias hosts the gateway serves with its own credentials (cmc, near, vote, flexa). HTTP
+    /// The alias hosts the gateway serves with its own credentials (cmc, near, vote, flexa, swapkit). HTTP
     /// destinations only: none of them is a lightwalletd gateway (``isGateway(_:)`` is false).
     private static let aliasHosts: Set<String> = [
         "cmc.zodl.com",    // CoinMarketCap price feed
         "near.zodl.com",   // NEAR 1click intents API
         "vote.zodl.com",   // Voting config / vote servers
         "flexa.zodl.com",  // Flexa REST + SSE API (mainnet gateway only)
+        "swapkit.zodl.com",  // SwapKit (Maya DEX) API (mainnet gateway only)
     ]
 
     /// Aliases the mainnet gateway serves and the testnet one does not.
-    static let mainnetOnlyAliases: Set<String> = ["flexa.zodl.com"]
+    static let mainnetOnlyAliases: Set<String> = ["flexa.zodl.com", "swapkit.zodl.com"]
 
     /// Aliases whose `Authorization` is the client's own and goes through: the gateway replaces only the
     /// placeholder publishable key the app is given, and passes a user's token as it is.
@@ -77,7 +85,7 @@ public enum OHTTPEndpoints {
     /// nothing is reached directly: a host that is not carried has no route. False while OHTTP is off
     /// for `network`.
     ///
-    /// The `cmc.zodl.com` and `near.zodl.com` aliases carry gateway-injected credentials
+    /// The `cmc.zodl.com`, `near.zodl.com` and `swapkit.zodl.com` aliases carry gateway-injected credentials
     /// (``isAliasHost(_:)``) and are reached through `proxyHostMapping`.
     public static func isProxyAllowlisted(host: String, network: NetworkType) -> Bool {
         OHTTPNative.thirdPartyCarriedAuthority(host: host, network: network) != nil
@@ -104,9 +112,10 @@ public enum OHTTPEndpoints {
         aliasHosts.contains(host.lowercased())
     }
 
-    /// The relay a request to `gatewayHost` is posted to: a configured lightwalletd gateway's own relay, or the
+    /// The relay of the requests to `gatewayHost`: a configured lightwalletd gateway's own relay, or the
     /// mainnet gateway's relay for the hosts that gateway carries (aliases, allowlisted and path-restricted
-    /// hosts). Throws for any other host: while OHTTP is off for a network, that includes its gateway host, and
+    /// hosts). With a relay list it is the stable relay, the first listed: the identity of the route and the first
+    /// source of the signed key configuration; each request is posted to a relay of the list chosen for it. Throws for any other host: while OHTTP is off for a network, that includes its gateway host, and
     /// while it is off for mainnet, the hosts the mainnet gateway carries.
     public static func relayURL(for gatewayHost: String) throws -> String {
         let lowerHost = gatewayHost.lowercased()
@@ -149,6 +158,7 @@ public enum OHTTPEndpoints {
         "1click.chaindefuser.com":   "near.zodl.com",
         "voting.valargroup.dev":     "vote.zodl.com",
         "api.flexa.co":              "flexa.zodl.com",
+        "api.swapkit.dev":           "swapkit.zodl.com",
     ]
 
     public static func proxyHost(for url: URL) -> String? {

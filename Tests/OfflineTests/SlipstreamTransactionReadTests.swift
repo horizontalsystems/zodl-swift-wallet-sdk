@@ -4,10 +4,10 @@
 //
 //  MOB-2645: a send mined while the engine was stopped read as expired after the resume. The
 //  chain tip had passed its expiry height, the block that mined it was not scanned yet, and
-//  nothing re-read the stored rows once it was, because setting a mined height bumps no
-//  `txSetVersion`. These pin the host's two answers: expiry is judged against the fully scanned
-//  height, and the rows are read again when the scan advances past a read that still held an
-//  unmined, unexpired transaction.
+//  nothing re-read the stored rows once it was, because before zodl-slipstream 0.8.0 setting a
+//  mined height bumped no `txSetVersion`. These pin the host's two answers: expiry is judged
+//  against the fully scanned height, and the rows are read again when the scan advances past a
+//  read that still held an unmined, unexpired transaction.
 //
 
 import XCTest

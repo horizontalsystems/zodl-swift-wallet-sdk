@@ -12,6 +12,84 @@ build and archive commands. An Apple Silicon host alone may still request x86_64
 generic destination. Keep `-skipMacroValidation` and an explicit `-derivedDataPath`
 outside the Xcode app's DerivedData directory on these commands.
 
+## TLS: the process-wide rustls provider offers the post-quantum key exchange
+
+The SDK now installs the Slipstream engine's rustls crypto provider (aws-lc-rs, X25519MLKEM768 offered first)
+as the process-wide default when the Rust layer initializes, and again before it creates a Tor client or opens a
+voting session, so that whichever starts first, the default is the same. Before, the Tor client installed ring.
+Nothing to change for most apps:
+
+- An app that installs a rustls provider of its own (from another Rust library in the same process) before the
+  SDK initializes keeps it; the engine's OHTTP and lightwalletd connections still offer X25519MLKEM768, since the
+  engine passes its provider to them explicitly. The TLS clients that use the default (Arti's TLS to Tor relays,
+  `zcash_client_backend`'s Tor HTTP client) follow that provider.
+- Arti's ClientHello to Tor relays now carries an X25519MLKEM768 key share, so it differs from the one the SDK sent
+  before.
+- With two rustls providers linked, rustls no longer picks a default by itself: Rust code in the same process that
+  builds a TLS client from the default before the SDK initializes panics. Initialize the SDK first.
+- Each XCFramework slice grows (about 1.5 MB or more): aws-lc is linked next to ring, which the Tor support of
+  `zcash_client_backend` still needs.
+- A build of the XCFramework outside the SDK's scripts must keep `IPHONEOS_DEPLOYMENT_TARGET` set for the iOS
+  slices (16.0). Without it aws-lc is compiled for another minimum and the link fails with an undefined
+  `___chkstk_darwin`.
+
+## OHTTP version 2 envelope in the sync engine
+
+The version 2 settings of `OHTTPConfiguration` now reach the Slipstream engine too, which reads the version 2
+envelope through the SDK's own verifier of the network (one verification budget and one anti-rollback state per
+network for both).
+
+- Call `OHTTPEndpoints.configure(_:)` before the first sync. The engine gets the settings once `configure(_:)`
+  accepted the whole configuration (and again before each sync start or voting session). A sync session that is
+  running when the settings change keeps the ones it started with; the next session uses the new ones.
+- The engine keeps the verifier it got for the process. Once `configure(_:)` accepted a network's version 2
+  keys, it refuses any configuration with other post-quantum settings for that network (other keys, floor, minimum
+  generation or state directory) or without them, `nil` included (OHTTP off), with
+  `ZcashError.ohttpConfigurationInvalid` naming `signing_pubkey_v2_ed25519`, and the configuration in force stays.
+  Turn version 2 off, or change its keys, by shipping a release with the new settings (the change applies after a
+  restart); a planned key rotation uses the successor pair (`signingPublicKeyV2Ed25519Next` /
+  `signingPublicKeyPQNext`), carried ahead of time. An app that reconfigures from a remote configuration while
+  running gets the whole new configuration refused when a post-quantum value of such a network differs (relay or
+  gateway changes included): keep the configuration in force and apply the new one at the next launch. The relay
+  weights key (`relayWeightsPublicKeyPQ`) may change. Tests that turn
+  version 2 on cannot turn it off again in the same process.
+- `clearSenderPool()` also empties the engine's pool; a sync that is running refills it as it seals, so clear it
+  after the sync stopped when the app goes to the background.
+- `ZcashError` and `ZcashErrorCode` have two new cases. An exhaustive `switch` over either stops compiling until
+  they are handled:
+  - `rustSlipstreamOhttpEnvelopeStateFailed(_:)` (`ZRUST0192`): the sync failed because the network's version 2
+    anti-rollback state cannot be read, or its storage fails. Its `OHTTPEnvelopeV2StateStatus` says what the check found.
+  - `rustOhttpEnvelopeV2StateReset(_:)` (`ZRUST0193`): `OHTTPEndpoints.resetEnvelopeV2State(for:)` removed
+    nothing (or, after removing the state, the engine refused the verifier again: the message says which).
+
+The status is read from the shared state when the sync fails, so the attribution is by the state, not by the
+engine's error: any failed pass while the state fails is reported as the state's failure. A write failure only the
+engine met is reported as `rustSlipstreamSyncFailed`.
+
+A state that cannot be read (damaged) or that holds the other network's state (a misplaced file, which the reset
+does not touch) blocks every key fetch of the network, the SDK's and
+the engine's, until the app repairs it. A state whose storage fails (protected data before the first unlock, a full
+disk) repairs itself once the storage works again.
+
+```swift
+case .rustSlipstreamOhttpEnvelopeStateFailed(let status):
+    if status.isRepairedByReset {
+        // The stored state cannot be read (damaged, or written by a newer release before a downgrade). Removing it
+        // is the app's decision, never automatic: until the next envelope is accepted, only the release's floors and
+        // keys protect against an older envelope. Offer it (a user action, or a support flow), and only then call
+        // `try OHTTPEndpoints.resetEnvelopeV2State(for: network)` and restart the sync (the running session keeps
+        // its failure).
+    } else if status == .otherNetwork {
+        // The network's state file (`ohttp-anti-rollback-<network>.bin` in `envelopeV2StateDirectory`) holds the other
+        // network's state: a file copied or moved there. The reset does not touch it; find out how it got there.
+    } else {
+        // The storage fails (for example before the first unlock): retry later.
+    }
+case .rustOhttpEnvelopeV2StateReset:
+    // Nothing was removed: the state reads again, holds the other network's state, or its storage fails.
+    break
+```
+
 ## OHTTP configuration at runtime
 
 The OHTTP gateway hosts, relay URLs, key DNS names and signing keys are no longer source-build
@@ -34,7 +112,7 @@ Passing `nil`, or never calling `configure`, leaves OHTTP off:
 
 - While OHTTP is off for a network, that network's gateway host is treated as a plain lightwalletd
   server.
-- Requests to the proxied third-party hosts (the CoinMarketCap, NEAR and Flexa aliases) fail.
+- Requests to the proxied third-party hosts (the CoinMarketCap, NEAR, Flexa and SwapKit aliases) fail.
 - Predefined-server voting is reached directly when the wallet's network has no configuration
   (Tor still applies). With a configuration for that network it rides OHTTP and fails closed.
 
@@ -50,6 +128,28 @@ Other API changes:
 
 Compiled OHTTP values used to be observable in the binaries; they no longer are, but the values the
 app passes to `configure` are in the app and subject to its own protection.
+
+## OHTTP: no second post after an outer 400 or 422, and relay lists
+
+An OHTTP request answered with an outer `400` or `422` was sealed afresh and posted once more. It now
+fails with that status, and the next request fetches the key configuration afresh. Code that relied
+on the transport's own second post must retry at the call site, and only for a request that is
+harmless to run twice: never for a transaction submission, since the outer status does not prove
+that the first post did not reach the gateway.
+
+`OHTTPNetworkConfiguration.relayURL` may now list several relays, separated by `,`:
+
+```swift
+OHTTPNetworkConfiguration(
+    gatewayHost: "ohttp-gateway.example",
+    relayURL: "https://relay-a.example/relay,https://relay-b.example/relay",
+    keysDNSName: "ohttp-keys.example",
+    signingPublicKey: signingKeyHex
+)
+```
+
+A single relay URL means what it did. `OHTTPEndpoints.relayURL(for:)` returns the first relay of a
+list; requests are spread over all of them.
 
 ## OHTTP passthrough hosts come from the gateway's third-party host list
 

@@ -6,7 +6,69 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
+  through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
+  `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and
+  `zcashlc_ohttp_take_relay_weights(profile, gateway_host, json, now_secs)`: after a key fetch whose envelope
+  gave no valid relay weights object while one is due, the relays to ask for the object alone, and the taking
+  of the object of such an envelope (its key is not used).
+- `OhttpKey` carries the key as `key`/`key_len` (33 bytes classic as before, `HYBRID_KEY_BYTES` for the
+  hybrid suite MLKEM1024-P384) and its `suite` (KEM id). `zcashlc_ohttp_encapsulate` takes `key_len`
+  after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
+  first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
+  current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+- `zcashlc_init_on_load` installs the Slipstream engine's rustls provider (aws-lc-rs, X25519MLKEM768 offered
+  first) as the process-wide default unless one is installed already; the Tor runtime constructors
+  (`zcashlc_create_tor_runtime`, `zcashlc_tor_startup_begin_v1`) and the voting session do the same before they
+  create a TLS client, so the order is the same whichever runs first. Arti's TLS (the SDK's Tor and the engine's)
+  offers the hybrid key exchange. The library links aws-lc as well as ring (about 1.5 MB or more per slice); iOS
+  builds need `IPHONEOS_DEPLOYMENT_TARGET`.
+- `zcashlc_ohttp_configure_envelope_v2` refuses any change of the post-quantum settings of a network whose
+  version 2 verifier the engine has (`signing_pubkey_v2_ed25519`), removal included, until the app restarts: the
+  engine keeps the verifier it got for the process. A planned rotation uses the successor pair (`*_next`). `zcashlc_slipstream_start`, the anchor lookup and the voting session open hand the engine the
+  version 2 verifiers it does not have yet first, and fail if it refuses one.
+- `zcashlc_ohttp_sender_pool_clear` also empties the engine's pool (`sender_pool::clear`).
+
 ### Added
+
+- `zcashlc_ohttp_envelope_v2_hand_off()`: hands the Slipstream engine each network's version 2 verifier it does not
+  have yet (`envelope_v2::install_verifier`: the same verifier, budget and anti-rollback state). Call it once the
+  whole OHTTP configuration is accepted; engine clients created afterwards read the version 2 envelope, a running
+  sync session keeps its setup.
+- `zcashlc_ohttp_envelope_v2_state_status(is_testnet)`: the network's anti-rollback state, shared by the library
+  and the engine: 0 version 2 off, 1 readable, 2 unreadable, 3 another network's, 4 storage failing, -1 internal
+  failure. `zcashlc_ohttp_envelope_v2_state_reset(is_testnet)`: removes an unreadable state (2) under its
+  writers' lock, then both layers fetch the network's key configuration afresh; refused (false, last error set)
+  otherwise.
+- `zcashlc_slipstream_ohttp_seal_stats_json` and `zcashlc_slipstream_ohttp_seal_stats_reset`: the engine's sealing
+  statistics (counts and durations only) as JSON, for device measurements. Only in a library built with the
+  feature `ohttp-trace`; elsewhere null and a no-op.
+
+- `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
+  `Accept` value of a gateway (the version 2 envelope's for a network that requires it).
+- `zcashlc_ohttp_configure_envelope_v2` (`FfiOhttpEnvelopeV2Config`: `signing_pubkey_v2_ed25519`,
+  `signing_pubkey_pq`, their `_next` successors, `min_signing_generation`, `pq_floor`,
+  `relay_weights_pubkey_pq`): each network's post-quantum settings; the version 2 key-configuration
+  envelope with its anti-rollback state in an app-private directory (absolute), off by default. Refused:
+  version 2 keys without the directory, `min_signing_generation` without the key pair or above its
+  generations, `pq1` without the version 2 envelope. Keys and `pq_floor` are trimmed and read in either
+  case. A well-formed `relay_weights_pubkey_pq` on a network with the version 2 envelope on and a
+  `relay_weights_pubkey` turns version 2 relay weights on (state file
+  `ohttp-relay-weights-v2-<network>.bin` in the same directory); a malformed one is logged and left out.
+- `zcashlc_ohttp_relay_permitted`: whether a request of a gateway may go to a relay now (false only for
+  a relay a valid version 2 relay weights object excludes).
+- `zcashlc_ohttp_sender_pool_stats` (`FfiOhttpSenderPoolStats`), `zcashlc_ohttp_sender_pool_warm`,
+  `zcashlc_ohttp_sender_pool_clear`: the pool of prepared sender contexts of the hybrid suite.
+- `zcashlc_ohttp_dns_v2_required`, `zcashlc_ohttp_doh_v2_manifest_url`,
+  `zcashlc_ohttp_doh_v2_part_urls`, `zcashlc_ohttp_doh_v2_assemble`: the version 2 envelope from DNS
+  (manifest and parts), verified with `zcashlc_ohttp_verify_key_config`.
+- `zcashlc_ohttp_seal_benchmark` and `zcashlc_ohttp_envelope_v2_benchmark`: sealing times, classic and
+  hybrid, inline and prepared, and the verification and first acceptance of a synthetic version 2
+  envelope. Their code and fixtures are only in a library built with the feature `device-benchmarks`
+  (benchmark builds); elsewhere both return false with the last error set. The Swift wrappers are
+  debug-only.
 
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
@@ -14,6 +76,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns the 32-byte id as a boxed slice, to free with `zcashlc_free_boxed_slice`. It returns null, with a
   last error, when an argument is not exactly 32 bytes or a root is not a canonical Pallas field element.
 
+- `zcashlc_ohttp_configure_v2(const FfiOhttpNetworkConfigV2 *mainnet, const FfiOhttpNetworkConfigV2 *testnet)`
+  installs the OHTTP configuration as `zcashlc_ohttp_configure` does, each network with an optional relay
+  weights key: `FfiOhttpNetworkConfigV2` is `FfiOhttpNetworkConfigV1`'s fields, in its order, then
+  `relay_weights_pubkey` / `relay_weights_pubkey_len` (64 hex digits, or length zero for none). A malformed
+  key, the network's own signing key, or a key of the other network (its signing or relay weights key) is
+  refused with a last error that names the network and `relay_weights_pubkey`, never the value. `zcashlc_ohttp_configure` is unchanged (no key).
+- `zcashlc_ohttp_relay_weights_block_id(bool is_testnet)` returns the id of the relay weights block in force
+  for the network, or an empty string for the app's own shares; freed with `zcashlc_string_free`.
 - `zcashlc_ohttp_configure(const FfiOhttpNetworkConfigV1 *mainnet, const FfiOhttpNetworkConfigV1 *testnet)`
   installs the OHTTP configuration of both networks, replacing the one installed before.
   `FfiOhttpNetworkConfigV1` holds a network's gateway host, relay URL, keys DNS name and signing key
@@ -84,13 +154,48 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     opener out sets the field to null first.
   - `zcashlc_ohttp_complete(profile, opener, outer_status, content_type, body, body_len, attempt)` classifies the
     relay's answer and opens a sealed one. It takes the opener by value and consumes it in every case, errors
-    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the key configuration must be
-    fetched again (1), the request was refused (2, with the outer status and the start of its body in `detail`)
-    or the success status was not labelled `message/ohttp-chunked-res` (3). Free it with `zcashlc_free_ohttp_outcome`.
+    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the answer was an outer `400` or
+    `422` (1, with the outer status: drop the cached key configuration so that the next request fetches it
+    afresh, and fail this request without posting it again), the request was refused (2, with the outer status
+    and the size of its body, `<N bytes>`, in `detail`, never its text) or the success status was not labelled
+    `message/ohttp-chunked-res` (3, with only a fixed media type or `<not a media type>` in `detail`). Pass
+    `attempt` 0. Free it with `zcashlc_free_ohttp_outcome`.
   - `zcashlc_ohttp_opener_free` releases an opener whose post failed before `zcashlc_ohttp_complete`.
   - `zcashlc_ohttp_signed_config_url` derives the signed-configuration URL from the relay URL (free the string
     with `zcashlc_string_free`); `zcashlc_ohttp_profile_info` returns the profile's request headers and
     key-cache rules as an `OhttpProfileInfo`, freed with `zcashlc_free_ohttp_profile_info`.
+
+- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0 to 2.4.0).
+  `zcashlc_ohttp_relay_url_for` returns the stable relay, the first of the list, as before; use it for the
+  key-configuration cache, the health route and the first key-configuration fetch. Every string below is
+  freed with `zcashlc_string_free`, and a host that is not a configured gateway gives NULL with no last error.
+  - `zcashlc_ohttp_choose_relay_for(gateway_host, gateway_host_len)` returns the relay for ONE post, a fresh
+    choice on every call (each relay an equal share, a relay held out after a reported failure passed over).
+    Use that one string for the post, its `Retry-After` pause and its report; never key a cache on it.
+  - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
+    configuration order, one per line (`\n`-separated), the stable relay first: the order of the
+    key-configuration fetch.
+  - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len, probe_out)`
+    chooses as `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the
+    caller cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never
+    takes a probe. `probe_out` receives the choice's probe token (a `u64`, 0 for a post that is no probe): pass
+    it back unchanged with the post's report, so that a late report never ends a newer probe. NULL, with no last
+    error, when no relay can take the request now: fail it locally, nothing sent.
+  - `zcashlc_ohttp_note_relay_answered_of(relay_url, relay_url_len, probe)` reports an outer status for
+    which `zcashlc_ohttp_relay_status_answered(status)` is true (400, 409, 413, 415, 422, 426): neutral, it
+    ends the relay's probe. The request is still refused and never sent again.
+  - `zcashlc_ohttp_note_relay_pause(relay_url, relay_url_len, delay_ms)` records a relay's `429` pause, so that
+    `zcashlc_ohttp_choose_relay_for` passes it over while another relay of the list is not paused. A choice may
+    make its request the probe of a relay whose hold just ended: ask for one only for a request that will be sent.
+  - `zcashlc_ohttp_relay_clock_now()` reads the monotonic relay clock (nanoseconds); read it just before a post.
+  - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a post that failed
+    through that relay (no connection, a broken exchange, an answer that does not open, a success that is no
+    sealed answer, or an outer status for which `zcashlc_ohttp_relay_status_fails_over(status)` is true);
+    `zcashlc_ohttp_note_relay_success_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a sealed answer
+    that completed; `probe` is the post's token from its choice (0 without one). `sent_at_ns` is the clock reading taken before the post, so a late report neither ends nor
+    lengthens a newer hold. Both return false, with a last error, only for a URL that is not UTF-8. Do not
+    report a cancellation, a size-limit failure or a timeout of the caller's own short deadline, and never
+    send a request again because of a report.
 
 - The wallet half of the transparent-address checks, for a host whose server half rides the OHTTP transport
   (the Tor gRPC path keeps doing both inside `zcashlc_tor_lwd_conn_*`):
@@ -652,6 +757,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `upgrade_gate_bypass` the first. No struct layout or signature changes. A scheduled run that is
   already committed keeps broadcasting what it has built, but rebuilding an expired transaction,
   and replanning after a restart, wait until NU8 activates; immediate migration continues.
+
+- `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
+  server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
+  a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60
+  seconds and retried; one that failed sooner already read `0`), after an attempt of the first sync
+  fails before it refreshed the chain tip until an attempt refreshes it, and once synced, from the
+  second outstanding tip-probe or catch-up failure until the wallet is back at the server tip. `2`
+  (error) from the fifth failure is unchanged. The struct layout and every function signature are
+  unchanged.
+
+- The Slipstream engine is `zodl-slipstream` 0.8.0, on `zodl-ohttp-client` 2.6.0
+  (was 0.7.0, on 2.1.0; see its changelog, section "0.8.0"). Its own OHTTP requests are spread over
+  the relays of a relay list, by the signed relay weights where `zcashlc_ohttp_configure_v2`
+  installed a relay weights key (0.7.0 posted every request through the first relay), an outer
+  `400` or `422` fails the request instead of sending it a second time, and a relay refusal in an
+  error message shows the size of its body, never its text.
+
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
@@ -1211,6 +1333,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `migration_finalize::extract_tx`, goes with it — the FFI entry point was its only caller.
 
 ### Fixed
+
+- A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) no longer
+  fails when another connection writes to the wallet database while the pass writes to it. Such a
+  pass is retried after 5 seconds, then 15 seconds, and `FfiSlipstreamSnapshot.state` stays `1`
+  (syncing); before, the first pass after a start could read `2` (error) and recovered only 15
+  seconds later. Once those three attempts are spent, it fails as before. No caller changes are
+  needed.
+
+- `FfiSlipstreamSnapshot.tx_set_version` (from `zcashlc_slipstream_snapshot`) moves when a stored
+  transaction is mined, or un-mined by a reorg or a truncate. Before, scanning the block that mines
+  the wallet's own stored send only set its mined height, so a host that re-reads transactions
+  only when the version moves kept the send unmined, and showed it expired once the chain tip
+  passed its expiry height. A transaction that expires unmined still does not move it. The struct
+  layout and every function signature are unchanged.
 
 - `zcashlc_voting_session_open` with a null `TorRuntime` and `is_custom_server` false opens an
   OHTTP session when the round's chain or PIR endpoints include `svote.zcashlabs.com`,

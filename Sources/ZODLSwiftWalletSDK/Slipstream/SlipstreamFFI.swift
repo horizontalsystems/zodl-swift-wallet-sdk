@@ -60,8 +60,9 @@ public struct SlipstreamSnapshot {
     /// (`WalletSummary.withSpendableMasked()`).
     public let tipFresh: UInt8
     /// [E-4] Monotonic version of the wallet's stored transaction set (enhancement writes,
-    /// mempool hits, boundary reconcile-linkage transitions, submit pokes). Host rule:
-    /// version moved since the last poll → re-fetch transactions + publish.
+    /// mempool hits, a stored transaction mined or un-mined, boundary reconcile-linkage
+    /// transitions, submit pokes). A transaction that expires unmined does not move it. Host
+    /// rule: version moved since the last poll → re-fetch transactions + publish.
     public let txSetVersion: UInt64
 
     init(_ cSnapshot: FfiSlipstreamSnapshot) {

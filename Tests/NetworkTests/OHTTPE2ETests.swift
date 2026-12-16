@@ -543,8 +543,9 @@ final class OHTTPE2ETests: ZcashTestCase {
         }
 
         // Test 1: CMC quotes endpoint — the gateway should inject X-CMC_PRO_API_KEY and return 200.
-        // Uses the exact endpoint allowed by mainnet BACKENDS_POLICY (GET /v1/cryptocurrency/quotes/latest).
-        let cmcURL = URL(string: "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=ZEC")!
+        // The gateway policy allows this quotes query only as `symbol=ZEC&convert=<fiat>`, in that order (the query the
+        // app sends); any other query string is refused with 403 before it reaches the provider.
+        let cmcURL = URL(string: "https://pro-api.coinmarketcap.com/v1/cryptocurrency/quotes/latest?symbol=ZEC&convert=USD")!
         if OHTTPEndpoints.proxyURL(for: cmcURL) != nil {
             log("CMC: routing via cmc.zodl.com OHTTP proxy (\(mode))")
             let (_, response) = try await externalAPIRequest(url: cmcURL, viaTor: tor, synchronizer: synchronizer)
