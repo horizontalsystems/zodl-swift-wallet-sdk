@@ -8,9 +8,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Added
 
-- One sync pass answers up to 500 rounds of post-quantum transparent history requests (about 60,500 blocks of each account's post-quantum address), up from 64, so a wallet far behind the chain tip needs fewer passes to find its payments. No call site changes.
 - The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
-  for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. It asks
+  for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. A pass
+  answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
+  continues on the next pass. It asks
   only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Over Tor,
   post-quantum history is not fetched yet, because librustzcash's protocol definitions do not carry the
   server's post-quantum flag. With a server that does not advertise that support, over Tor, or on a custom
