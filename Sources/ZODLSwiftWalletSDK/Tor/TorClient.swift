@@ -649,7 +649,7 @@ public class TorLwdConn {
         let buffer = UnsafeBufferPointer<UInt8>(start: rawPtr, count: Int(slice.len))
         let data = Data(buffer: buffer)
 
-        // UPSTREAM(lrz): librustzcash's copy of the lightwalletd protocol has no pqTransparentSupport field (lightwallet-protocol v0.7.0, field 19), so over Tor the server's support reads false and post-quantum history is not fetched; read the field once zcash_client_backend's proto has it.
+        // UPSTREAM(lrz): librustzcash's copy of the lightwalletd protocol has no pqTransparentSupport field (lightwallet-protocol v0.7.0, field 19), so over the direct Tor connection (`TorLwdConn`) the server's support reads false and post-quantum history is not fetched; read the field once zcash_client_backend's proto has it.
         do {
             let info = try LightdInfo(serializedBytes: data)
             return info

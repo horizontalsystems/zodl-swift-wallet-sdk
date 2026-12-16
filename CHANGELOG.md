@@ -12,10 +12,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. A pass
   answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
   continues on the next pass. It asks
-  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Over Tor,
-  post-quantum history is not fetched yet, because librustzcash's protocol definitions do not carry the
-  server's post-quantum flag. With a server that does not advertise that support, over Tor, or on a custom
-  network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
+  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Through a
+  light wallet server reached directly over Tor, the sync does not fetch post-quantum history yet, because
+  librustzcash's protocol definitions do not carry the server's post-quantum flag. Through an OHTTP gateway it
+  is fetched, with Tor on too. With a server that does not advertise that support, directly over Tor, or on a
+  custom network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
   asking about a transparent address does. A window of blocks whose reply holds more than 12,100
   transactions is fetched again in smaller pieces, down to one block, so that a receiver paid that much
@@ -102,8 +103,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `valuePendingSpendability` before that, even under a policy that allows zero-confirmation shielding.
     A post-quantum coin worth no more than the ZIP 317 marginal fee (5,000
     zatoshis today) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
-    only from a light wallet server that supports post-quantum transparent addresses, and not over Tor yet;
-    coins it has not found are not in the value. Shielding never spends it, and it is not
+    only from a light wallet server that supports post-quantum transparent addresses, and not through a
+    server reached directly over Tor yet; coins it has not found are not in the value. Shielding never spends it, and it is not
     part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
@@ -121,8 +122,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     is issued, every call returns that same address, whether or not it has been paid: the call never issues a
     second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
     on the blockchain. The sync finds payments to this address only from a light wallet server that supports
-    post-quantum transparent addresses, and not over Tor yet; until then they do not appear in balances or
-    history. It throws
+    post-quantum transparent addresses, and not through a server reached directly over Tor yet; until then
+    they do not appear in balances or history. It throws
     `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
     receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`, then try again;
     `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as
