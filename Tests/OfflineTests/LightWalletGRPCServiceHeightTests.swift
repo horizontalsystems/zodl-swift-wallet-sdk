@@ -3,6 +3,7 @@
 //  OfflineTests
 //
 
+import GRPC
 import XCTest
 @testable import TestUtils
 @testable import ZODLSwiftWalletSDK
@@ -183,5 +184,75 @@ final class LightWalletGRPCServiceHeightTests: ZcashTestCase {
             received.append(utxo.height)
         }
         XCTAssertEqual(received, [BlockHeight(Int32.max)])
+    }
+
+    // MARK: - getTaddressTransactions
+
+    /// A reader that stops reading a busy reply, as the post-quantum history does when it splits its window, must stop
+    /// the call too. Dropping the response stream alone leaves the server sending until it is done.
+    func testStoppingTheReaderCancelsTheTaddressTransactionsCall() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(
+            count: 10_000,
+            interval: .milliseconds(5),
+            failure: nil
+        )
+
+        var received = 0
+        // The stream goes out of scope when the reader is done, as it does in the enhancer.
+        do {
+            let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+            for try await _ in stream {
+                received += 1
+                if received == 3 {
+                    break
+                }
+            }
+        }
+        XCTAssertEqual(received, 3)
+
+        let deadline = Date().addingTimeInterval(5)
+        while server.taddressEnding == nil && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(server.taddressEnding, .cancelledByClient, "The server must see the call cancelled. Sent \(server.taddressSent).")
+        XCTAssertLessThan(server.taddressSent, 1_000, "The server must stop long before it has sent everything.")
+    }
+
+    func testAFullTaddressTransactionsReplyIsReadToTheEnd() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(count: 25, interval: .milliseconds(1), failure: nil)
+
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        var heights: [UInt64] = []
+        for try await transaction in stream {
+            heights.append(transaction.height)
+        }
+        XCTAssertEqual(heights, Array(1...25))
+        XCTAssertEqual(server.taddressEnding, .completed)
+    }
+
+    func testAServerErrorOnTheTaddressTransactionsCallFailsWithServiceGetTaddressTxidsFailed() async throws {
+        let server = try makeServer()
+        server.taddressReply = HeightReportingLightwalletd.TaddressReply(
+            count: 2,
+            interval: .milliseconds(1),
+            failure: GRPCStatus(code: .internalError, message: "the server cannot serve this")
+        )
+
+        let stream = try makeService(for: server).getTaddressTransactions(TransparentAddressBlockFilter(), mode: .direct)
+
+        var received = 0
+        do {
+            for try await _ in stream {
+                received += 1
+            }
+            XCTFail("Expected the stream to fail.")
+        } catch ZcashError.serviceGetTaddressTxidsFailed {
+        } catch {
+            XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed but got \(error).")
+        }
+        XCTAssertEqual(received, 2, "The transactions before the failure are delivered.")
     }
 }

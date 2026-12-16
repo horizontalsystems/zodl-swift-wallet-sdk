@@ -427,19 +427,32 @@ class LightWalletGRPCService: LightWalletService {
             throw ZcashError.grpcServiceCalledWithTorMode
         }
 
-        let stream = compactTxStreamer.getTaddressTransactions(
+        // Dropping a response stream does not cancel its call, so the call is kept and cancelled when the reader stops,
+        // whether it stops early or the stream ends. Otherwise a busy reply keeps downloading until the server is done
+        // or the streaming deadline passes.
+        let call = compactTxStreamer.makeGetTaddressTransactionsCall(
             request,
             callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
         )
-        var iterator = stream.makeAsyncIterator()
 
-        return AsyncThrowingStream() {
-            do {
-                guard let rawTransaction = try await iterator.next() else { return nil }
-                return rawTransaction
-            } catch {
-                let serviceError = error.mapToServiceError()
-                throw ZcashError.serviceGetTaddressTxidsFailed(serviceError)
+        return AsyncThrowingStream { continuation in
+            let reader = Task {
+                do {
+                    for try await rawTransaction in call.responseStream {
+                        continuation.yield(rawTransaction)
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    // The reader stopped, so nobody is left to see an error.
+                    continuation.finish()
+                } catch {
+                    let serviceError = error.mapToServiceError()
+                    continuation.finish(throwing: ZcashError.serviceGetTaddressTxidsFailed(serviceError))
+                }
+            }
+            continuation.onTermination = { _ in
+                reader.cancel()
+                call.cancel()
             }
         }
     }
