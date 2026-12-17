@@ -1,6 +1,6 @@
-//! The wallet summary reports an account's post-quantum coins in `quantum_safe_balance`, not in
-//! `unshielded`, except for a dust coin that librustzcash counts in `unshielded` as part of a larger
-//! group of coins.
+//! The wallet summary reports an account's post-quantum coins in `quantum_safe_balance`, as
+//! librustzcash's `AccountBalance::pq_balance()` counts them, and not in `unshielded`, except for a
+//! dust coin that librustzcash counts in `unshielded` as part of a larger group of coins.
 
 use std::collections::HashMap;
 use std::time::Instant;

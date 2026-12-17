@@ -65,8 +65,9 @@ public struct AccountBalance: Equatable {
     /// fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment
     /// `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires, so
-    /// the moved value never leaves the account's total. It is read right after the other balances, under
-    /// the payment rule, and a write that lands between the two reads shows up in the next summary. While
+    /// the moved value never leaves the account's total. It is librustzcash's post-quantum balance from the
+    /// same summary as the other balances: a coin is spendable when a payment may spend it under the
+    /// confirmation policy's per-coin confirmations, as above. While
     /// `SlipstreamSynchronizer` restores a wallet, it reports each account's whole balance in one shielded pool, post-quantum coins included, and this balance is zero.
     @_spi(QuantumSafe)
     public let quantumSafeBalance: PoolBalance
