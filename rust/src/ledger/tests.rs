@@ -10,6 +10,7 @@ use pczt::roles::{
     combiner::Combiner, creator::Creator, io_finalizer::IoFinalizer, signer::Signer,
     spend_finalizer::SpendFinalizer, tx_extractor::TransactionExtractor,
 };
+use pczt_ledger::{limits::Section, plan::UserAddressRefusal};
 use transparent::bundle::{OutPoint, TxOut};
 use zcash_address::unified::{Fvk, Revision, Ufvk, Uitem};
 use zcash_keys::keys::{
@@ -1140,6 +1141,7 @@ fn an_account_check_does_not_start_the_review() {
     );
 }
 
+/// Pins the lowest Zcash app version the SDK accepts, 3.12.0.
 #[test]
 fn the_app_version_floor_is_3_12_0() {
     for (version, expected) in [
@@ -2079,8 +2081,6 @@ fn an_apply_error_that_is_not_an_invalid_pczt_stays_a_malformed_reply() {
 
 #[test]
 fn an_update_does_not_clear_too_many_other_accounts() {
-    use pczt_ledger::{limits::Section, plan::UserAddressRefusal};
-
     let kind = |violations: Vec<LedgerViolation>| {
         session_error(&SessionError::Validation(violations), false).kind()
     };

@@ -1422,7 +1422,7 @@ public enum ZcashError: Equatable, Error {
     /// The transaction pays more other accounts of the device than the Zcash app accepts in one transaction (4).
     /// Nothing was sent to the device. Updating the Zcash app does not help. Not restartable: split the payment into
     /// transactions that each pay at most 4 other accounts of the device.
-    /// - `reason` names the output and the rule; it carries no address, key or amount.
+    /// - `reason` explains which limit was hit; it carries no address, key or amount.
     /// ZLEDG0026
     case ledgerOutputNotReviewable(_ reason: String)
 

@@ -73,8 +73,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a transaction with a zero-valued shielded output to an address the account's keys open, such as a
   0 ZEC payment carrying a memo (`LimitViolation::ZeroValuedOutputNotReviewed`): the Zcash app from
   3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
-  and before `OutputNotReviewable`, so an unreviewable output beside it never turns it into
-  `AppTooOld` or `OutputNotReviewable`.
+  and before `OutputNotReviewable`, so an app-age refusal or too many other accounts never turns it
+  into `AppTooOld` or `OutputNotReviewable`.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and
@@ -994,7 +994,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_ledger_sign_session_new` takes two more trailing arguments, `const FfiLedgerSiblingAccount
   *siblings, uintptr_t siblings_len`: the wallet's other accounts of the same device, by uuid and paired
   ZIP 32 index. An output paying one of them is shown by a Zcash app from 3.10.0 as that account. Pass
-  `NULL, 0` for none. The signing account is skipped when listed; an entry that is not an account of
+  `NULL, 0` for none. An entry for the signing account is skipped once its index is valid (below 2^31);
+  an index of 2^31 or more is refused for any entry. An entry that is not an account of
   the wallet, has the signing account's index, has no Orchard viewing key, or has an index above 100
   fails the call with `InvalidInput`. Existing callers must pass the two new arguments.
 

@@ -868,12 +868,12 @@ final class LedgerErrorMappingTests: XCTestCase {
         XCTAssertEqual(userAddress.code, .ledgerUserAddressRefused)
         XCTAssertEqual(userAddress.ledgerIsRestartable, false)
 
-        let notReviewable = LedgerFFIError(kind: .outputNotReviewable, statusWord: nil, isTransient: false, isRestartable: false, reason: "old app")
+        let notReviewable = LedgerFFIError(kind: .outputNotReviewable, statusWord: nil, isTransient: false, isRestartable: false, reason: "too many other accounts")
             .zcashError
         guard case let .ledgerOutputNotReviewable(notReviewableReason) = notReviewable else {
             return XCTFail("Unexpected error \(notReviewable.code)")
         }
-        XCTAssertEqual(notReviewableReason, "old app")
+        XCTAssertEqual(notReviewableReason, "too many other accounts")
         XCTAssertEqual(notReviewable.code, .ledgerOutputNotReviewable)
         XCTAssertEqual(notReviewable.ledgerIsRestartable, false)
     }

@@ -71,8 +71,10 @@ public struct LedgerAppVersion: Equatable, Hashable, Codable, Sendable, CustomSt
     public let supportsPczt: Bool
 
     /// Whether this version shows the whole unified address a payment was sent to when it reviews a
-    /// transaction. It is `true` for every app this SDK pairs and signs with, and `false` only for an app
-    /// older than 3.11.0, for which ``supportsPczt`` is also `false`.
+    /// transaction. It is `true` for every app this SDK pairs and signs with, and `false` only for a version
+    /// read from a device older than 3.11.0, for which ``supportsPczt`` is also `false`. A value decoded
+    /// from an earlier SDK's encoding is `false` whatever the app; read the version from the device again
+    /// for the real answer.
     public let supportsUserAddressExtension: Bool
 
     public var description: String {
@@ -121,7 +123,8 @@ public struct LedgerAccountBinding: Equatable, Hashable, Codable, Sendable {
 ///
 /// Passed to `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`:
 /// a Zcash app from 3.10.0 shows an output that pays one of these accounts as that account, rather than as
-/// an address.
+/// an address. One transaction may pay at most 4 of the listed accounts; more is refused with
+/// ``ZcashError/ledgerOutputNotReviewable(_:)``.
 public struct LedgerSiblingAccount: Equatable, Hashable, Sendable {
     /// The account in the wallet.
     public let accountUUID: AccountUUID

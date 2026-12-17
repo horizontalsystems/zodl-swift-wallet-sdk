@@ -244,7 +244,7 @@ into up to four outputs of at least 0.1 ZEC each, unchanged.
 
 ## Errors
 
-Every Ledger failure is a `ZcashError` from the `ledger` family (`ZLEDG0001`–`ZLEDG0024`), or
+Every Ledger failure is a `ZcashError` from the `ledger` family (`ZLEDG0001`–`ZLEDG0026`), or
 `CancellationError`. `ZcashError.ledgerIsRestartable` says whether a fresh attempt could succeed:
 after the user declined, after the device is not running the Zcash app or has exhausted its
 derivation budget (opening or reopening it lets a fresh attempt succeed), after a device condition
@@ -262,6 +262,8 @@ that clears (a locked device), and after a transport failure on a new connection
 | `ledgerCapsMismatch` | The app version changed during the ceremony: try again. |
 | `ledgerDeviceRefused(statusWord, isTransient)` | Any other refusal; `isTransient` for a condition that clears, such as a locked device. |
 | `ledgerTransactionNotSignable` | A device rule or limit refuses the transaction; nothing was sent. |
+| `ledgerUserAddressRefused` | An output's recorded user address does not contain the receiver it pays; nothing was sent. Not restartable: rebuild the transaction. |
+| `ledgerOutputNotReviewable` | The transaction pays more than 4 other accounts of the same Ledger in one transaction; nothing was sent. Not restartable, and no app update clears it: split the payment into transactions that each pay at most 4 of those accounts. |
 | `ledgerMalformedReply` | The reply was not what the protocol promises, or a signature did not verify. |
 | Bluetooth errors | `ledgerBluetoothUnsupported`, `ledgerBluetoothUnauthorized`, `ledgerBluetoothPoweredOff`, `ledgerDeviceNotFound`, `ledgerBluetoothConnectionFailed`, `ledgerBluetoothDisconnected`, `ledgerBluetoothPairingRefused`, `ledgerTimeout`, `ledgerTransportClosed`. |
 

@@ -788,7 +788,9 @@ public protocol Synchronizer: AnyObject {
     ///   - binding: The binding stored when the account was paired.
     ///   - siblingAccounts: The wallet's other accounts paired with the same device. A Zcash app from
     ///     3.10.0 shows an output paying one of them as that account rather than as an address. The
-    ///     signing account is skipped when listed. Pass an empty list to show every output by address.
+    ///     signing account is skipped when listed. One transaction may pay at most 4 of the listed
+    ///     accounts; more is refused with ``ZcashError/ledgerOutputNotReviewable(_:)``. Pass an empty list
+    ///     to show every output by address.
     ///   - transport: The connection to the device, such as a ``LedgerBluetoothTransport``.
     ///   - progress: Called as the ceremony advances, on an arbitrary thread.
     /// - Returns: The PCZT carrying the device's signatures. It differs from the input by more than the
@@ -798,9 +800,10 @@ public protocol Synchronizer: AnyObject {
     ///   whether a fresh attempt could succeed, or `CancellationError`. Among them:
     ///   ``ZcashError/ledgerUserAddressRefused(_:)`` when an output's recorded user address does not
     ///   contain the receiver it pays; ``ZcashError/ledgerOutputNotReviewable(_:)`` when the transaction
-    ///   pays more other accounts of the device than the Zcash app accepts in one transaction (4); ``ZcashError/ledgerInvalidInput(_:)`` when a sibling account
-    ///   was paired with another device, is not in the wallet, has no Orchard viewing key, or has a ZIP 32
-    ///   index above 100.
+    ///   pays more other accounts of the device than the Zcash app accepts in one transaction (4),
+    ///   after which nothing was sent and retrying the same transaction fails the same way;
+    ///   ``ZcashError/ledgerInvalidInput(_:)`` when a sibling account was paired with another device, is
+    ///   not in the wallet, has no Orchard viewing key, or has a ZIP 32 index above 100.
     // swiftlint:disable:next function_parameter_count
     func signPCZTWithLedger(
         pczt: Pczt,

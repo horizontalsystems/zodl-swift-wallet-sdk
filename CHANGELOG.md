@@ -272,7 +272,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Synchronizer.signPCZTWithLedger(pczt:accountUUID:binding:siblingAccounts:transport:progress:)`: the
   wallet's other accounts paired with the same Ledger device. A Zcash app from 3.10.0 shows an output
   paying one of them as that account rather than as an address. The signing account is skipped when
-  listed. A sibling paired with another device, not in the wallet, without an Orchard viewing key, or
+  listed. One transaction may pay at most 4 of the listed accounts; more is refused with
+  `ZcashError.ledgerOutputNotReviewable`. A sibling paired with another device, not in the wallet, without an Orchard viewing key, or
   at a ZIP 32 index above 100 makes the call throw `ZcashError.ledgerInvalidInput` before anything is
   sent. `signPCZTWithLedger(pczt:accountUUID:binding:transport:progress:)` still compiles and passes no
   sibling accounts. `LedgerSiblingAccount` is `Sendable`.
@@ -402,8 +403,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`ZLEDG0025`) when an output's recorded user address does not contain the receiver it pays, and
   `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the transaction pays more other accounts of the
   device than the Zcash app accepts in one transaction (4); updating the app does not help, so split
-  the payment into transactions that each pay at most 4 other accounts of the device. An exhaustive `switch` over either
-  type stops compiling until the new cases are handled. See MIGRATING.md.
+  the payment into transactions that each pay at most 4 other accounts of the device. An exhaustive
+  `switch` over either type stops compiling until the new cases are handled. See MIGRATING.md.
 - `Synchronizer.signPCZTWithLedger` throws `ZcashError.ledgerAppTooOld` only when updating the Zcash
   app would clear every reason the transaction is refused. A transaction also
   refused for a reason a newer app keeps, such as a refused user address, throws that reason's error

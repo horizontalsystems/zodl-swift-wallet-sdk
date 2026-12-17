@@ -687,7 +687,8 @@ case .ledgerUserAddressRefused:
     // transaction. Retrying the same PCZT fails the same way.
 case .ledgerOutputNotReviewable:
     // The transaction pays more other accounts of the device than the Zcash app accepts in one
-    // transaction (4). Updating the app does not help: split it into transactions that each pay
+    // transaction (4). Nothing was sent, and retrying the same transaction fails the same way, so it
+    // is not restartable. Updating the app does not help: split it into transactions that each pay
     // at most 4 other accounts of the device.
 default:
     ...

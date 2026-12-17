@@ -1442,7 +1442,14 @@ impl From<SiblingAccountError<LedgerError>> for LedgerError {
     fn from(e: SiblingAccountError<LedgerError>) -> Self {
         match e {
             SiblingAccountError::Lookup(e) => e,
-            other => LedgerError::invalid_input(other.to_string()),
+            e @ (SiblingAccountError::SigningAccountIndex { .. }
+            | SiblingAccountError::NotInWallet { .. }
+            | SiblingAccountError::PairedAtAnotherIndex { .. }
+            | SiblingAccountError::NoViewingKey { .. }
+            | SiblingAccountError::NoOrchardKey { .. }
+            | SiblingAccountError::NotDeclarable { .. }) => {
+                LedgerError::invalid_input(e.to_string())
+            }
         }
     }
 }
@@ -1754,8 +1761,9 @@ pub(crate) fn build_session(
 ///   differently.
 /// - `siblings`/`siblings_len`: the wallet's other accounts of the same device, each by uuid and
 ///   the ZIP 32 index stored when it was paired. An output paying one of them is shown on an app
-///   from v3.10.0 as that account rather than as an address. The signing account is skipped when
-///   listed. An entry that is not an account of the wallet, has the signing account's index, has
+///   from v3.10.0 as that account rather than as an address. An entry for the signing account is
+///   skipped once its index is valid (below 2^31); an index of 2^31 or more is refused for any entry.
+///   An entry that is not an account of the wallet, has the signing account's index, has
 ///   no Orchard viewing key, or has an index above 100 is refused with
 ///   [`LedgerErrorKind::InvalidInput`].
 ///
@@ -1941,6 +1949,7 @@ pub(crate) enum ReviewPhase {
 }
 
 impl ReviewPhase {
+    /// The phase `session` is in, read from whether its review packet has been sent.
     pub(crate) fn of(session: &LedgerSignSession) -> Self {
         if session.is_past_review() {
             Self::PastReview
@@ -1953,7 +1962,9 @@ impl ReviewPhase {
 /// Whether the command handed out next starts the on-device transaction review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReviewStart {
+    /// The next command starts the review.
     StartsReview,
+    /// The next command does not start the review.
     DoesNotStartReview,
 }
 
