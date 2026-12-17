@@ -271,6 +271,8 @@ fn payment_from(
 
 // Requests start at NU8
 
+const _: () = assert!(BIRTHDAY < TESTNET_NU8);
+
 /// librustzcash asks for no post-quantum history before NU8: an account born before NU8 gets
 /// requests that start at NU8's height, not at its birthday. The assertion on the start fails if
 /// the release stopped clamping the start, as the birthday is well before NU8.
@@ -285,7 +287,6 @@ fn pq_history_request_starts_at_nu8_for_an_old_account() {
         "the wallet asks for post-quantum history"
     );
     for request in &requests {
-        assert!(BIRTHDAY < TESTNET_NU8);
         assert_eq!(request.block_range_start, TESTNET_NU8);
     }
 }
@@ -303,6 +304,24 @@ fn pq_history_requests_are_empty_without_nu8() {
     let network = parse_network(NETWORK_ID_REGTEST).expect("network");
     assert_eq!(network.activation_height(NetworkUpgrade::Nu8), None);
     let wallet = Wallet::new(NETWORK_ID_REGTEST);
+
+    // Controls: the wallet is live and holds its post-quantum receiver, and still asks about its
+    // legacy transparent receivers, so the empty post-quantum list is the guard's doing.
+    let receivers = wallet
+        .db()
+        .get_transparent_receivers(wallet.account, true, false)
+        .expect("receivers");
+    assert!(
+        receivers.contains_key(&wallet.first_pq_receiver()),
+        "the wallet holds its post-quantum receiver"
+    );
+    assert!(
+        wallet
+            .address_requests()
+            .iter()
+            .any(|request| request.receiver_kind == ffi::TransparentReceiverKind::Legacy),
+        "the wallet still asks about its legacy receivers"
+    );
 
     assert!(wallet.pq_requests().is_empty());
 }

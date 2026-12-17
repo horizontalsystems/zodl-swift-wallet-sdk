@@ -64,8 +64,8 @@ Public API throws four of them:
   [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
 
 The sync logs five of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
-`rustNotifyAddressChecked` (`ZRUST0204`),
-`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
+`rustNotifyAddressChecked` (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`),
+`rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
 `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
 `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`).
 
