@@ -39,13 +39,13 @@ private final class PostQuantumHistoryWallet: Sendable {
     let throughTheTip: Bool
     private let state: OSAllocatedUnfairLock<Recorded>
 
-    init(addresses: [String], tip: UInt32, requestAt: Date? = nil, throughTheTip: Bool = false) {
+    init(addresses: [String], tip: UInt32, requestAt: Date? = nil, throughTheTip: Bool = false, firstStart: UInt32 = nu8) {
         self.tip = tip
         self.requestAt = requestAt
         self.throughTheTip = throughTheTip
         var starts: [String: UInt32] = [:]
         for address in addresses {
-            starts[address] = nu8
+            starts[address] = firstStart
         }
         state = OSAllocatedUnfairLock(initialState: Recorded(starts: starts))
     }
@@ -439,6 +439,25 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.start.height }), [UInt64(nu8), UInt64(nu8), UInt64(nu8 + 60)])
         XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.end.height }), [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 180)])
         XCTAssertEqual(Array(recorded.notified[first]?.prefix(2) ?? []), [BlockHeight(nu8 + 59), BlockHeight(nu8 + 180)])
+    }
+
+    /// A request that starts within 121 blocks of the top of the height range is asked through its own end, without the
+    /// window's end overflowing, and is recorded as checked through the last height asked.
+    func testARequestNearTheTopOfTheHeightRangeIsAskedThroughItsEnd() async throws {
+        let start = UInt32.max - 100
+        let tip = UInt32.max - 1
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: tip, throughTheTip: true, firstStart: start)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.map { $0.start.height }, [UInt64(start)])
+        XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(tip)])
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(tip)])
     }
 
     /// A window that is busy in every piece is read one block at a time, and a reply of one block is stored whatever its
