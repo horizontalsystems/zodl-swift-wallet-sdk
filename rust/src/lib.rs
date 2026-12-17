@@ -8522,6 +8522,25 @@ mod tests {
         );
     }
 
+    /// A custom network registered with no NU8 height, as every caller from before the `nu8`
+    /// argument passes it, never activates NU8: its branch stays NU7's however far past NU7 the
+    /// chain goes.
+    #[test]
+    fn a_custom_network_without_an_nu8_height_never_activates_nu8() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 300, -1),
+            CUSTOM_NETWORK_REGISTERED
+        );
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(10_000_000)),
+            BranchId::Nu7
+        );
+    }
+
     /// A custom-parameter network is a test deployment even when it borrows mainnet's address
     /// encoding, so it must not inherit the production grid along with that identity.
     #[test]
@@ -10034,6 +10053,21 @@ mod tests {
             "the error must not leak the database path: {error}"
         );
         assert!(!path.exists(), "the check must not create the database");
+    }
+
+    /// Decrypt-and-store reads a transaction under the branch of the block after the one it was
+    /// mined in, so a transaction built for NU8 has to parse from the first NU8 block on.
+    #[test]
+    fn a_v6_transaction_on_the_nu8_branch_parses() {
+        use zcash_protocol::consensus::MAIN_NETWORK;
+
+        let raw = empty_v6_transaction(BranchId::Nu8, 3_685_100);
+        let next = BlockHeight::from_u32(3_685_101);
+
+        let tx = Transaction::read(&raw[..], BranchId::for_height(&MAIN_NETWORK, next))
+            .expect("a transaction on the NU8 branch parses");
+
+        assert_eq!(tx.consensus_branch_id(), BranchId::Nu8);
     }
 }
 

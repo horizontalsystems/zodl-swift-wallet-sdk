@@ -36,13 +36,14 @@ final class PostQuantumHistoryFFITests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    /// A testnet wallet born at the latest bundled checkpoint, before NU8, with its post-quantum receivers provisioned
-    /// and its chain tip after NU8.
+    /// A testnet wallet born at the latest bundled checkpoint before NU8, with its post-quantum receivers provisioned
+    /// and its chain tip after NU8. The birthday is looked up below NU8 rather than taken from the newest checkpoint,
+    /// which the bundle moves past NU8 as checkpoints are added.
     private func prepareWallet() async throws {
         guard case .success = try await rustBackend.initDataDb(seed: nil) else {
             return XCTFail("initDataDb did not succeed")
         }
-        let treeState = CheckpointSourceFactory.fromBundle(for: .testnet).latestKnownCheckpoint().treeState()
+        let treeState = CheckpointSourceFactory.fromBundle(for: .testnet).birthday(for: BlockHeight(nu8) - 1).treeState()
         _ = try await rustBackend.createAccount(
             seed: Environment.seedBytes,
             treeState: treeState,
