@@ -414,9 +414,9 @@ public enum ZcashError: Equatable, Error {
     /// confirmations, so `available` may be below the balance the wallet is displaying.
     /// ZRUST0154
     case rustProposalInsufficientFunds(_ available: Zatoshi, _ required: Zatoshi)
-    /// The transaction would spend too many notes for the network to relay it.
-    /// Raised while building a send-max proposal or a transfer proposal. Sending a smaller amount,
-    /// which spends fewer notes, can succeed.
+    /// The transaction would be too large for the network to relay or for the size bound it was proposed under.
+    /// Raised when a transfer, a send-max, a Quantum Safe move or the immediate migration is proposed.
+    /// Sending a smaller amount, which spends fewer notes, can succeed.
     /// ZRUST0174
     case rustProposalTransactionTooLarge
     /// The recipient cannot receive a memo.
@@ -1535,7 +1535,7 @@ public enum ZcashError: Equatable, Error {
         case .rustProposeOrchardToIronwoodMigration: return "Error from rust layer when calling ZcashRustBackend.proposeOrchardToIronwoodMigration"
         case .rustProposalScanRequired: return "The wallet must finish scanning the blockchain before this payment can be prepared."
         case .rustProposalInsufficientFunds: return "The spendable balance does not cover this payment and its fee."
-        case .rustProposalTransactionTooLarge: return "The transaction would spend too many notes for the network to relay it."
+        case .rustProposalTransactionTooLarge: return "The transaction would be too large for the network to relay or for the size bound it was proposed under."
         case .rustProposalTransparentMemo: return "The recipient cannot receive a memo."
         case .rustProposalUnsupportedAddress: return "The recipient address has no receiver this wallet can pay."
         case .rustProposalShieldedActionLimitExceeded: return "The transaction would exceed a shielded action limit of ZIP 218, so no block could include it."

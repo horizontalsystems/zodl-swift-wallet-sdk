@@ -58,7 +58,7 @@ pub(crate) fn too_large() -> ProposalError {
     }
 }
 
-/// A transaction too large for a block is its own kind when proposing: as a wallet error from
+/// A transaction too large to propose is its own kind when proposing: as a wallet error from
 /// proposing, and as the bare proposal error a size check returns.
 #[test]
 fn an_oversized_transaction_is_classified_as_too_large() {

@@ -65,8 +65,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_propose_send_max_transfer`, `zcashlc_propose_quantum_safe_move` and
   `zcashlc_quote_quantum_safe_move` fail for a proposal over it with kind `TransactionTooLarge`.
   `zcashlc_propose_send_max_transfer` with `orchard_only` true does too, where it failed with kind
-  `ProposalInvalid` for a sweep too large for a block. `zcashlc_propose_shielding` and
-  `zcashlc_propose_orchard_to_ironwood_migration` fail with an error message.
+  `ProposalInvalid` for a sweep too large for a block. `zcashlc_propose_orchard_to_ironwood_migration`
+  fails with an error message. `zcashlc_propose_shielding` is effectively unaffected: it spends
+  transparent inputs only up to a tenth of a block, which stays under the relay limit, so only a
+  shielding of many unusually large P2SH inputs can exceed it, and then it fails with an error
+  message.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind
@@ -1143,8 +1146,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unredacted upstream text is logged on the device at `debug!` only. A caller that parsed the old
   text for a cause should take `zcashlc_take_last_error_report` and switch on `kind` instead.
   `zcashlc_propose_shielding` is unchanged and still reports a plain string.
-- `ErrorKind` gains `22` (`TransactionTooLarge`: the transaction would spend too many notes to fit
-  in a block) and `23` (`TransparentMemo`: a memo for a recipient that cannot receive one).
+- `ErrorKind` gains `22` (`TransactionTooLarge`: the transaction would be too large for the
+  limit it was proposed under) and `23` (`TransparentMemo`: a memo for a recipient that cannot receive one).
   `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` report an oversized proposal
   as `22` rather than `17`. `zcashlc_propose_send_max_transfer` with `orchard_only` false now
   refuses a send-max whose transaction would not fit in a block, reporting `22`, instead of

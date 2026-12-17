@@ -379,8 +379,10 @@ transaction that spends more than about 100 Orchard notes is over the limit. `pr
 `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) for it. The first five threw that case for a
 transaction too large for a block; `proposeImmediateMigration(accountUUID:)` threw `rustProposeSendMaxTransfer`
 (`ZRUST0129`) for a sweep too large for a block, and now throws `rustProposalTransactionTooLarge` for any sweep
-over the relay limit. `proposeShielding` throws `rustShieldFunds`, and
-`proposeOrchardToIronwoodMigration(accountUUID:)` throws `rustProposeOrchardToIronwoodMigration`.
+over the relay limit. `proposeOrchardToIronwoodMigration(accountUUID:)` throws
+`rustProposeOrchardToIronwoodMigration`. `proposeShielding` is effectively unaffected: it spends transparent
+inputs only up to a tenth of a block, which stays under the relay limit, so only a shielding of many unusually
+large P2SH inputs can exceed it, and then it throws `rustShieldFunds` as before.
 
 No call changes. A wallet that handles `rustProposalTransactionTooLarge` already handles the new refusals of
 the first five calls. A wallet that offers `proposeMigrationTransfers(accountUUID:)` when

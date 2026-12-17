@@ -3,7 +3,7 @@
 //! The wallet tests run against `zcash_client_backend`'s synthetic test wallet, so every
 //! category a real wallet can reach is produced by a real proposal: insufficient funds, a memo
 //! for a transparent or TEX recipient, a wallet that has not scanned, and a send-max of more
-//! notes than fit in a block. A unified address whose only receiver is post-quantum is proposed
+//! notes than one transaction can relay. A unified address whose only receiver is post-quantum is proposed
 //! as a version 7 transaction on a network where NU8 is active, and refused as having no
 //! receiver this wallet can pay before it. Upstream's own refusal of a recipient with no payable
 //! receiver cannot be produced for any other unified address (with the `orchard` feature enabled
@@ -390,9 +390,9 @@ fn a_wallet_that_has_not_scanned_requires_sync() {
     assert_eq!(e.kind(), ErrorKind::ScanRequired);
 }
 
-/// More Orchard notes than one transaction can spend within the block size limit (an Orchard
-/// action with its signature and its share of the proof is a little over 3 kB, so a 2 MB block
-/// holds about 630 of them).
+/// Far more Orchard notes than one transaction can spend within the relay limit of ZIP 273 (an
+/// Orchard action with its signature and its share of the proof is a little over 3 kB, so the
+/// limit of 320,000 bytes holds about 100 of them), and more than a 2 MB block holds.
 const TOO_MANY_NOTES: usize = 700;
 
 /// Notes per block when receiving [`TOO_MANY_NOTES`], to keep the chain short.
@@ -434,8 +434,8 @@ fn wallet_with_too_many_notes() -> TestWallet {
     wallet_with_note_count(TOO_MANY_NOTES)
 }
 
-/// A send-max that would spend more notes than fit in a block is refused when it is proposed,
-/// not only once its transaction is built.
+/// A send-max that would spend more notes than one transaction can relay is refused when it is
+/// proposed.
 #[test]
 fn a_send_max_of_too_many_notes_is_too_large() {
     let mut st = wallet_with_too_many_notes();

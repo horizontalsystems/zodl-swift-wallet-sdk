@@ -223,7 +223,7 @@ public enum ZcashErrorCode: String {
     case rustProposalScanRequired = "ZRUST0153"
     /// The spendable balance does not cover this payment and its fee.
     case rustProposalInsufficientFunds = "ZRUST0154"
-    /// The transaction would spend too many notes for the network to relay it.
+    /// The transaction would be too large for the network to relay or for the size bound it was proposed under.
     case rustProposalTransactionTooLarge = "ZRUST0174"
     /// The recipient cannot receive a memo.
     case rustProposalTransparentMemo = "ZRUST0175"

@@ -25,7 +25,8 @@ import libzcashlc
 /// included (the ZIP 218 measure), and the byte size is its conservative estimate of the
 /// serialized transactions.
 public struct TransactionSizeBound: Equatable, Hashable {
-    /// The estimated serialized size of each transaction, in bytes. A cap above a block is a block.
+    /// The estimated serialized size of each transaction, in bytes. Every proposal the SDK makes is
+    /// held to the relay limit, so a cap above it adds nothing there; a cap above a block is a block.
     public var maxBytes: Int?
     /// Sapling, Orchard and Ironwood actions together, in each transaction.
     public var maxShieldedActions: Int?

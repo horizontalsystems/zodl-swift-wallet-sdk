@@ -491,17 +491,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)`,
     `quantumSafeMoveFee(accountUUID:sources:)` and `proposeImmediateMigration(accountUUID:)` throw
     `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), whose description now reads "The
-    transaction would spend too many notes for the network to relay it."; for
-    `proposeImmediateMigration(accountUUID:)` that replaces `ZcashError.rustProposeSendMaxTransfer`
-    (`ZRUST0129`), which it threw for a sweep too large for a block. `proposeShielding` throws
-    `ZcashError.rustShieldFunds`, and `proposeOrchardToIronwoodMigration(accountUUID:)` throws
+    transaction would be too large for the network to relay or for the size bound it was proposed
+    under."; for `proposeImmediateMigration(accountUUID:)` that replaces
+    `ZcashError.rustProposeSendMaxTransfer` (`ZRUST0129`), which it threw for a sweep too large for a
+    block. `proposeOrchardToIronwoodMigration(accountUUID:)` throws
     `ZcashError.rustProposeOrchardToIronwoodMigration`. Sending less, which spends fewer notes, can
     succeed, and `proposeMigrationTransfers(accountUUID:)` migrates an Orchard balance of any size.
-    See `MIGRATING.md`.
+    `proposeShielding` is effectively unaffected: it spends transparent inputs only up to a tenth of a
+    block, which stays under the relay limit, so only a shielding of many unusually large P2SH inputs
+    can exceed it, and then it throws `ZcashError.rustShieldFunds`. See `MIGRATING.md`.
   - `proposeShielding` shields from a transparent receiver only when the value a shielding transaction
     can spend there now reaches `shieldingThreshold`. A coinbase output short of maturity (100
-    confirmations) does not count, so a wallet whose only funds above the threshold are such outputs
-    gets `nil`.
+    confirmations) does not count, so for a receiver whose only funds above the threshold are such
+    outputs it returns `nil`, where it threw `ZcashError.rustShieldFunds`.
   - Applying a Keystone batch signature response fails for a PCZT whose output carries a ZIP 374
     `user_address` and a note commitment that does not match the output's recipient, value and seed.
   - Bech32-encoded addresses and keys whose trailing padding is invalid are rejected.
