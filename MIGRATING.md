@@ -340,11 +340,11 @@ reach the wallet as the call site's own case (`rustProposeTransfer`, `rustCreate
 `ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and the redacted report of those failures
 now carries kind `shieldedActionLimitExceeded` (39).
 
-It is thrown when a transfer is proposed, when a proposal is turned into transactions or into a PCZT, and for
-a send-max or a Quantum Safe move whose transaction is created over the limits. A send-max proposal or a
-Quantum Safe move proposal over the limits is not refused when it is proposed, so `proposeSendMax`
-and `proposeQuantumSafeMove` still return it, and the failure comes when its transaction is created.
-The shielding proposals keep throwing their own case for it.
+It is thrown when a transfer, a send-max or a Quantum Safe move is proposed, so `proposeTransfer`,
+`proposeSendMax` and `proposeQuantumSafeMove` (and the fee quote of the move) refuse a transaction over the limits
+instead of returning a proposal. The limits apply where NU7 is active at the height the transaction targets; before
+NU7 a proposal is not refused for them. It is thrown again when a proposal is turned into transactions or into a
+PCZT. The shielding proposals keep throwing their own case for it.
 
 Before:
 

@@ -310,12 +310,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `api.swapkit.dev` maps to the mainnet-only gateway alias `swapkit.zodl.com`, whose credentials the
   gateway adds; its traffic counts under the `.swaps` health scope.
 - `ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`) reports a transaction over a shielded
-  action limit of ZIP 218, which no block can include. It is thrown when a transfer is proposed
-  (`proposeTransfer`), when a proposal is turned into transactions (`createProposedTransactions`) or into a
-  PCZT (`createPCZTFromProposal`, whatever its size bound). The shielding proposals keep throwing their own
-  case for it. A send-max proposal or a Quantum Safe move proposal that is over the limits is not refused when it is
-  proposed: it fails when its transaction is created, with this case. Pay in several smaller transactions, or
-  consolidate small notes first.
+  action limit of ZIP 218, which no block can include. It is thrown when a transfer, a send-max or a Quantum
+  Safe move is proposed (`proposeTransfer`, `proposeSendMax`, `proposeQuantumSafeMove` and its fee quote), where
+  NU7 is active at the height the transaction targets; before NU7 the limits do not apply. It is thrown again
+  when a proposal is turned into transactions (`createProposedTransactions`) or into a PCZT
+  (`createPCZTFromProposal`, whatever its size bound). The shielding proposals keep throwing their own case for
+  it. Pay in several smaller transactions, or consolidate small notes first.
 
 ## Changed
 

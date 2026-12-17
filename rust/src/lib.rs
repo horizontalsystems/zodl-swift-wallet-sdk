@@ -952,7 +952,6 @@ pub unsafe extern "C" fn zcashlc_quote_quantum_safe_move(
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
         let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
 
-        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
         let fee = quantum_safe::quote_move(
             &db_data,
             &network,
@@ -1022,7 +1021,6 @@ pub unsafe extern "C" fn zcashlc_propose_quantum_safe_move(
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
         let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
 
-        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
         let proposal = quantum_safe::propose_move(
             &db_data,
             &network,
@@ -3354,7 +3352,6 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
         // UPSTREAM(lrz): send-max cannot spend post-quantum coins: propose_send_max_transfer takes only shielded pools
-        // UPSTREAM(lrz): librustzcash 794d6269 checks the ZIP 218 action limits here only when the transaction is created; its newer #3715 checks the proposal
         let proposal = if orchard_only {
             propose_orchard_only_send_max(
                 &mut db_data,

@@ -146,9 +146,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
   action limit of ZIP 218, which no block can include. It is the kind of the last error when
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, `zcashlc_create_proposed_transactions` or
-  `zcashlc_create_pczt_from_proposal` fails because of it. `zcashlc_propose_send_max_transfer` and
-  `zcashlc_propose_quantum_safe_move` do not check the limits, and their transaction is refused with it when it
-  is created. The shielding proposals still report it as unclassified. The message names the limit and carries
+  `zcashlc_create_pczt_from_proposal` fails because of it. So do `zcashlc_propose_send_max_transfer`,
+  `zcashlc_propose_quantum_safe_move` and `zcashlc_quote_quantum_safe_move`, which refuse a transaction over the
+  limits when they propose it. The limits apply where NU7 is active at the height the transaction targets. The
+  shielding proposals still report it as unclassified. The message names the limit and carries
   none of the transaction's counts.
 - `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
   block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a

@@ -8,7 +8,7 @@ use secrecy::{ExposeSecret, SecretVec};
 use transparent::bundle::pq::{Scheme, bonsai::KeyMode};
 use zcash_client_backend::data_api::{
     Account as _, AccountPurpose, AccountSource, WalletRead, WalletWrite,
-    testing::{AddressType, TestBuilder, TestState},
+    testing::{AddressType, FakeCompactOutput, TestBuilder, TestState},
 };
 use zcash_client_sqlite::testing::{
     BlockCache,
@@ -299,4 +299,93 @@ fn propose_max_orchard_pays_the_index_zero_receiver() {
         "the fee and the payment make up the spent value"
     );
     assert!(step.balance().proposed_change().is_empty());
+}
+
+/// The Sapling notes it takes to exceed ZIP 218's limit on the spends and outputs of one
+/// transaction, with the move's change output.
+const SAPLING_NOTES_OVER_ZIP_218: usize = zcash_protocol::zip218::SAPLING_BLOCK_IO_LIMIT + 1;
+
+/// Notes per block when receiving [`SAPLING_NOTES_OVER_ZIP_218`], to keep the chain short.
+const NOTES_PER_BLOCK: usize = 50;
+
+/// A wallet on [`nu8_network`] holding [`SAPLING_NOTES_OVER_ZIP_218`] spendable Sapling notes,
+/// whose account's post-quantum receivers are provisioned.
+fn wallet_with_sapling_notes_over_zip_218() -> TestWallet {
+    let mut st = TestBuilder::new()
+        .with_data_store_factory(TestDbFactory::default())
+        .with_block_cache(BlockCache::new())
+        .with_network(nu8_network())
+        .with_account_from_sapling_activation(BlockHash([0; 32]))
+        .build();
+    let output = FakeCompactOutput::new(
+        st.test_account_sapling().unwrap().clone(),
+        AddressType::DefaultExternal,
+        Zatoshis::const_from_u64(ORCHARD_VALUE),
+    );
+    let mut remaining = SAPLING_NOTES_OVER_ZIP_218;
+    let mut first = None;
+    while remaining > 0 {
+        let in_block = remaining.min(NOTES_PER_BLOCK);
+        let height = st
+            .generate_next_block_multi(&vec![output.clone(); in_block])
+            .0;
+        first.get_or_insert(height);
+        remaining -= in_block;
+    }
+    for _ in 0..CONFIRMATIONS {
+        st.generate_empty_block();
+    }
+    let first = first.expect("at least one note");
+    let tip = st.latest_cached_block().unwrap().height();
+    st.scan_cached_blocks(
+        first,
+        usize::try_from(u32::from(tip) - u32::from(first) + 1).unwrap(),
+    );
+    provision(&mut st);
+    st
+}
+
+/// Every Sapling note of the account, and nothing else.
+fn sapling_max() -> PqTransferSources {
+    PqTransferSources::new(
+        None,
+        Some(PqTransferAmount::All(MaxSpendMode::MaxSpendable)),
+        None,
+        None,
+    )
+}
+
+/// A move of more Sapling notes than ZIP 218 lets one transaction hold is refused when it is
+/// proposed or quoted, where NU7 is active, as the kind a wallet acts on by splitting the move.
+#[test]
+fn a_move_over_a_zip_218_limit_is_refused_when_proposed_or_quoted() {
+    let st = wallet_with_sapling_notes_over_zip_218();
+    let account = st.test_account().unwrap().id();
+
+    let proposed = propose_move(
+        st.wallet(),
+        &nu8_network(),
+        account,
+        sapling_max(),
+        ConfirmationsPolicy::default(),
+    )
+    .unwrap_err();
+    let quoted = quote_move(
+        st.wallet(),
+        &nu8_network(),
+        account,
+        sapling_max(),
+        ConfirmationsPolicy::default(),
+    )
+    .unwrap_err();
+
+    for refused in [proposed, quoted] {
+        assert_eq!(refused.kind(), ErrorKind::ShieldedActionLimitExceeded);
+        assert_eq!(refused.kind() as u32, 39);
+        let rendered = refused.to_string();
+        assert!(
+            !rendered.contains(&SAPLING_NOTES_OVER_ZIP_218.to_string()),
+            "{rendered}"
+        );
+    }
 }

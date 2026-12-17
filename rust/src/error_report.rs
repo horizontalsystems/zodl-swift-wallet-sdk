@@ -526,9 +526,9 @@ impl ClassifiedError {
                 ErrorKind::AnchorNotFound,
                 "the wallet has not scanned far enough to anchor this payment; retry once scanning catches up",
             ),
-            // Upstream checks the ZIP 218 limits again when it builds a transaction or a PCZT, and
-            // a send-max or a Quantum Safe move is checked only then, so the refusal is the same
-            // kind here as when proposing.
+            // Upstream checks the ZIP 218 limits when it proposes a transaction and again when it
+            // builds a transaction or a PCZT, so the refusal is the same kind here as when
+            // proposing.
             WalletError::Proposal(e @ ProposalError::ShieldedActionLimitExceeded(_)) => {
                 return Self::classify_proposal(context, e);
             }
