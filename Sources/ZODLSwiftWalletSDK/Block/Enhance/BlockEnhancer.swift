@@ -419,7 +419,8 @@ extension BlockEnhancerImpl {
     /// of the range actually asked, which is at most the first `postQuantumHistoryWindow` blocks of the request. A reply
     /// over more than one block that passes `maxPostQuantumHistoryTransactions` is read no further and stored nowhere:
     /// the same request is asked again over its first half, `max(1, n / 2)` of its `n` blocks, until a reply fits. The
-    /// rest of the request is the wallet's next request. A reply that passes `maxTransactionBytes` or `postQuantumHistoryByteBudget(blocks:)` fails the request.
+    /// rest of the request is the wallet's next request. A reply that passes `maxTransactionBytes` or
+    /// `postQuantumHistoryByteBudget(blocks:)` fails the request.
     private func answerPostQuantumHistoryRequest(_ request: TransactionsInvolvingAddress, blockRangeEnd: UInt32) async throws {
         // librustzcash asks for the whole range up to the chain tip, so only its first window is asked. The addition
         // saturates, so a start near the top of the height range cannot trap.
