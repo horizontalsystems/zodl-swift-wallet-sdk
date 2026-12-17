@@ -657,13 +657,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose NU8 height differs from its base schedule's, is refused for a snapshot where the two
   branches disagree. A mainnet-based network with NU8 at 3,685,000, or a testnet-based one with NU8
   at 4,726,000, agrees and is accepted.
-- The migration's network-upgrade gate covers any upgrade after NU7 that librustzcash gives an
-  activation height, not only NU8. A run with a transaction still unmined when NU8 activates is
-  reported as `.interruptedByNetworkUpgrade(activationHeight:)` with NU8's height. When that
-  transaction may already have been sent, `migrationAdvanceStep` answers `.reevaluate` until the
-  wallet has scanned the block before NU8 (mainnet 3,684,999, testnet 4,725,999), and the run is
-  declared interrupted after that. With the internal upgrade-gate bypass,
-  `MigrationAvailability.activationHeight` is NU7's height.
 - `ZcashError` and `ZcashErrorCode` have new cases `customNetworkActivationOrder` (`ZINIT0007`),
   `rustZip317Fee` (`ZRUST0164`), `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`),
   `rustQuantumSafeConditions` (`ZRUST0181`), `quantumSafeNotSupported` (`ZQSAFE0001`), and the errors of
