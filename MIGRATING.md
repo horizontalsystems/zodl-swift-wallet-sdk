@@ -627,50 +627,6 @@ do {
 `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
 `ZcashError.rustCreatePCZTFromProposal` in the same case.
 
-## The migration's network-upgrade gate covers NU8
-
-The migration pauses new scheduled work before NU7 and judges a run that an upgrade stranded. It now
-does the same at NU8, and at any later upgrade that librustzcash gives an activation height. On
-testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. On mainnet, NU7 activates at 3,543,405
-and NU8 at 3,685,000.
-
-`migrationAvailability()` on testnet, by the wallet's next block:
-
-| Next block | Before | Now |
-|---|---|---|
-| Below 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,465,026 | the same |
-| 4,465,026 to 4,725,999 | `.available`, `activationHeight` 4,465,026 | `.pausedUntilNetworkUpgrade`, `activationHeight` 4,726,000 |
-| 4,726,000 and above | `.available`, `activationHeight` 4,465,026 | `.available`, `activationHeight` 4,726,000 |
-
-`migrationAvailability()` on mainnet, by the wallet's next block:
-
-| Next block | Before | Now |
-|---|---|---|
-| Below 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,543,405 | the same |
-| 3,543,405 to 3,684,999 | `.available`, `activationHeight` 3,543,405 | `.pausedUntilNetworkUpgrade`, `activationHeight` 3,685,000 |
-| 3,685,000 and above | `.available`, `activationHeight` 3,543,405 | `.available`, `activationHeight` 3,685,000 |
-
-The calls that plan, build, sign, store or rebuild a scheduled run throw
-`ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` in the paused window on testnet, and
-`ZcashError.migrationPausedUntilNetworkUpgrade(3_685_000)` on mainnet. The immediate lane is never
-paused, and proving and broadcasting a run already signed go on.
-
-A run already in flight is paused in the same window. A rebuild or a re-plan gets
-`migrationAdvanceStep` → `.pausedForNetworkUpgrade(activationHeight:)` with NU8's height, which past
-NU7 used to be open. `restartCurrentMigrationStep` answers
-`.cancelledUntilNetworkUpgrade(activationHeight:)` with NU8's height.
-
-A run with a transaction still unmined when NU8 activates is stranded by NU8:
-
-- Before: `migrationAdvanceStep` answered `.interruptedByNetworkUpgrade(activationHeight:)` at once,
-  with NU7's height.
-- Now: it answers `.interruptedByNetworkUpgrade(activationHeight:)` with NU8's height. When the
-  transaction may already have been sent, it answers `.reevaluate` until the wallet has scanned the
-  block before NU8 (4,725,999 on testnet, 3,684,999 on mainnet).
-
-No code edit is needed. An app that shows these heights must show the returned height, or say "the
-network upgrade", and not name NU7.
-
 ## Ledger signing with sibling accounts
 
 `Synchronizer`'s Ledger signing requirement gained a `siblingAccounts` parameter. Callers need no

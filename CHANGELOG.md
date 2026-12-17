@@ -79,8 +79,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.quantumSafeNotSupported`. It throws `ZcashError.rustZip317Fee(_:)` like
   `Zip317.marginalFee(networkType:targetHeight:)`.
 - `NetworkActivationHeights.nu8`: the NU8 activation height of a custom (regtest) network, `nil` (not activated)
-  by default and in `allActiveFromGenesis`, and `ZcashSDK.nu8ConsensusBranchID` (`0x42E1_3092`), the consensus
-  branch ID of NU8.
+  by default and in `allActiveFromGenesis`.
 - The draft Quantum Safe API (SPI group `QuantumSafe`), on `Synchronizer`, `ClosureSynchronizer` and
   `CombineSynchronizer` and implemented by `SDKSynchronizer`, `SlipstreamSynchronizer`,
   `ClosureSDKSynchronizer` and `CombineSDKSynchronizer`. Availability, movable funds, the conditions, the
@@ -540,9 +539,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists its funds instead of throwing `ZcashError.quantumSafeNotSupported`. An app that hid Quantum
   Safe on mainnet by network shows it there once NU8 is active, unless it keeps its own gate.
   `provisionQuantumSafeReceivers(accountUUID:seed:)` and `quantumSafeAddress(accountUUID:)` work on
-  mainnet, so the post-quantum address is issued there. The ZIP 219 Sapling rule, the migration's
-  pause until NU8 and the ZIP 317 Revision 3 fees, each described below, apply on mainnet from that
-  height.
+  mainnet, so the post-quantum address is issued there.
 - From NU8 (mainnet 3,685,000, testnet 4,726,000), fees follow ZIP 317 Revision 3: a transparent
   input counts 160 bytes per logical action, where it counted 150, and a post-quantum transparent
   input counts at a fifth of its size. A transaction with 16 or more standard P2PKH inputs can cost
@@ -646,17 +643,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZcashError.rustProposeTransferFromURI`. A payment of any other amount, with no memo, through
   these methods fails with kind `.noSupportedReceivers` before NU8, where it used to fail with kind
   `.noteSelectionFailed`, and is proposed as a version 7 transaction once NU8 is active.
-- From NU8 activation no transaction may move value into the Sapling pool (ZIP 219), and building
-  one fails: `createProposedTransactions(proposal:spendingKey:)` and its variants throw
-  `ZcashError.rustCreateToAddress` with kind `.builderFailed`, and
-  `createPCZTFromProposal(accountUUID:proposal:)` and
-  `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
-  `ZcashError.rustCreatePCZTFromProposal`, for a proposal whose Sapling outputs are worth more than
-  its Sapling spends, such as a payment to a Sapling address funded from Orchard or transparent
-  funds. The proposal itself still succeeds. Mainnet activates NU8 at height 3,685,000 and testnet
-  at 4,726,000, so this applies to a transaction built for a block at or above that height. A
-  network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
-  `ZcashNetworkBuilder.custom(base:activationHeights:)` has one only when
+- A network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+  `ZcashNetworkBuilder.custom(base:activationHeights:)` has the ZIP 219 Sapling rule, which refuses
+  to build a transaction that moves value into the Sapling pool, only when
   `NetworkActivationHeights.nu8` is set.
 - Coinholder voting accepts a round whose snapshot is on the NU8 consensus branch as an Ironwood
   snapshot, so a round whose snapshot is at or above NU8 (mainnet 3,685,000, testnet 4,726,000)
@@ -668,26 +657,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose NU8 height differs from its base schedule's, is refused for a snapshot where the two
   branches disagree. A mainnet-based network with NU8 at 3,685,000, or a testnet-based one with NU8
   at 4,726,000, agrees and is accepted.
-- The migration's network-upgrade gate now covers NU8, and any later network upgrade that
-  librustzcash gives an activation height, as it covers NU7. On mainnet (NU7 at 3,543,405, NU8 at
-  3,685,000) and testnet (NU7 at 4,465,026, NU8 at 4,726,000), while the wallet's next block is at
-  or above NU7 and below NU8, new scheduled migration work is paused until NU8, as it is before
-  NU7. On mainnet, scheduled migration was open from NU7 and now pauses again until 3,685,000. The
-  calls that plan, build, sign, store or rebuild a scheduled run throw
-  `ZcashError.migrationPausedUntilNetworkUpgrade(3_685_000)` on mainnet and
-  `ZcashError.migrationPausedUntilNetworkUpgrade(4_726_000)` on testnet. `migrationAdvanceStep`
-  answers `.pausedForNetworkUpgrade(activationHeight:)` with NU8's height for a rebuild or a
-  re-plan. `migrationAvailability()` reports `.pausedUntilNetworkUpgrade` with NU8's height as
-  `activationHeight`. `restartCurrentMigrationStep` answers
-  `.cancelledUntilNetworkUpgrade(activationHeight:)` with NU8's height. The immediate lane, and
-  proving and broadcasting a run already signed, are not paused. A run with a transaction still
-  unmined when NU8 activates is reported as `.interruptedByNetworkUpgrade(activationHeight:)` with
-  NU8's height, not NU7's. When that transaction may already have been sent, the run is declared
-  interrupted only once the wallet has scanned the block before NU8 (mainnet 3,684,999, testnet
-  4,725,999); until then `migrationAdvanceStep` answers `.reevaluate`.
-  `MigrationAvailability.activationHeight` is the upcoming gated upgrade's height, otherwise the
-  last one's (from NU8 on, NU8's). With the internal upgrade-gate bypass it is NU7's height. An app
-  that labels any of these heights as NU7 must name the height, or the network upgrade, instead.
+- The migration's network-upgrade gate covers any upgrade after NU7 that librustzcash gives an
+  activation height, not only NU8. A run with a transaction still unmined when NU8 activates is
+  reported as `.interruptedByNetworkUpgrade(activationHeight:)` with NU8's height. When that
+  transaction may already have been sent, `migrationAdvanceStep` answers `.reevaluate` until the
+  wallet has scanned the block before NU8 (mainnet 3,684,999, testnet 4,725,999), and the run is
+  declared interrupted after that. With the internal upgrade-gate bypass,
+  `MigrationAvailability.activationHeight` is NU7's height.
 - `ZcashError` and `ZcashErrorCode` have new cases `customNetworkActivationOrder` (`ZINIT0007`),
   `rustZip317Fee` (`ZRUST0164`), `rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`),
   `rustQuantumSafeConditions` (`ZRUST0181`), `quantumSafeNotSupported` (`ZQSAFE0001`), and the errors of
