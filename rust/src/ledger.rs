@@ -95,8 +95,8 @@ pub enum LedgerErrorKind {
     /// instruction (`0x6E00`, `0x6D00`).
     WrongApp = 2,
     /// The Zcash app on the device is too old for what was asked: it predates
-    /// [`MIN_LEDGER_APP_VERSION`], the oldest app this SDK pairs and signs with, or the Ironwood pool
-    /// a V6 transaction needs.
+    /// [`MIN_LEDGER_APP_VERSION`], the oldest app this SDK pairs and signs with, it lacks the Ironwood
+    /// pool a V6 transaction needs, or it does not read an output extension the transaction carries.
     AppTooOld = 3,
     /// The connected device is not the Ledger the account was paired with, or the exported viewing
     /// key of account 0 does not derive the identity of the device that exported it.
@@ -124,10 +124,10 @@ pub enum LedgerErrorKind {
     /// that address is not a Zcash address on the transaction's network or does not contain the
     /// receiver the output pays. Refused before anything is sent.
     UserAddressRefused = 12,
-    /// An output cannot be reviewed on the connected app version: it pays another account of the
-    /// seed in a way only a newer app can show, carries an output extension the app does not read,
-    /// or the transaction declares more other accounts than the app accepts. Refused before
-    /// anything is sent.
+    /// The transaction pays more other accounts of the device than the app accepts in one
+    /// transaction ([`MAX_DECLARED_ACCOUNTS`](pczt_ledger::limits::MAX_DECLARED_ACCOUNTS)). Every
+    /// app this SDK accepts has that limit, so no update clears it: split the transaction.
+    /// Refused before anything is sent.
     OutputNotReviewable = 13,
 }
 
@@ -235,67 +235,69 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
-/// Whether a violation goes away on a newer app: the PCZT instructions or the Ironwood pool. A
-/// memo the app would have to hash is not one: every app from the v3.12.0 floor reviews a hashed
-/// memo, so that refusal cannot be cleared by an update and is reported as not signable.
-fn is_app_age(violation: &LedgerViolation) -> bool {
-    matches!(
-        violation,
-        LedgerViolation::Limit(
-            LimitViolation::PcztUnsupported { .. } | LimitViolation::IronwoodUnsupported { .. }
-        )
-    )
+/// What a pre-flight refusal asks of the user, which decides the kind it is reported as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefusalClass {
+    /// Only a newer app clears it: the PCZT instructions, the Ironwood pool, or an output
+    /// extension the app does not read. A memo the app would have to hash is not one: every app
+    /// from the v3.12.0 floor reviews a hashed memo, so that refusal is not signable.
+    AppAge,
+    /// More other accounts of the device than the app accepts in one transaction
+    /// ([`MAX_DECLARED_ACCOUNTS`](pczt_ledger::limits::MAX_DECLARED_ACCOUNTS)). Every app this SDK
+    /// accepts has that limit, so no update clears it.
+    TooManyOtherAccounts,
+    /// The address the user entered is refused.
+    UserAddressRefused,
+    /// A zero-valued output to an address the account's keys open: no app version shows one.
+    ZeroValuedOutput,
+    /// The spent account was passed as one of its own siblings.
+    SpentAccountDeclared,
+    /// A transaction no app can sign.
+    NotSignable,
 }
 
-/// Whether a violation is an output the connected app version cannot review.
-fn is_output_not_reviewable(violation: &LedgerViolation) -> bool {
-    matches!(
-        violation,
+/// The class of one pre-flight violation.
+fn refusal_class(violation: &LedgerViolation) -> RefusalClass {
+    match violation {
         LedgerViolation::Limit(
-            LimitViolation::OutputExtensionUnsupported { .. }
-                | LimitViolation::DeclaredOutputUnreadable { .. }
-                | LimitViolation::TooManyDeclaredAccounts { .. }
-        )
-    )
+            LimitViolation::PcztUnsupported { .. }
+            | LimitViolation::IronwoodUnsupported { .. }
+            | LimitViolation::OutputExtensionUnsupported { .. }
+            | LimitViolation::DeclaredOutputUnreadable { .. },
+        ) => RefusalClass::AppAge,
+        LedgerViolation::Limit(LimitViolation::TooManyDeclaredAccounts { .. }) => {
+            RefusalClass::TooManyOtherAccounts
+        }
+        LedgerViolation::Plan(PlanError::UserAddressRefused { .. }) => {
+            RefusalClass::UserAddressRefused
+        }
+        LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed { .. }) => {
+            RefusalClass::ZeroValuedOutput
+        }
+        LedgerViolation::Plan(PlanError::DeclaredAccountIsSpent { .. }) => {
+            RefusalClass::SpentAccountDeclared
+        }
+        _ => RefusalClass::NotSignable,
+    }
 }
 
 /// The kind of a pre-flight refusal. An app too old to sign only when updating the app would clear
-/// every violation (each is an age or an unreviewable-output violation, and one is an age
-/// violation); otherwise a refused user address, then a zero-valued output to an address the
-/// account's keys open (no app version shows one, so an unreviewable output beside it cannot turn
-/// it into an update), then an output the app version cannot review, then the spent account
-/// declared as its own sibling, and finally a transaction no app can sign.
+/// every violation (all are app-age violations); otherwise the first present of a refused user
+/// address, a zero-valued output (not signable on any app, so nothing beside it turns it into an
+/// update), too many other accounts, and the spent account declared as its own sibling, and
+/// finally a transaction no app can sign.
 fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
-    let any = |matches: fn(&LedgerViolation) -> bool| violations.iter().any(matches);
-    if any(is_app_age)
-        && violations
-            .iter()
-            .all(|violation| is_app_age(violation) || is_output_not_reviewable(violation))
-    {
+    let classes: Vec<RefusalClass> = violations.iter().map(refusal_class).collect();
+    let has = |class: RefusalClass| classes.contains(&class);
+    if !classes.is_empty() && classes.iter().all(|class| *class == RefusalClass::AppAge) {
         LedgerErrorKind::AppTooOld
-    } else if any(|v| {
-        matches!(
-            v,
-            LedgerViolation::Plan(PlanError::UserAddressRefused { .. })
-        )
-    }) {
+    } else if has(RefusalClass::UserAddressRefused) {
         LedgerErrorKind::UserAddressRefused
-    } else if any(|v| {
-        matches!(
-            v,
-            LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed { .. })
-        )
-    }) {
+    } else if has(RefusalClass::ZeroValuedOutput) {
         LedgerErrorKind::TransactionNotSignable
-    } else if any(is_output_not_reviewable) {
+    } else if has(RefusalClass::TooManyOtherAccounts) {
         LedgerErrorKind::OutputNotReviewable
-    } else if any(|v| {
-        matches!(
-            v,
-            LedgerViolation::Plan(PlanError::DeclaredAccountIsSpent { .. })
-        )
-    }) {
-        // The spent account was passed as one of its own siblings.
+    } else if has(RefusalClass::SpentAccountDeclared) {
         LedgerErrorKind::InvalidInput
     } else {
         LedgerErrorKind::TransactionNotSignable

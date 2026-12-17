@@ -1747,6 +1747,7 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
         LedgerErrorKind::UserAddressRefused
     );
 
+    // Every app from the v3.12.0 floor reads both output extensions, so only an update clears these.
     for violation in [
         LimitViolation::OutputExtensionUnsupported {
             section: Section::Orchard,
@@ -1758,13 +1759,18 @@ fn pre_flight_refusals_are_classified_by_what_the_user_can_do() {
             section: Section::Orchard,
             index: 0,
         },
-        LimitViolation::TooManyDeclaredAccounts { got: 5, max: 4 },
     ] {
         assert_eq!(
             kind(vec![LedgerViolation::Limit(violation)]),
-            LedgerErrorKind::OutputNotReviewable
+            LedgerErrorKind::AppTooOld
         );
     }
+    assert_eq!(
+        kind(vec![LedgerViolation::Limit(
+            LimitViolation::TooManyDeclaredAccounts { got: 5, max: 4 }
+        )]),
+        LedgerErrorKind::OutputNotReviewable
+    );
 
     assert_eq!(
         kind(vec![LedgerViolation::Plan(
@@ -1954,4 +1960,77 @@ fn an_apply_error_that_is_not_an_invalid_pczt_stays_a_malformed_reply() {
         false,
     );
     assert_eq!(error.kind, LedgerErrorKind::MalformedReply);
+}
+
+#[test]
+fn an_update_does_not_clear_too_many_other_accounts() {
+    use pczt_ledger::{limits::Section, plan::UserAddressRefusal};
+
+    let kind = |violations: Vec<LedgerViolation>| {
+        session_error(&SessionError::Validation(violations), false).kind()
+    };
+    let pczt_unsupported = || {
+        LedgerViolation::Limit(LimitViolation::PcztUnsupported {
+            version: (3, 5, 0),
+            required: (3, 6, 0),
+        })
+    };
+    let extension_unsupported = || {
+        LedgerViolation::Limit(LimitViolation::OutputExtensionUnsupported {
+            section: Section::Orchard,
+            index: 0,
+            tag: pczt_ledger::apdu::encode::OUTPUT_EXTENSION_USER_ADDRESS,
+            version: (3, 10, 0),
+        })
+    };
+    let unreadable = || {
+        LedgerViolation::Limit(LimitViolation::DeclaredOutputUnreadable {
+            section: Section::Orchard,
+            index: 0,
+        })
+    };
+
+    assert_eq!(
+        kind(vec![
+            pczt_unsupported(),
+            LedgerViolation::Limit(LimitViolation::TooManyDeclaredAccounts { got: 5, max: 4 }),
+        ]),
+        LedgerErrorKind::OutputNotReviewable
+    );
+    assert_eq!(
+        kind(vec![
+            extension_unsupported(),
+            LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed {
+                section: Section::Ironwood,
+                index: 1,
+            }),
+        ]),
+        LedgerErrorKind::TransactionNotSignable
+    );
+    assert_eq!(
+        kind(vec![
+            unreadable(),
+            LedgerViolation::Plan(PlanError::UserAddressRefused {
+                section: Section::Orchard,
+                index: 0,
+                reason: UserAddressRefusal::MissingPaidReceiver,
+            }),
+        ]),
+        LedgerErrorKind::UserAddressRefused
+    );
+    assert_eq!(
+        kind(vec![
+            LedgerViolation::Limit(LimitViolation::IronwoodUnsupported {
+                version: (3, 12, 0),
+                required: (3, 13, 0),
+            }),
+            LedgerViolation::Plan(PlanError::DeclaredAccountIsSpent {
+                section: Section::Orchard,
+                index: 0,
+                account: AccountId::ZERO,
+            }),
+        ]),
+        LedgerErrorKind::InvalidInput
+    );
+    assert_eq!(kind(Vec::new()), LedgerErrorKind::TransactionNotSignable);
 }
