@@ -21,12 +21,19 @@ private struct LegacyRequest: Sendable {
     let mode: ServiceMode
 }
 
+/// The indexes of the legacy coins a fetch reported, which a task can hand back.
+private struct LegacyOutcome: Equatable, Sendable {
+    let inserted: [Int]
+    let skipped: [Int]
+}
+
 /// What the server was asked and the wallet was given to store. The generated mock closures are not isolated.
 private struct Seen: Sendable {
     var legacyRequests: [LegacyRequest] = []
     var postQuantumRequests: [(request: GetAddressUtxosArg, mode: ServiceMode)] = []
     var infoModes: [ServiceMode] = []
     var plans = 0
+    var plannedAccounts: [AccountUUID] = []
     var legacyStored: [Int] = []
     var postQuantumStored: [GetAddressUtxosReply] = []
 }
@@ -71,6 +78,67 @@ private final class Fixture: Sendable {
     }
 }
 
+/// A line the fetch logged.
+private struct LogLine: Sendable {
+    let level: RecordingLogger.Level
+    let message: String
+}
+
+/// A logger that keeps every line, for a test to read. The fetch logs from whatever task runs it.
+private final class RecordingLogger: ZODLSwiftWalletSDK.Logger, Sendable {
+    enum Level: Sendable {
+        case debug
+        case info
+        case event
+        case warn
+        case error
+        case sync
+    }
+
+    private let lines: OSAllocatedUnfairLock<[LogLine]> = OSAllocatedUnfairLock(initialState: [])
+
+    /// Every message, at every level.
+    var messages: [String] {
+        lines.withLock { $0.map { $0.message } }
+    }
+
+    func messages(at level: Level) -> [String] {
+        lines.withLock { $0.filter { $0.level == level }.map { $0.message } }
+    }
+
+    func maxLogLevel() -> OSLogger.LogLevel? {
+        OSLogger.LogLevel.debug
+    }
+
+    func debug(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.debug, message)
+    }
+
+    func info(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.info, message)
+    }
+
+    func event(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.event, message)
+    }
+
+    func warn(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.warn, message)
+    }
+
+    func error(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.error, message)
+    }
+
+    func sync(_ message: String, file: StaticString, function: StaticString, line: Int) {
+        record(Level.sync, message)
+    }
+
+    private func record(_ level: Level, _ message: String) {
+        lines.withLock { $0.append(LogLine(level: level, message: message)) }
+    }
+}
+
 final class UTXOFetcherPostQuantumTests: XCTestCase {
     private let first = "utest1firstlookupaddress"
     private let second = "utest1secondlookupaddress"
@@ -98,19 +166,33 @@ final class UTXOFetcherPostQuantumTests: XCTestCase {
         return reply
     }
 
+    private static func account(_ id: AccountUUID) -> Account {
+        Account(id: id, name: nil, keySource: nil, seedFingerprint: nil, hdAccountIndex: nil, ufvk: nil, uivk: nil)
+    }
+
     private func makeFetcher(
         rustBackend: ZcashRustBackendWeldingMock,
         downloader: BlockDownloaderServiceMock,
-        torEnabled: Bool = false
+        torEnabled: Bool = false,
+        logger: ZODLSwiftWalletSDK.Logger = OSLogger(logLevel: .debug)
     ) -> UTXOFetcherImpl {
         UTXOFetcherImpl(
             blockDownloaderService: downloader,
             config: UTXOFetcherConfig(walletBirthdayProvider: { BlockHeight(0) }),
             rustBackend: rustBackend,
             metrics: SDKMetricsImpl(),
-            logger: OSLogger(logLevel: .debug),
+            logger: logger,
             sdkFlags: SDKFlags(torEnabled: torEnabled, exchangeRateEnabled: false)
         )
+    }
+
+    /// Runs the fetch in a task of its own, which a mock can cancel without cancelling the test, and returns the legacy
+    /// coins it reported.
+    private func fetchInItsOwnTask(_ fetcher: UTXOFetcherImpl) async throws -> LegacyOutcome {
+        try await Task {
+            let result = try await fetcher.fetch { _ in }
+            return LegacyOutcome(inserted: result.inserted.map { $0.index }, skipped: result.skipped.map { $0.index })
+        }.value
     }
 
     /// The wallet of `fixture`, which stores every post-quantum reply unless `storage` says otherwise.
@@ -119,9 +201,7 @@ final class UTXOFetcherPostQuantumTests: XCTestCase {
         storage: @escaping @Sendable (GetAddressUtxosReply) throws -> PostQuantumUTXOStorage = { _ in PostQuantumUTXOStorage.stored }
     ) -> ZcashRustBackendWeldingMock {
         let rustBackend = ZcashRustBackendWeldingMock()
-        rustBackend.listAccountsReturnValue = [
-            Account(id: fixture.account, name: nil, keySource: nil, seedFingerprint: nil, hdAccountIndex: nil, ufvk: nil, uivk: nil)
-        ]
+        rustBackend.listAccountsReturnValue = [Self.account(fixture.account)]
         rustBackend.listTransparentReceiversAccountUUIDReturnValue = [TransparentAddress(validatedEncoding: fixture.legacyAddress)]
         rustBackend.putUnspentTransparentOutputTxidIndexScriptValueHeightClosure = { _, index, _, _, _ in
             fixture.record { $0.legacyStored.append(index) }
@@ -175,9 +255,9 @@ final class UTXOFetcherPostQuantumTests: XCTestCase {
         return downloader
     }
 
-    private func assertLegacyRefresh(
+    /// The legacy refresh asked the server once, about the legacy receiver from height 0, and stored its coin.
+    private func assertLegacyRequests(
         of fixture: Fixture,
-        returned result: (inserted: [UnspentTransactionOutputEntity], skipped: [UnspentTransactionOutputEntity]),
         mode: ServiceMode = ServiceMode.direct,
         file: StaticString = #filePath,
         line: UInt = #line
@@ -188,6 +268,16 @@ final class UTXOFetcherPostQuantumTests: XCTestCase {
         XCTAssertEqual(seen.legacyRequests.first?.startHeight, BlockHeight(0), file: file, line: line)
         XCTAssertEqual(seen.legacyRequests.first?.mode, mode, file: file, line: line)
         XCTAssertEqual(seen.legacyStored, [fixture.legacyCoin.index], file: file, line: line)
+    }
+
+    private func assertLegacyRefresh(
+        of fixture: Fixture,
+        returned result: (inserted: [UnspentTransactionOutputEntity], skipped: [UnspentTransactionOutputEntity]),
+        mode: ServiceMode = ServiceMode.direct,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        assertLegacyRequests(of: fixture, mode: mode, file: file, line: line)
         XCTAssertEqual(result.inserted as? [UnspentTransactionOutputEntityMock], [fixture.legacyCoin], file: file, line: line)
         XCTAssertTrue(result.skipped.isEmpty, file: file, line: line)
     }
@@ -350,5 +440,102 @@ final class UTXOFetcherPostQuantumTests: XCTestCase {
         assertLegacyRefresh(of: unplannable, returned: unplannableResult)
         XCTAssertTrue(unplannable.seen.infoModes.isEmpty)
         XCTAssertTrue(unplannable.seen.postQuantumRequests.isEmpty)
+    }
+
+    /// A misbehaving reply stops only its own account's refresh: the next account is still asked about, and its coins
+    /// are stored for it.
+    func testMisbehavingReplyLeavesTheNextAccountsRefresh() async throws {
+        let other = AccountUUID(id: [UInt8](repeating: 0x12, count: 16))
+        let fixture = Fixture(plans: [])
+        let rustBackend = rustBackend(for: fixture) { reply in
+            reply.address == "utest1firstlookupaddress"
+                ? PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.addressMismatch)
+                : PostQuantumUTXOStorage.stored
+        }
+        rustBackend.listAccountsReturnValue = [Self.account(fixture.account), Self.account(other)]
+        rustBackend.listTransparentReceiversAccountUUIDClosure = { account in
+            account == fixture.account ? [TransparentAddress(validatedEncoding: fixture.legacyAddress)] : []
+        }
+        rustBackend.postQuantumUTXOQueryAccountUUIDClosure = { account in
+            fixture.record { $0.plannedAccounts.append(account) }
+            return account == fixture.account
+                ? Self.query(["utest1firstlookupaddress"])
+                : Self.query(["utest1secondlookupaddress"])
+        }
+        let downloader = downloader(for: fixture, supported: true) { request in
+            request.addresses.map { Self.reply(to: $0) }
+        }
+
+        let result = try await makeFetcher(rustBackend: rustBackend, downloader: downloader).fetch { _ in }
+
+        assertLegacyRefresh(of: fixture, returned: result)
+        let seen = fixture.seen
+        XCTAssertEqual(seen.postQuantumRequests.map { $0.request }, [Self.query([first]), Self.query([second])])
+        XCTAssertEqual(seen.postQuantumStored, [Self.reply(to: second)])
+        XCTAssertEqual(rustBackend.putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReceivedArguments?.accountUUID, other)
+        XCTAssertEqual(
+            seen.plannedAccounts,
+            [fixture.account, other, other],
+            "the misbehaving account is not planned again; the next one is, after its round"
+        )
+        XCTAssertEqual(seen.infoModes.count, 1)
+    }
+
+    /// A server can make up a coin for every receiver it is asked about, and each stored coin makes the wallet watch more
+    /// receivers, so an account's refresh stops after 32 rounds in a pass and logs that, naming no address. The rest is
+    /// left to the next pass, and the legacy result stands.
+    func testRefreshOfAnAccountStopsAfterThirtyTwoRounds() async throws {
+        let receivers = (0..<40).map { "utest1receiver\($0)" }
+        let fixture = Fixture(plans: receivers.indices.map { Self.query(Array(receivers[...$0])) })
+        let rustBackend = rustBackend(for: fixture)
+        let downloader = downloader(for: fixture, supported: true) { request in
+            request.addresses.map { Self.reply(to: $0) }
+        }
+        let logger = RecordingLogger()
+
+        let result = try await makeFetcher(rustBackend: rustBackend, downloader: downloader, logger: logger).fetch { _ in }
+
+        assertLegacyRefresh(of: fixture, returned: result)
+        let seen = fixture.seen
+        XCTAssertEqual(seen.postQuantumRequests.map { $0.request.addresses }, receivers.prefix(32).map { [$0] })
+        XCTAssertEqual(seen.postQuantumStored.count, 32)
+        XCTAssertEqual(logger.messages(at: RecordingLogger.Level.info).filter { $0.contains("32 rounds") }.count, 1)
+        XCTAssertFalse(logger.messages.contains { $0.contains("utest1") }, "no log line names an address")
+    }
+
+    /// A sync stopped while the wallet plans its queries asks the server neither about its support nor for post-quantum
+    /// coins. The legacy result stands.
+    func testStoppedSyncAsksTheServerNothingMore() async throws {
+        let fixture = Fixture(plans: [Self.query([first])])
+        let rustBackend = rustBackend(for: fixture)
+        rustBackend.postQuantumUTXOQueryAccountUUIDClosure = { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return fixture.nextPlan()
+        }
+        let downloader = downloader(for: fixture, supported: true)
+
+        let outcome = try await fetchInItsOwnTask(makeFetcher(rustBackend: rustBackend, downloader: downloader))
+
+        assertLegacyRequests(of: fixture)
+        XCTAssertEqual(outcome, LegacyOutcome(inserted: [fixture.legacyCoin.index], skipped: []))
+        XCTAssertTrue(fixture.seen.infoModes.isEmpty)
+        XCTAssertTrue(fixture.seen.postQuantumRequests.isEmpty)
+    }
+
+    /// A sync stopped during a round sends no further round, even for a receiver the wallet watches by then. The legacy
+    /// result stands.
+    func testStoppedSyncSendsNoFurtherRound() async throws {
+        let fixture = Fixture(plans: [Self.query([first]), Self.query([first, second])])
+        let rustBackend = rustBackend(for: fixture)
+        let downloader = downloader(for: fixture, supported: true) { request in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return request.addresses.map { Self.reply(to: $0) }
+        }
+
+        let outcome = try await fetchInItsOwnTask(makeFetcher(rustBackend: rustBackend, downloader: downloader))
+
+        assertLegacyRequests(of: fixture)
+        XCTAssertEqual(outcome, LegacyOutcome(inserted: [fixture.legacyCoin.index], skipped: []))
+        XCTAssertEqual(fixture.seen.postQuantumRequests.map { $0.request }, [Self.query([first])])
     }
 }

@@ -17,6 +17,7 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
         var latestBlockHeight: UInt64 = 0
         var compactBlockHeights: [UInt64] = []
         var utxoHeights: [UInt64] = []
+        var utxoRequests: [GetAddressUtxosArg] = []
         var info: LightdInfo?
         var transactionHeight: UInt64?
         var taddress: TaddressReply?
@@ -61,6 +62,11 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
     var utxoHeights: [UInt64] {
         get { answers.withLock { $0.utxoHeights } }
         set { answers.withLock { $0.utxoHeights = newValue } }
+    }
+
+    /// The requests `getAddressUtxosStream` received, in order, as they reached the server.
+    var utxoRequests: [GetAddressUtxosArg] {
+        answers.withLock { $0.utxoRequests }
     }
 
     /// What `getLightdInfo` answers with. Unimplemented while `nil`.
@@ -145,6 +151,7 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
         request: GetAddressUtxosArg,
         context: StreamingResponseCallContext<GetAddressUtxosReply>
     ) -> EventLoopFuture<GRPCStatus> {
+        answers.withLock { $0.utxoRequests.append(request) }
         let sent = utxoHeights.map { height -> EventLoopFuture<Void> in
             var reply = GetAddressUtxosReply()
             reply.address = "tmExampleTransparentAddress"

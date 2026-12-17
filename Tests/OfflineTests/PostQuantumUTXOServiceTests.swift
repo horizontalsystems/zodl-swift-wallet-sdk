@@ -31,6 +31,7 @@ final class PostQuantumUTXOServiceTests: XCTestCase {
         return reply
     }
 
+    /// The direct service sends the request unchanged and hands back each reply as the server sent it.
     func testDirectServiceDeliversTheRepliesAsSent() async throws {
         let server = try HeightReportingLightwalletd()
         addTeardownBlock { try? server.stop() }
@@ -45,6 +46,7 @@ final class PostQuantumUTXOServiceTests: XCTestCase {
 
         XCTAssertEqual(replies.map { $0.height }, [10, 11])
         XCTAssertEqual(replies.map { $0.address }, ["tmExampleTransparentAddress", "tmExampleTransparentAddress"])
+        XCTAssertEqual(server.utxoRequests, [Self.request()], "the request reaches the server as the wallet planned it")
     }
 
     func testDirectServiceRefusesATorMode() throws {

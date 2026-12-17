@@ -392,7 +392,7 @@ extension BlockEnhancerImpl {
                     throw error
                 } catch {
                     failed.insert(request.address)
-                    logger.error("BlockEnhancer [\(reqID)] post-quantum history not recorded: \(Self.addressFreeDescription(of: error))")
+                    logger.error("BlockEnhancer [\(reqID)] post-quantum history not recorded: \(error.addressFreeDescription)")
                 }
             }
 
@@ -410,7 +410,7 @@ extension BlockEnhancerImpl {
             let info = try await service.getInfo(mode: await sdkFlags.ifTor(.defaultTor))
             return info.pqTransparentSupport ? PostQuantumHistoryServer.supported : PostQuantumHistoryServer.unavailable
         } catch {
-            logger.error("BlockEnhancer [\(cycleID)] server info unavailable: \(Self.addressFreeDescription(of: error))")
+            logger.error("BlockEnhancer [\(cycleID)] server info unavailable: \(error.addressFreeDescription)")
             return PostQuantumHistoryServer.unavailable
         }
     }
@@ -509,15 +509,6 @@ extension BlockEnhancerImpl {
         // as whole and be recorded.
         try Task.checkCancellation()
         return .complete(reply)
-    }
-
-    /// A description of `error` for a log line that names no address: the fixed message of a `ZcashError`, and only the
-    /// type of any other error, whose text, such as a server's reply, may repeat the request.
-    private static func addressFreeDescription(of error: Error) -> String {
-        if let zcashError = error as? ZcashError {
-            return "\(zcashError.code.rawValue) \(zcashError.message)"
-        }
-        return "error_type=\(String(describing: type(of: error)))"
     }
 }
 

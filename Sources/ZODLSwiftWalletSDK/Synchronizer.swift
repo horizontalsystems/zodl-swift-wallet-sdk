@@ -118,7 +118,8 @@ public enum SynchronizerEvent {
 
     // Sent when the synchronizer finds a mined transaction
     case foundTransactions(_ transactions: [ZcashTransaction.Overview], _ inRange: CompactBlockRange?)
-    // Sent when the synchronizer fetched utxos from lightwalletd attempted to store them.
+    // Sent when the synchronizer fetched utxos from lightwalletd attempted to store them. Transparent UTXOs only; the
+    // post-quantum coins the same refresh stores are not reported here.
     case storedUTXOs(_ inserted: [UnspentTransactionOutputEntity], _ skipped: [UnspentTransactionOutputEntity])
     // Connection state to LightwalletEndpoint changed.
     case connectionStateChanged(ConnectionState)

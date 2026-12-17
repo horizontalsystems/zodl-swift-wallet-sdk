@@ -43,8 +43,8 @@ enum PostQuantumUTXOError: Error, Equatable {
     /// The rust layer returned a result this SDK does not know.
     case unknownResult(Int32)
 
-    /// A description that carries no address, for the log.
-    var addressFreeDescription: String {
+    /// A description that carries no address, for the log. `Error.addressFreeDescription` uses it.
+    var logDescription: String {
         switch self {
         case let .queryFailed(message):
             return "the query could not be planned: \(message)"

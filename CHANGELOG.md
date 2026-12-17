@@ -13,13 +13,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   post-quantum transparent support (lightwallet-protocol v0.7.0) for the unspent coins of every post-quantum
   receiver each account watches, from NU8 on, or from the account's birthday when that is later. On a network where
   NU8 does not activate, and with a server that does not advertise that support, it asks nothing. Storing a coin can
-  make the wallet watch more receivers, which it then asks about in the same pass. The coins it finds count in
-  `AccountBalance.quantumSafeBalance`; `SynchronizerEvent.storedUTXOs` still reports transparent UTXOs only. A reply
-  that does not answer the query (a coin below its start, one paying a receiver it did not name, or one it cannot
-  check) is not stored and ends that account's refresh until the next sync. Failures are logged without addresses
-  and do not fail the sync. Asking reveals the lookup address of each post-quantum receiver to the server, in the
-  same query session as the transparent addresses, over the same connection the transparent refresh uses: through a
-  light wallet server reached directly over Tor, which refuses UTXO queries, it asks nothing.
+  make the wallet watch more receivers, which it then asks about in the same pass, in up to 32 queries per account;
+  the rest continues on the next sync. The coins it finds count in `AccountBalance.quantumSafeBalance`;
+  `SynchronizerEvent.storedUTXOs` still reports transparent UTXOs only. A reply that does not answer the query (a
+  coin below its start, one paying a receiver it did not name, or one it cannot check) is not stored and ends that
+  account's refresh until the next sync. Failures are logged without addresses and do not fail the sync. Asking
+  reveals each post-quantum receiver's lookup address to the server: an account's query names all of its
+  post-quantum lookup addresses together, and a later query in the same pass names those it came to watch since.
+  The queries are sent the same way the transparent refresh sends its own, each on its own Tor circuit when Tor is
+  on. Through a light wallet server reached directly over Tor, which refuses UTXO queries, it asks nothing.
 - The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
   for each receiver's history from NU8 on: the wallet asks for none before NU8, as no such payment can exist. A pass
   answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
