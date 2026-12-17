@@ -18,7 +18,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is fetched, with Tor on too. With a server that does not advertise that support, directly over Tor, or on a
   custom network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
-  asking about a transparent address does. A window of blocks whose reply holds more than 12,100
+  asking about a transparent address does. Each request to the server covers at most 121 blocks, however far behind
+  the wallet is, which bounds what one reply can cost. A window of blocks whose reply holds more than 12,100
   transactions is fetched again in smaller pieces, down to one block, so that a receiver paid that much
   inside one window still syncs. The sync logs and does not throw the five new errors of this
   work: `ZcashError.rustNotifyAddressChecked` (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`),

@@ -34,11 +34,15 @@ private struct Recorded: Sendable {
 private final class PostQuantumHistoryWallet: Sendable {
     let tip: UInt32
     let requestAt: Date?
+    /// Whether a request runs from its start through the chain tip, as librustzcash issues it since 0.26.0, instead of
+    /// being limited to the widest range the wallet asks about at once.
+    let throughTheTip: Bool
     private let state: OSAllocatedUnfairLock<Recorded>
 
-    init(addresses: [String], tip: UInt32, requestAt: Date? = nil) {
+    init(addresses: [String], tip: UInt32, requestAt: Date? = nil, throughTheTip: Bool = false) {
         self.tip = tip
         self.requestAt = requestAt
+        self.throughTheTip = throughTheTip
         var starts: [String: UInt32] = [:]
         for address in addresses {
             starts[address] = nu8
@@ -55,7 +59,7 @@ private final class PostQuantumHistoryWallet: Sendable {
             address: address,
             isPostQuantum: true,
             blockRangeStart: start,
-            blockRangeEnd: min(tip, start + window - 1) + 1,
+            blockRangeEnd: (throughTheTip ? tip : min(tip, start + window - 1)) + 1,
             requestAt: requestAt,
             txStatusFilter: .mined,
             outputStatusFilter: .all
@@ -381,6 +385,60 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 120)])
         XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8 + 59), BlockHeight(nu8 + 120)])
         XCTAssertEqual(recorded.stored.map(\.count), [1, 1])
+    }
+
+    /// A request librustzcash issues over thousands of blocks is asked of the server over its first 121 blocks only, and is
+    /// recorded as checked through the last height asked. The rest is the wallet's next request.
+    func testARequestWiderThanTheWindowAsksOnlyItsFirst121Blocks() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.first?.start.height, UInt64(nu8))
+        XCTAssertEqual(recorded.fetched.first?.end.height, UInt64(nu8 + 120))
+        XCTAssertEqual(recorded.notified[first]?.first, BlockHeight(nu8 + 120))
+        for range in recorded.fetched {
+            XCTAssertLessThanOrEqual(range.end.height - range.start.height + 1, UInt64(window))
+        }
+    }
+
+    /// The next request starts after the height the last one was recorded through, and is asked over the next 121 blocks.
+    func testTheNextRoundAsksTheNextWindow() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.dropFirst().first?.start.height, UInt64(nu8 + 121))
+        XCTAssertEqual(recorded.fetched.dropFirst().first?.end.height, UInt64(nu8 + 241))
+        XCTAssertEqual(Array(recorded.notified[first]?.prefix(2) ?? []), [BlockHeight(nu8 + 120), BlockHeight(nu8 + 241)])
+    }
+
+    /// A reply over the count limit inside the first 121 blocks is asked again over the first half of that window, not of
+    /// the whole request.
+    func testHalvingStillWorksInsideTheWindow() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let busy = BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1
+        let service = service(for: wallet, supported: true) { continuation, range in
+            let count = range.start.height == UInt64(nu8) && range.end.height - range.start.height + 1 > 60 ? busy : 1
+            for _ in 0 ..< count {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.start.height }), [UInt64(nu8), UInt64(nu8), UInt64(nu8 + 60)])
+        XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.end.height }), [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 180)])
+        XCTAssertEqual(Array(recorded.notified[first]?.prefix(2) ?? []), [BlockHeight(nu8 + 59), BlockHeight(nu8 + 180)])
     }
 
     /// A window that is busy in every piece is read one block at a time, and a reply of one block is stored whatever its

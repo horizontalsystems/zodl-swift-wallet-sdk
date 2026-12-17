@@ -64,10 +64,16 @@ private enum PostQuantumHistoryReply {
 }
 
 struct BlockEnhancerImpl {
+    /// The most blocks one post-quantum history request is asked of a server over: the default transaction expiry delta of
+    /// 120 blocks, plus one, as Slipstream asks. librustzcash issues a request from the first unchecked height through the
+    /// chain tip, so a wallet far behind has a request over thousands of blocks; only its first `postQuantumHistoryWindow`
+    /// blocks are asked, and the rest is the wallet's next request once this one is recorded as checked. This bounds a
+    /// reply, and with `maxPostQuantumHistoryTransactions` and `postQuantumHistoryByteBudget(blocks:)` what it can cost.
+    static let postQuantumHistoryWindow: UInt32 = 121
+
     /// The most transactions read from a server's reply to a post-quantum history request over more than one block, as
-    /// Slipstream reads: 100 transactions in each block of the widest range the wallet asks about at once, which is 121
-    /// blocks (the default transaction expiry delta of 120 blocks, plus one). Every transaction of a reply is parsed before
-    /// any is stored, so the reply is bounded in memory. A longer reply is not stored: the request is asked again over its
+    /// Slipstream reads: 100 transactions in each block of the widest range a request is asked over, which is
+    /// `postQuantumHistoryWindow` blocks. Every transaction of a reply is parsed before any is stored, so the reply is bounded in memory. A longer reply is not stored: the request is asked again over its
     /// first half, until a reply fits. A reply over a single block has no count limit, since it cannot be split further.
     static let maxPostQuantumHistoryTransactions = 12_100
 
@@ -86,16 +92,17 @@ struct BlockEnhancerImpl {
     /// The most bytes of transactions charged for a server's reply to a post-quantum history request over `blocks` blocks: the
     /// whole block space of those blocks, at most `maxTransactionBytes` each. A post-quantum history request asks only for
     /// mined transactions, so every transaction kept from an honest reply was mined in one of those blocks, and no honest
-    /// reply is longer. For the widest range the wallet asks about at once, 121 blocks, this is 242,000,000 bytes. Without
-    /// this budget, `maxPostQuantumHistoryTransactions` transactions of the longest kind would be 24.2 GB. A longer reply
-    /// fails the request, and nothing of it is stored. The product saturates instead of trapping.
+    /// reply is longer. For the widest range a request is asked over, `postQuantumHistoryWindow` (121) blocks, this is
+    /// 242,000,000 bytes. Without this budget, `maxPostQuantumHistoryTransactions` transactions of the longest
+    /// kind would be 24.2 GB. A longer reply fails the request, and nothing of it is stored. The product saturates instead of trapping.
     static func postQuantumHistoryByteBudget(blocks: UInt32) -> Int {
         let (budget, overflow) = Int(blocks).multipliedReportingOverflow(by: maxTransactionBytes)
         return overflow ? Int.max : budget
     }
 
-    /// The most rounds of post-quantum history requests one enhance pass answers. One round serves one 121-block slice
-    /// (one transaction-expiry interval) of each account's single post-quantum address (a ZIP 333 window of 1), so one pass
+    /// The most rounds of post-quantum history requests one enhance pass answers. One round serves one
+    /// `postQuantumHistoryWindow` slice (one transaction-expiry interval) of each account's single post-quantum address (a
+    /// ZIP 333 window of 1), so one pass
     /// covers about 60,500 blocks, as the Android SDK's cap of 500 does. The rest continues on the next pass.
     static let maxPostQuantumHistoryRounds = 500
 
@@ -333,8 +340,9 @@ extension BlockEnhancerImpl: BlockEnhancer {
 
 extension BlockEnhancerImpl {
     /// Answers the wallet's post-quantum history requests from the server, in
-    /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round serves one 121-block slice
-    /// of each account's single post-quantum address, so the rest of a long history continues on the next pass. A stopped
+    /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round asks for the first
+    /// `postQuantumHistoryWindow` blocks of the request for each account's single post-quantum address, so the rest of a
+    /// long history continues on the next pass. A stopped
     /// sync records nothing of the request it was reading and ends the pass.
     ///
     /// A request is recorded as checked only after the server's whole reply to it is stored. A request the server cannot
@@ -407,12 +415,16 @@ extension BlockEnhancerImpl {
     }
 
     /// Fetches the server's whole reply to `request`, stores it, and records the request as checked through the last height
-    /// of the range actually asked. A reply over more than one block that passes `maxPostQuantumHistoryTransactions` is
+    /// of the range actually asked, which is at most the first `postQuantumHistoryWindow` blocks of the request. A reply over
+    /// more than one block that passes `maxPostQuantumHistoryTransactions` is
     /// read no further and stored nowhere: the same request is asked again over its first half, `max(1, n / 2)` of its `n`
-    /// blocks, until a reply fits. The rest of the window is the wallet's next request. A reply that passes
+    /// blocks, until a reply fits. The rest of the request is the wallet's next request. A reply that passes
     /// `maxTransactionBytes` or `postQuantumHistoryByteBudget(blocks:)` fails the request.
     private func answerPostQuantumHistoryRequest(_ request: TransactionsInvolvingAddress, blockRangeEnd: UInt32) async throws {
-        var end = blockRangeEnd
+        // librustzcash asks for the whole range up to the chain tip, so only its first window is asked. The addition
+        // saturates, so a start near the top of the height range cannot trap.
+        let (windowEnd, overflow) = request.blockRangeStart.addingReportingOverflow(Self.postQuantumHistoryWindow)
+        var end = overflow ? blockRangeEnd : min(blockRangeEnd, windowEnd)
         while true {
             switch try await fetchPostQuantumHistory(request, blockRangeEnd: end) {
             case let .complete(reply):
