@@ -1531,10 +1531,14 @@ fn wallet_lookup(uuid: AccountUuid) -> Result<Option<SiblingKeys>, LedgerError> 
     })
 }
 
+fn index_of(index: u32) -> AccountId {
+    AccountId::try_from(index).expect("a valid account index")
+}
+
 fn resolve(
-    siblings: &[(AccountUuid, u32)],
-    lookup: &SiblingLookup<'_>,
-) -> Result<Vec<OtherAccount>, LedgerError> {
+    siblings: &[(AccountUuid, AccountId)],
+    lookup: &SiblingLookup<'_, LedgerError>,
+) -> Result<Vec<OtherAccount>, SiblingAccountError<LedgerError>> {
     other_accounts(uuid_of(SIGNING_UUID), AccountId::ZERO, siblings, lookup)
 }
 
@@ -1542,8 +1546,8 @@ fn resolve(
 fn a_sibling_resolves_to_its_orchard_key_and_the_signing_account_is_skipped() {
     let accounts = resolve(
         &[
-            (uuid_of(SIGNING_UUID), 0),
-            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
+            (uuid_of(SIGNING_UUID), AccountId::ZERO),
+            (uuid_of(SIBLING_UUID), index_of(SIBLING_INDEX)),
         ],
         &wallet_lookup,
     )
@@ -1563,23 +1567,33 @@ fn a_sibling_resolves_to_its_orchard_key_and_the_signing_account_is_skipped() {
 
 #[test]
 fn a_sibling_the_device_cannot_be_told_about_is_refused_not_skipped() {
-    let refused = |siblings: &[(AccountUuid, u32)], lookup: &SiblingLookup<'_>| {
-        let error = resolve(siblings, lookup).expect_err("refused");
-        assert_eq!(error.kind(), LedgerErrorKind::InvalidInput);
-        error.to_string()
+    let refused = |siblings: &[(AccountUuid, AccountId)],
+                   lookup: &SiblingLookup<'_, LedgerError>| {
+        resolve(siblings, lookup).expect_err("refused")
     };
+    let sibling = |index: u32| (uuid_of(SIBLING_UUID), index_of(index));
 
     // Not an account of the wallet.
-    let reason = refused(&[(uuid_of(UNKNOWN_UUID), SIBLING_INDEX)], &wallet_lookup);
-    assert!(reason.contains("sibling account 0") && reason.contains("not in this wallet"));
+    let error = refused(
+        &[(uuid_of(UNKNOWN_UUID), index_of(SIBLING_INDEX))],
+        &wallet_lookup,
+    );
+    assert!(matches!(
+        error,
+        SiblingAccountError::NotInWallet { position: 0 }
+    ));
+    assert_eq!(error.to_string(), "sibling account 0 is not in this wallet");
 
     // The index of the account being spent, under another uuid.
-    let reason = refused(&[(uuid_of(SIBLING_UUID), 0)], &wallet_lookup);
-    assert!(reason.contains("account being spent"));
-
-    // An index no ZIP 32 path can hold.
-    let reason = refused(&[(uuid_of(SIBLING_UUID), 1 << 31)], &wallet_lookup);
-    assert!(reason.contains("2^31"));
+    let error = refused(&[sibling(0)], &wallet_lookup);
+    assert!(matches!(
+        error,
+        SiblingAccountError::SigningAccountIndex { position: 0 }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "sibling account 0 has the ZIP 32 account index of the account being spent"
+    );
 
     // An index above the highest the device accepts as a destination.
     let above = pczt_ledger::apdu::encode::MAX_DECLARED_ACCOUNT_INDEX + 1;
@@ -1589,8 +1603,16 @@ fn a_sibling_the_device_cannot_be_told_about_is_refused_not_skipped() {
             derivation_index: None,
         }))
     };
-    let reason = refused(&[(uuid_of(SIBLING_UUID), above)], &high);
-    assert!(reason.contains("cannot be declared"));
+    let error = refused(&[sibling(above)], &high);
+    assert!(matches!(
+        error,
+        SiblingAccountError::NotDeclarable { position: 0, .. }
+    ));
+    assert!(
+        error
+            .to_string()
+            .starts_with("sibling account 0 cannot be declared to the device: ")
+    );
 
     // A viewing key without an Orchard item.
     let sapling_only = {
@@ -1609,8 +1631,15 @@ fn a_sibling_the_device_cannot_be_told_about_is_refused_not_skipped() {
             derivation_index: None,
         }))
     };
-    let reason = refused(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &no_orchard);
-    assert!(reason.contains("no Orchard component"));
+    let error = refused(&[sibling(SIBLING_INDEX)], &no_orchard);
+    assert!(matches!(
+        error,
+        SiblingAccountError::NoOrchardKey { position: 0 }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "sibling account 0 has a viewing key with no Orchard component"
+    );
 
     // No viewing key at all.
     let no_key = |_: AccountUuid| {
@@ -1619,31 +1648,46 @@ fn a_sibling_the_device_cannot_be_told_about_is_refused_not_skipped() {
             derivation_index: None,
         }))
     };
-    let reason = refused(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &no_key);
-    assert!(reason.contains("no unified full viewing key"));
+    let error = refused(&[sibling(SIBLING_INDEX)], &no_key);
+    assert!(matches!(
+        error,
+        SiblingAccountError::NoViewingKey { position: 0 }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "sibling account 0 has no unified full viewing key"
+    );
 
     // Paired at another index than the one the wallet derived the account at.
     let derived_elsewhere = |_: AccountUuid| {
         Ok(Some(SiblingKeys {
             ufvk: Some(sibling_ufvk(SIBLING_INDEX)),
-            derivation_index: Some(AccountId::try_from(SIBLING_INDEX + 1).expect("index")),
+            derivation_index: Some(index_of(SIBLING_INDEX + 1)),
         }))
     };
-    let reason = refused(
-        &[(uuid_of(SIBLING_UUID), SIBLING_INDEX)],
-        &derived_elsewhere,
+    let error = refused(&[sibling(SIBLING_INDEX)], &derived_elsewhere);
+    assert!(matches!(
+        error,
+        SiblingAccountError::PairedAtAnotherIndex { position: 0 }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "sibling account 0 was paired at another ZIP 32 index than the account's own"
     );
-    assert!(reason.contains("another ZIP 32 index"));
 
     // A later entry is named by its position.
-    let reason = refused(
+    let error = refused(
         &[
-            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
-            (uuid_of(UNKNOWN_UUID), SIBLING_INDEX + 1),
+            sibling(SIBLING_INDEX),
+            (uuid_of(UNKNOWN_UUID), index_of(SIBLING_INDEX + 1)),
         ],
         &wallet_lookup,
     );
-    assert!(reason.contains("sibling account 1"));
+    assert!(matches!(
+        error,
+        SiblingAccountError::NotInWallet { position: 1 }
+    ));
+    assert_eq!(error.to_string(), "sibling account 1 is not in this wallet");
 }
 
 #[test]
@@ -1654,10 +1698,8 @@ fn the_sibling_array_crosses_the_ffi_by_uuid_and_index() {
             .is_empty()
     );
     assert_eq!(
-        unsafe { sibling_pairs(ptr::null(), 1) }
-            .expect_err("refused")
-            .kind(),
-        LedgerErrorKind::Internal
+        unsafe { sibling_pairs(ptr::null(), 1) }.expect_err("refused"),
+        SiblingArrayError::NullArray
     );
 
     let siblings = [
@@ -1673,9 +1715,54 @@ fn the_sibling_array_crosses_the_ffi_by_uuid_and_index() {
     assert_eq!(
         unsafe { sibling_pairs(siblings.as_ptr(), siblings.len()) }.expect("pairs"),
         vec![
-            (uuid_of(SIBLING_UUID), SIBLING_INDEX),
-            (uuid_of(UNKNOWN_UUID), 7)
+            (uuid_of(SIBLING_UUID), index_of(SIBLING_INDEX)),
+            (uuid_of(UNKNOWN_UUID), index_of(7))
         ]
+    );
+
+    // An index no ZIP 32 path can hold is refused at its position, even under the signing uuid.
+    let too_large = [
+        FfiLedgerSiblingAccount {
+            account_uuid: [SIBLING_UUID; 16],
+            zip32_account_index: SIBLING_INDEX,
+        },
+        FfiLedgerSiblingAccount {
+            account_uuid: [SIGNING_UUID; 16],
+            zip32_account_index: 1 << 31,
+        },
+    ];
+    assert_eq!(
+        unsafe { sibling_pairs(too_large.as_ptr(), too_large.len()) }.expect_err("refused"),
+        SiblingArrayError::IndexTooLarge { position: 1 }
+    );
+}
+
+#[test]
+fn sibling_refusals_reach_swift_with_the_same_kind_and_text() {
+    let error = LedgerError::from(SiblingArrayError::NullArray);
+    assert_eq!(error.kind(), LedgerErrorKind::Internal);
+    assert_eq!(
+        error.to_string(),
+        "a null sibling account array was passed with a nonzero length"
+    );
+
+    let error = LedgerError::from(SiblingArrayError::IndexTooLarge { position: 2 });
+    assert_eq!(error.kind(), LedgerErrorKind::InvalidInput);
+    assert_eq!(
+        error.to_string(),
+        "sibling account 2 has a ZIP 32 account index that is not below 2^31"
+    );
+
+    let error = LedgerError::from(SiblingAccountError::<LedgerError>::NotInWallet { position: 3 });
+    assert_eq!(error.kind(), LedgerErrorKind::InvalidInput);
+    assert_eq!(error.to_string(), "sibling account 3 is not in this wallet");
+
+    let lookup = LedgerError::internal("the wallet database could not load a sibling account");
+    let error = LedgerError::from(SiblingAccountError::Lookup(lookup));
+    assert_eq!(error.kind(), LedgerErrorKind::Internal);
+    assert_eq!(
+        error.to_string(),
+        "the wallet database could not load a sibling account"
     );
 }
 
@@ -1703,8 +1790,11 @@ fn an_output_to_a_sibling_is_declared_to_an_app_that_reads_the_extension() {
         .orchard()
         .expect("orchard")
         .address_at(0u32, Scope::External);
-    let siblings = resolve(&[(uuid_of(SIBLING_UUID), SIBLING_INDEX)], &wallet_lookup)
-        .expect("the sibling resolves");
+    let siblings = resolve(
+        &[(uuid_of(SIBLING_UUID), index_of(SIBLING_INDEX))],
+        &wallet_lookup,
+    )
+    .expect("the sibling resolves");
 
     let session = |caps: DeviceCaps, other_accounts: Vec<OtherAccount>| {
         let mut inputs = wallet.inputs(caps);

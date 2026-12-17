@@ -1336,8 +1336,116 @@ pub(crate) struct SiblingKeys {
 }
 
 /// The wallet's knowledge of an account by its uuid: `None` when the wallet has no such account.
-pub(crate) type SiblingLookup<'a> =
-    dyn Fn(AccountUuid) -> Result<Option<SiblingKeys>, LedgerError> + 'a;
+pub(crate) type SiblingLookup<'a, E> = dyn Fn(AccountUuid) -> Result<Option<SiblingKeys>, E> + 'a;
+
+/// Why a sibling account array passed across the FFI cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub(crate) enum SiblingArrayError {
+    /// The array pointer was null although its length was not zero.
+    NullArray,
+    /// The entry at `position` has a ZIP 32 account index that is not below 2^31.
+    IndexTooLarge { position: usize },
+}
+
+impl fmt::Display for SiblingArrayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NullArray => {
+                f.write_str("a null sibling account array was passed with a nonzero length")
+            }
+            Self::IndexTooLarge { position } => write!(
+                f,
+                "sibling account {position} has a ZIP 32 account index that is not below 2^31"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SiblingArrayError {}
+
+impl From<SiblingArrayError> for LedgerError {
+    fn from(e: SiblingArrayError) -> Self {
+        match e {
+            SiblingArrayError::NullArray => LedgerError::internal(e.to_string()),
+            SiblingArrayError::IndexTooLarge { .. } => LedgerError::invalid_input(e.to_string()),
+        }
+    }
+}
+
+/// Why a sibling account cannot be declared to the device. An entry is named by its position in
+/// the list given to [`other_accounts`]; no case repeats a key or a uuid.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum SiblingAccountError<E> {
+    /// The entry has the ZIP 32 account index of the account being spent.
+    SigningAccountIndex { position: usize },
+    /// The entry is not an account of the wallet.
+    NotInWallet { position: usize },
+    /// The entry was paired at another ZIP 32 index than the one the wallet derived it at.
+    PairedAtAnotherIndex { position: usize },
+    /// The entry's account has no unified full viewing key.
+    NoViewingKey { position: usize },
+    /// The entry's viewing key has no Orchard component.
+    NoOrchardKey { position: usize },
+    /// The device cannot be told about the entry.
+    NotDeclarable {
+        position: usize,
+        source: pczt_ledger::viewing::OtherAccountError,
+    },
+    /// The wallet could not be asked about the entry.
+    Lookup(E),
+}
+
+impl<E: fmt::Display> fmt::Display for SiblingAccountError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SigningAccountIndex { position } => write!(
+                f,
+                "sibling account {position} has the ZIP 32 account index of the account being spent"
+            ),
+            Self::NotInWallet { position } => {
+                write!(f, "sibling account {position} is not in this wallet")
+            }
+            Self::PairedAtAnotherIndex { position } => write!(
+                f,
+                "sibling account {position} was paired at another ZIP 32 index than the account's own"
+            ),
+            Self::NoViewingKey { position } => write!(
+                f,
+                "sibling account {position} has no unified full viewing key"
+            ),
+            Self::NoOrchardKey { position } => write!(
+                f,
+                "sibling account {position} has a viewing key with no Orchard component"
+            ),
+            Self::NotDeclarable { position, source } => write!(
+                f,
+                "sibling account {position} cannot be declared to the device: {source}"
+            ),
+            Self::Lookup(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for SiblingAccountError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotDeclarable { source, .. } => Some(source),
+            Self::Lookup(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<SiblingAccountError<LedgerError>> for LedgerError {
+    fn from(e: SiblingAccountError<LedgerError>) -> Self {
+        match e {
+            SiblingAccountError::Lookup(e) => e,
+            other => LedgerError::invalid_input(other.to_string()),
+        }
+    }
+}
 
 /// The other accounts of the signing account's device, as the session declares them.
 ///
@@ -1346,43 +1454,37 @@ pub(crate) type SiblingLookup<'a> =
 /// account's, whose viewing key has an Orchard item, at an index the device accepts as a
 /// destination; anything else is refused rather than left out, so that the caller learns its list
 /// is wrong. No error repeats a key or a uuid; an entry is named by its position in `siblings`.
-pub(crate) fn other_accounts(
+pub(crate) fn other_accounts<E>(
     signing_account: AccountUuid,
     signing_index: AccountId,
-    siblings: &[(AccountUuid, u32)],
-    lookup: &SiblingLookup<'_>,
-) -> Result<Vec<OtherAccount>, LedgerError> {
+    siblings: &[(AccountUuid, AccountId)],
+    lookup: &SiblingLookup<'_, E>,
+) -> Result<Vec<OtherAccount>, SiblingAccountError<E>> {
     let mut accounts = Vec::with_capacity(siblings.len());
     for (position, &(uuid, index)) in siblings.iter().enumerate() {
         if uuid == signing_account {
             continue;
         }
-        let refused =
-            |what: &str| LedgerError::invalid_input(format!("sibling account {position} {what}"));
-        let index = AccountId::try_from(index)
-            .map_err(|_| refused("has a ZIP 32 account index that is not below 2^31"))?;
         if index == signing_index {
-            return Err(refused(
-                "has the ZIP 32 account index of the account being spent",
-            ));
+            return Err(SiblingAccountError::SigningAccountIndex { position });
         }
-        let keys = lookup(uuid)?.ok_or_else(|| refused("is not in this wallet"))?;
+        let keys = lookup(uuid)
+            .map_err(SiblingAccountError::Lookup)?
+            .ok_or(SiblingAccountError::NotInWallet { position })?;
         if let Some(derivation_index) = keys.derivation_index
             && derivation_index != index
         {
-            return Err(refused(
-                "was paired at another ZIP 32 index than the account's own",
-            ));
+            return Err(SiblingAccountError::PairedAtAnotherIndex { position });
         }
         let ufvk = keys
             .ufvk
-            .ok_or_else(|| refused("has no unified full viewing key"))?;
+            .ok_or(SiblingAccountError::NoViewingKey { position })?;
         let fvk = ufvk
             .orchard()
             .cloned()
-            .ok_or_else(|| refused("has a viewing key with no Orchard component"))?;
+            .ok_or(SiblingAccountError::NoOrchardKey { position })?;
         let account = OtherAccount::new(index, fvk)
-            .map_err(|e| refused(&format!("cannot be declared to the device: {e}")))?;
+            .map_err(|source| SiblingAccountError::NotDeclarable { position, source })?;
         accounts.push(account);
     }
     Ok(accounts)
@@ -1397,24 +1499,25 @@ pub(crate) fn other_accounts(
 unsafe fn sibling_pairs(
     ptr: *const FfiLedgerSiblingAccount,
     len: usize,
-) -> Result<Vec<(AccountUuid, u32)>, LedgerError> {
+) -> Result<Vec<(AccountUuid, AccountId)>, SiblingArrayError> {
     if len == 0 {
         return Ok(Vec::new());
     }
     if ptr.is_null() {
-        return Err(LedgerError::internal(
-            "a null sibling account array was passed with a nonzero length",
-        ));
+        return Err(SiblingArrayError::NullArray);
     }
-    Ok(unsafe { slice::from_raw_parts(ptr, len) }
+    unsafe { slice::from_raw_parts(ptr, len) }
         .iter()
-        .map(|sibling| {
-            (
+        .enumerate()
+        .map(|(position, sibling)| {
+            let index = AccountId::try_from(sibling.zip32_account_index)
+                .map_err(|_| SiblingArrayError::IndexTooLarge { position })?;
+            Ok((
                 AccountUuid::from_uuid(uuid::Uuid::from_bytes(sibling.account_uuid)),
-                sibling.zip32_account_index,
-            )
+                index,
+            ))
         })
-        .collect())
+        .collect()
 }
 
 /// The wallet's knowledge of one transparent address of the account: `Some((scope, index))` when
@@ -1714,7 +1817,8 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             .into());
         }
 
-        let siblings = unsafe { sibling_pairs(siblings, siblings_len)? };
+        let siblings =
+            unsafe { sibling_pairs(siblings, siblings_len) }.map_err(LedgerError::from)?;
         let sibling_lookup = |uuid: AccountUuid| {
             let account = db_data.get_account(uuid).map_err(|_| {
                 LedgerError::internal("the wallet database could not load a sibling account")
@@ -1725,7 +1829,8 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             }))
         };
         let other_accounts =
-            other_accounts(account_uuid, zip32_account, &siblings, &sibling_lookup)?;
+            other_accounts(account_uuid, zip32_account, &siblings, &sibling_lookup)
+                .map_err(LedgerError::from)?;
 
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
         // A PCZT that decodes but fails librustzcash's validation is invalid; any other failure
