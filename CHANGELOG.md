@@ -332,8 +332,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NU7 is active at the height the transaction targets; before NU7 the limits do not apply. It is thrown again
   when a proposal is turned into transactions (`createProposedTransactions`) or into a PCZT
   (`createPCZTFromProposal`, whatever its size bound). The shielding proposals keep throwing their own case for
-  it. Pay in several smaller transactions, or consolidate small notes first. A gift card over the action limit
-  fails with `ZcashError.giftCardTooManyNotes`, as one over the relay limit does.
+  it. Pay in several smaller transactions, or consolidate small notes first. Redeeming a gift card maps a
+  proposal over the action limit to `ZcashError.giftCardTooManyNotes`, as it maps one over the relay limit;
+  `GiftCardRedeemer.check()` still throws both errors unchanged.
 
 ## Changed
 
@@ -532,7 +533,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (librustzcash `ParseError::OnlyTransparent`).
   - Transaction history can show a transparent-pool output whose recipient is a unified address, a
     post-quantum output.
-- Mainnet activates NU8 at height 3,685,000, and Quantum Safe is offered on mainnet from then on.
+- From mainnet's NU8 height (3,685,000), Quantum Safe is offered on mainnet.
   From a chain tip of 3,684,999, whose next block is NU8's first, `quantumSafeConditions(accountUUID:)`
   reports `isUpgradeActive` true on mainnet, `quantumSafeAvailability(accountUUID:)` returns
   `.available` for an account derived from the wallet's seed, and `quantumSafeMovableFunds(accountUUID:)`

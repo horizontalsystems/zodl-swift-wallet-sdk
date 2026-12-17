@@ -69,8 +69,9 @@ struct GiftCardRoundTiming {
 /// Sending only what fits needs librustzcash to propose a send-max within a size bound, which the
 /// pinned version does not yet do, so `sendWhatFits` is off in the SDK (see
 /// `GiftCardRedeemer.sendWhatFits`). With it off there is exactly one round: a card whose sweep
-/// exceeds the bound, or a shielded action limit of ZIP 218, fails with
-/// ``ZcashError/giftCardTooManyNotes`` before anything is created or broadcast.
+/// exceeds the bound, or a shielded action limit of ZIP 218, fails the redemption with
+/// ``ZcashError/giftCardTooManyNotes`` before anything is created or broadcast. This is the
+/// redeem path only: ``GiftCardRedeemer/check()`` does not map these errors.
 struct GiftCardRedeemRounds<RoundProposal> {
     /// One round's proposal and what it leaves on the card.
     struct Round {
@@ -120,7 +121,7 @@ struct GiftCardRedeemRounds<RoundProposal> {
     /// Proposes the first round. A card that needs more than one transaction, while rounds are
     /// unavailable, fails here with ``ZcashError/giftCardTooManyNotes``, whether the proposal
     /// exceeded the size bound (`rustProposalTransactionTooLarge`) or a shielded action limit of
-    /// ZIP 218 (`rustProposalShieldedActionLimitExceeded`).
+    /// ZIP 218 (`rustProposalShieldedActionLimitExceeded`). Only the redeem path calls this.
     func proposeFirst() async throws -> Round {
         do {
             return try await propose(sendWhatFits)
@@ -211,8 +212,9 @@ extension TransactionSubmitResult {
 extension GiftCardRedeemer {
     /// Whether a redemption may claim only the part of a card that fits its size bound and finish
     /// in further rounds. Off until librustzcash can propose a send-max within a size bound; until
-    /// then a card that needs more than one claim transaction, or more than a shielded action limit
-    /// of ZIP 218 allows, fails with ``ZcashError/giftCardTooManyNotes`` and nothing is broadcast.
+    /// then a redemption of a card that needs more than one claim transaction, or more than a
+    /// shielded action limit of ZIP 218 allows, fails with ``ZcashError/giftCardTooManyNotes`` and
+    /// nothing is broadcast.
     static let sendWhatFits = false
 
     /// The most claim transactions one redemption sends. A card's issuer keeps cards well below

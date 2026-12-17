@@ -588,27 +588,26 @@ do {
 Keep matching `ZcashError.synchronizerSendMemoToTransparentAddress` for a transfer to a transparent
 or TEX address, and add `ZcashError.rustProposalTransparentMemo` for a post-quantum-only one.
 
-## From NU8, no transaction moves value into the Sapling pool
+## From NU8, regtest and custom networks refuse a transaction that moves value into the Sapling pool
 
-From NU8 activation (ZIP 219), creating a transaction whose Sapling outputs are worth more than its
-Sapling spends fails, although the proposal for it succeeds: for example, a payment to a Sapling
-address funded from Orchard or transparent funds. Mainnet activates NU8 at height 3,685,000 and
-testnet at 4,726,000, so a transaction built there for a block at or above that height is affected.
-A network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
-`ZcashNetworkBuilder.custom(base:activationHeights:)` is affected only when
-`NetworkActivationHeights.nu8` is set.
+SDK 8.2.1 already enforces ZIP 219 on mainnet and testnet: from NU8 activation, creating a
+transaction whose Sapling outputs are worth more than its Sapling spends fails with
+`ZcashError.rustCreateToAddress` of kind `.builderFailed`, although the proposal succeeds. This
+release applies the same rule to a network from `ZcashNetworkBuilder.regtest(activationHeights:)` or
+`ZcashNetworkBuilder.custom(base:activationHeights:)` when `NetworkActivationHeights.nu8` is set.
+Mainnet and testnet need no change.
 
-Before:
+Before, on such a network, a payment to a Sapling address funded from Orchard or transparent funds
+was built and submitted at or above the `nu8` height:
 
 ```swift
-// Built and submitted the payment to a Sapling address.
 let results = try await synchronizer.createProposedTransactions(
     proposal: proposal,
     spendingKey: spendingKey
 )
 ```
 
-After:
+After, the same call throws, as it does on mainnet and testnet since 8.2.1:
 
 ```swift
 do {
@@ -625,7 +624,9 @@ do {
 
 `createPCZTFromProposal(accountUUID:proposal:)` and
 `createPCZTFromProposal(accountUUID:proposal:sizeBound:)` throw
-`ZcashError.rustCreatePCZTFromProposal` in the same case.
+`ZcashError.rustCreatePCZTFromProposal` in the same case. A test that pays a Sapling address on a
+regtest or custom network with `nu8` set needs a unified address, or a Sapling-funded payment, as on
+mainnet.
 
 ## Ledger signing with sibling accounts
 
