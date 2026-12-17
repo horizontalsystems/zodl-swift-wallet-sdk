@@ -1990,9 +1990,12 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
 
         let target = transparent_target_height(&db_data)?;
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let amount =
-            verified_legacy_transparent_value(&db_data, account_uuid, target, confirmations_policy)
-                .map_err(|e| anyhow!("{}", e))?;
+        let amount = verified_legacy_transparent_value(
+            &db_data,
+            account_uuid,
+            target,
+            confirmations_policy,
+        )?;
 
         Ok(ZatBalance::from(amount).into())
     });
@@ -3996,8 +3999,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
             &account_receivers,
             target_height,
             confirmations_policy,
-        )
-        .map_err(|e| anyhow!("{}", e))?;
+        )?;
         let from_addrs = legacy_receivers(&shielding_sources(
             account_receivers,
             &shieldable,

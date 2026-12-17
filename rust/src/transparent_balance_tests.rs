@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
+use anyhow::anyhow;
 use transparent::address::TransparentAddress;
 use uuid::Uuid;
 use zcash_client_backend::{
@@ -15,14 +16,14 @@ use zcash_client_backend::{
     encoding::AddressCodec,
     keys::transparent::TransparentKeyScope,
 };
-use zcash_client_sqlite::{WalletDb, util::SystemClock};
+use zcash_client_sqlite::{WalletDb, error::SqliteClientError, util::SystemClock};
 use zcash_protocol::value::Zatoshis;
 
 use crate::{
-    NETWORK_ID_MAINNET, ffi, parse_network, system_rng, zcashlc_get_total_transparent_balance,
-    zcashlc_get_total_transparent_balance_for_account, zcashlc_get_verified_transparent_balance,
-    zcashlc_get_verified_transparent_balance_for_account, zcashlc_propose_shielding,
-    zcashlc_put_utxo, zcashlc_update_chain_tip,
+    NETWORK_ID_MAINNET, ShieldableValueError, VerifiedBalanceError, ffi, parse_network, system_rng,
+    zcashlc_get_total_transparent_balance, zcashlc_get_total_transparent_balance_for_account,
+    zcashlc_get_verified_transparent_balance, zcashlc_get_verified_transparent_balance_for_account,
+    zcashlc_propose_shielding, zcashlc_put_utxo, zcashlc_update_chain_tip,
 };
 
 /// A height above the birthday of [`Fixture::new`]'s account, and the birthday of
@@ -532,4 +533,68 @@ fn shielding_sources_follow_the_shieldable_value() {
             [address]
         );
     }
+}
+
+/// The error a closure yields when it passes `error` on with `?`, as the FFI entry points do.
+fn through_question_mark<E>(error: E) -> anyhow::Error
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let closure = || -> anyhow::Result<()> {
+        Err(error)?;
+        Ok(())
+    };
+    closure().unwrap_err()
+}
+
+fn corrupted() -> SqliteClientError {
+    SqliteClientError::CorruptedData("test".to_string())
+}
+
+#[test]
+fn shieldable_value_error_keeps_its_message_and_type_through_question_mark() {
+    let message = |e: ShieldableValueError<SqliteClientError>| anyhow!("{}", e).to_string();
+
+    assert_eq!(
+        through_question_mark(ShieldableValueError::Source(corrupted())).to_string(),
+        message(ShieldableValueError::Source(corrupted()))
+    );
+    assert_eq!(
+        through_question_mark(ShieldableValueError::<SqliteClientError>::Overflow).to_string(),
+        message(ShieldableValueError::<SqliteClientError>::Overflow)
+    );
+    assert!(
+        through_question_mark(ShieldableValueError::Source(corrupted()))
+            .downcast_ref::<ShieldableValueError<SqliteClientError>>()
+            .is_some()
+    );
+    assert!(
+        through_question_mark(ShieldableValueError::<SqliteClientError>::Overflow)
+            .downcast_ref::<ShieldableValueError<SqliteClientError>>()
+            .is_some()
+    );
+}
+
+#[test]
+fn verified_balance_error_keeps_its_message_and_type_through_question_mark() {
+    let message = |e: VerifiedBalanceError<SqliteClientError>| anyhow!("{}", e).to_string();
+
+    assert_eq!(
+        through_question_mark(VerifiedBalanceError::Source(corrupted())).to_string(),
+        message(VerifiedBalanceError::Source(corrupted()))
+    );
+    assert_eq!(
+        through_question_mark(VerifiedBalanceError::<SqliteClientError>::Overflow).to_string(),
+        message(VerifiedBalanceError::<SqliteClientError>::Overflow)
+    );
+    assert!(
+        through_question_mark(VerifiedBalanceError::Source(corrupted()))
+            .downcast_ref::<VerifiedBalanceError<SqliteClientError>>()
+            .is_some()
+    );
+    assert!(
+        through_question_mark(VerifiedBalanceError::<SqliteClientError>::Overflow)
+            .downcast_ref::<VerifiedBalanceError<SqliteClientError>>()
+            .is_some()
+    );
 }
