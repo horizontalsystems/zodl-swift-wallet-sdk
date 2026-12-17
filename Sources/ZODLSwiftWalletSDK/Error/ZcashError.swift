@@ -1280,7 +1280,8 @@ public enum ZcashError: Equatable, Error {
     case giftCardCheckSyncStalled
     /// The card holds more notes than one claim transaction may spend within its size bound (or a
     /// block). Nothing was created or broadcast, and the card's funds are untouched. Redeeming such
-    /// a card takes several transactions, which this SDK version does not yet create.
+    /// a card takes several transactions, which this SDK version does not yet create. A card that
+    /// would exceed a shielded action limit of ZIP 218 fails the same way.
     /// ZGIFT0017
     case giftCardTooManyNotes
     /// A redemption round after the first was not accepted by a server, so the redemption stopped.

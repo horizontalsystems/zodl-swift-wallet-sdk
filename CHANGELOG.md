@@ -333,7 +333,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NU7 is active at the height the transaction targets; before NU7 the limits do not apply. It is thrown again
   when a proposal is turned into transactions (`createProposedTransactions`) or into a PCZT
   (`createPCZTFromProposal`, whatever its size bound). The shielding proposals keep throwing their own case for
-  it. Pay in several smaller transactions, or consolidate small notes first.
+  it. Pay in several smaller transactions, or consolidate small notes first. A gift card over the action limit
+  fails with `ZcashError.giftCardTooManyNotes`, as one over the relay limit does.
 
 ## Changed
 
