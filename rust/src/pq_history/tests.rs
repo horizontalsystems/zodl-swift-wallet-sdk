@@ -67,16 +67,23 @@ impl Wallet {
         let account =
             add_seed_account_born_after(&path, network_id, &seed, u64::from(BIRTHDAY - 1));
         provision_pq_receivers(&path, network_id, account, &SEED);
-        let tip = i32::try_from(TIP).expect("a height the FFI can carry");
-        let updated =
-            unsafe { zcashlc_update_chain_tip(path.as_ptr(), path.len(), tip, network_id) };
-        assert!(updated, "the chain tip is updated");
-        Self {
+        let wallet = Self {
             _dir: dir,
             path,
             network_id,
             account,
-        }
+        };
+        wallet.set_chain_tip(TIP);
+        wallet
+    }
+
+    /// Moves the wallet's chain tip to `tip`, through `zcashlc_update_chain_tip`.
+    fn set_chain_tip(&self, tip: u32) {
+        let tip = i32::try_from(tip).expect("a height the FFI can carry");
+        let updated = unsafe {
+            zcashlc_update_chain_tip(self.path.as_ptr(), self.path.len(), tip, self.network_id)
+        };
+        assert!(updated, "the chain tip is updated");
     }
 
     /// The `TransactionsInvolvingAddress` requests, as `zcashlc_transaction_data_requests`
@@ -417,9 +424,10 @@ fn pq_request_is_returned_with_its_lookup_address() {
 
 // Recording fetched history
 
-/// After a fetch, the request is recorded as checked through the last height of its range, exactly
-/// as issued, and the wallet's next request for the receiver starts after it. Any other height is
-/// refused.
+/// The wallet asks for a receiver's history through the chain tip, inclusive. After a fetch, the
+/// request is recorded as checked through the last height of its range, the tip, exactly as
+/// issued: nothing more is asked for the receiver until the tip moves, and then the next request
+/// starts after the recorded range. Any other height is refused.
 #[test]
 fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
     let wallet = Wallet::new(NETWORK_ID_TESTNET);
@@ -430,19 +438,29 @@ fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
     let request = wallet.pq_requests().remove(0);
     let end = u32::try_from(request.block_range_end).expect("a bounded range");
     assert_eq!(request.block_range_start, TESTNET_NU8);
-    assert!(end <= TIP, "the window ends before the tip");
+    assert_eq!(end, TIP + 1, "the request runs through the chain tip");
 
-    assert!(
-        !wallet.notify_address_checked(&request, end - 2),
-        "a height other than the last of the range is refused"
-    );
+    for other in [end - 2, end] {
+        assert!(
+            !wallet.notify_address_checked(&request, other),
+            "a height other than the last of the range is refused"
+        );
+    }
     assert!(
         wallet.pq_requests().iter().any(|listed| listed == &request),
         "a refused notification records nothing"
     );
 
     assert!(wallet.notify_address_checked(&request, end - 1));
+    assert!(
+        wallet
+            .pq_requests()
+            .iter()
+            .all(|listed| listed.address != request.address),
+        "nothing more is asked for the receiver until the tip moves"
+    );
 
+    wallet.set_chain_tip(TIP + 1);
     let next = wallet
         .pq_requests()
         .into_iter()

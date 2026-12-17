@@ -1,13 +1,14 @@
 //! The history of the wallet's post-quantum transparent receivers, which librustzcash leaves to
 //! the caller to fetch.
 //!
-//! librustzcash asks for a post-quantum receiver's history one window at a time, from the
-//! account's birthday on, through `TransactionsInvolvingAddress` requests. No post-quantum
-//! transparent output can exist before NU8, so [`complete_pre_upgrade_history`] records every
-//! window before NU8 as checked without asking a server (through the chain tip while the tip is
-//! before NU8, and through the block before NU8 from NU8 on). A window a server answers is stored with
-//! [`store_history`], in the order librustzcash requires, and then recorded as checked through
-//! the request [`address_request`] rebuilds from the fields the caller was given.
+//! librustzcash asks for a post-quantum receiver's history through `TransactionsInvolvingAddress`
+//! requests, one per receiver, each from the first height not yet checked through the chain tip,
+//! inclusive. No post-quantum transparent output can exist before NU8, so
+//! [`complete_pre_upgrade_history`] records the part of a request before NU8 as checked without
+//! asking a server (through the chain tip while the tip is before NU8, and through the block before
+//! NU8 from NU8 on). A reply a server sends is stored with [`store_history`], in the order
+//! librustzcash requires, and then recorded as checked through the request [`address_request`]
+//! rebuilds from the fields the caller was given.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
