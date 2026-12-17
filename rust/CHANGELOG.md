@@ -63,10 +63,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every proposal is held to the default relay limit of ZIP 273, 320,000 bytes, where only the size of a
   block held it. `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, the user's
   `zcashlc_propose_send_max_transfer`, `zcashlc_propose_quantum_safe_move` and
-  `zcashlc_quote_quantum_safe_move` fail for a proposal over it with kind `TransactionTooLarge`;
-  `zcashlc_propose_send_max_transfer` with `orchard_only` true fails with kind `ProposalInvalid`, and
-  `zcashlc_propose_shielding` and `zcashlc_propose_orchard_to_ironwood_migration` fail with an error
-  message.
+  `zcashlc_quote_quantum_safe_move` fail for a proposal over it with kind `TransactionTooLarge`.
+  `zcashlc_propose_send_max_transfer` with `orchard_only` true does too, where it failed with kind
+  `ProposalInvalid` for a sweep too large for a block. `zcashlc_propose_shielding` and
+  `zcashlc_propose_orchard_to_ironwood_migration` fail with an error message.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind
@@ -1151,8 +1151,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning a proposal whose transaction creation then fails; it reports a recipient with no
   payable receiver as `10` rather than `14`. These proposal calls report a memo for a recipient
   that cannot receive one as `23` (previously `6` or `17`), and a shortfall found during change
-  selection as `2` with both amounts (previously `15`). Transaction and PCZT creation, and
-  `zcashlc_propose_send_max_transfer` with `orchard_only` true, report as before.
+  selection as `2` with both amounts (previously `15`). Transaction and PCZT creation report as
+  before, and so does `zcashlc_propose_send_max_transfer` with `orchard_only` true, except that it
+  reports a sweep too large to propose as `22`.
 - The `libzcashlc` crate is now licensed under the GNU Affero General Public License, version 3
   only (AGPL-3.0-only) instead of the MIT License. See `COMMERCIAL-LICENSE.md` in the repository
   root for commercial licensing, and `LICENSE-EXCEPTIONS.md` for App Store distribution and

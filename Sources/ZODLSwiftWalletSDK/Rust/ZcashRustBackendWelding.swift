@@ -854,8 +854,9 @@ protocol ZcashRustBackendWelding {
     /// - Parameter orchardOnly: when `true`, restricts spendable notes to the Orchard pool alone (the
     ///   immediate migration sweep, which must not draw on Sapling funds); when `false`, spends from
     ///   both Sapling and Orchard (pre-existing behavior).
-    /// - Throws: when `orchardOnly` is `true`, `rustProposeSendMaxTransfer`, `rustProposalScanRequired`, or
-    ///   `rustProposalInsufficientFunds`; when `false`, whatever `proposeSendMaxTransfer(accountUUID:to:memo:mode:)`
+    /// - Throws: when `orchardOnly` is `true`, `rustProposeSendMaxTransfer`, `rustProposalScanRequired`,
+    ///   `rustProposalInsufficientFunds`, or `rustProposalTransactionTooLarge` for a sweep over the relay
+    ///   limit of ZIP 273; when `false`, whatever `proposeSendMaxTransfer(accountUUID:to:memo:mode:)`
     ///   throws.
     func proposeSendMaxTransfer(
         accountUUID: AccountUUID,

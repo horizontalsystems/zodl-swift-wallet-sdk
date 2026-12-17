@@ -488,12 +488,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     transaction nodes relay, where only the size of a block (2,000,000 bytes) held it. A proposal
     whose transaction would spend more notes than fit, such as a balance spread over more than about
     100 Orchard notes, is refused when it is proposed. `proposeTransfer`, `proposefulfillingPaymentURI`,
-    `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)` and
-    `quantumSafeMoveFee(accountUUID:sources:)` throw `ZcashError.rustProposalTransactionTooLarge`
-    (`ZRUST0174`), whose description now reads "The transaction would spend too many notes for the
-    network to relay it."; `proposeShielding` throws `ZcashError.rustShieldFunds`,
-    `proposeImmediateMigration(accountUUID:)` throws `ZcashError.rustProposeSendMaxTransfer`
-    (`ZRUST0129`), and `proposeOrchardToIronwoodMigration(accountUUID:)` throws
+    `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)`,
+    `quantumSafeMoveFee(accountUUID:sources:)` and `proposeImmediateMigration(accountUUID:)` throw
+    `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), whose description now reads "The
+    transaction would spend too many notes for the network to relay it."; for
+    `proposeImmediateMigration(accountUUID:)` that replaces `ZcashError.rustProposeSendMaxTransfer`
+    (`ZRUST0129`), which it threw for a sweep too large for a block. `proposeShielding` throws
+    `ZcashError.rustShieldFunds`, and `proposeOrchardToIronwoodMigration(accountUUID:)` throws
     `ZcashError.rustProposeOrchardToIronwoodMigration`. Sending less, which spends fewer notes, can
     succeed, and `proposeMigrationTransfers(accountUUID:)` migrates an Orchard balance of any size.
     See `MIGRATING.md`.

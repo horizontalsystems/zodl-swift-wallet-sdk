@@ -8,8 +8,9 @@
 //!
 //! The migration lanes do not use it: the immediate migration lane (`orchard_only` true) and
 //! the single-shot Orchard to Ironwood turnstile in [`crate::migration_turnstile`] call
-//! upstream's `propose_send_max_transfer` directly, with neither a size bound nor this
-//! classification. Upstream holds every send-max, theirs included, to the relay limit of ZIP 273
+//! upstream's `propose_send_max_transfer` directly, with no size bound and without this
+//! classification; the immediate lane reports only a sweep over the relay limit as this one does.
+//! Upstream holds every send-max, theirs included, to the relay limit of ZIP 273
 //! ([`MaxTransactionSize::ZIP_273_DEFAULT`]) and to the shielded action limits of ZIP 218.
 //!
 //! The selection itself is upstream's [`propose_send_max_transfer`]: it selects every spendable

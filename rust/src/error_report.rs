@@ -428,12 +428,14 @@ impl ClassifiedError {
     /// Classifies a failure from proposing a payment (`propose_transfer`, a payment URI, or the
     /// user's send-max), where the wallet explains the send-max categories to the user.
     ///
-    /// On top of [`Self::classify`], it reports a transaction too large for a block as
+    /// On top of [`Self::classify`], it reports a transaction too large to propose as
     /// [`ErrorKind::TransactionTooLarge`], a memo for a recipient that cannot receive one as
     /// [`ErrorKind::TransparentMemo`], a zero payment to a recipient paid only through a
     /// transparent output as [`ErrorKind::InvalidAmount`], and a shortfall found during change selection as
-    /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions,
-    /// and the migration lanes, use [`Self::classify`] alone, so they report as they always have.
+    /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions and
+    /// the turnstile use [`Self::classify`] alone, so they report as they always have. The
+    /// immediate migration lane adds only the oversized sweep to it; see
+    /// [`crate::propose_orchard_only_send_max`].
     pub fn classify_proposing<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
         context: &'static str,
         e: &WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,

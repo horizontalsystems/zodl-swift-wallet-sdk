@@ -1,5 +1,6 @@
 //! Characterization tests for the two migration lanes that share upstream's send-max with the
-//! user's Send Max, pinning that neither picked up Send Max's size bound or its classification.
+//! user's Send Max, pinning that neither picked up Send Max's size bound, and that only the
+//! immediate lane's refusal of a sweep over the relay limit is classified as Send Max's is.
 //!
 //! - The immediate migration lane, [`crate::propose_orchard_only_send_max`], is what
 //!   `zcashlc_propose_send_max_transfer` runs with `orchard_only` true. The Swift SDK calls it
@@ -8,9 +9,10 @@
 //!   `Everything` behind its NU6.3 gate.
 //!
 //! Upstream holds every send-max, a lane's included, to the relay limit of ZIP 273, so neither
-//! lane proposes a sweep of more notes than one transaction can relay. Each reports that refusal
-//! as it reports its other failures, while the user's Send Max over the same wallet is refused as
-//! too large. Within the relay limit, each lane proposes a sweep that a size bound would refuse.
+//! lane proposes a sweep of more notes than one transaction can relay. The immediate lane reports
+//! that refusal as too large, as the user's Send Max over the same wallet is refused; the
+//! turnstile reports it as it reports its other failures. Within the relay limit, each lane
+//! proposes a sweep that a size bound would refuse.
 
 use zcash_protocol::consensus::NetworkUpgrade;
 
@@ -148,24 +150,21 @@ fn assert_unclassified(e: &anyhow::Error) {
 /// limit of 320,000 bytes holds about 100 of them), though few enough to fit a block.
 const OVER_RELAY_LIMIT: usize = 150;
 
-/// The immediate lane refuses a sweep over the relay limit when it is proposed, as an invalid
-/// proposal: it classifies with the shared classifier alone, so the refusal is not the
-/// [`ErrorKind::TransactionTooLarge`] the user's Send Max over the same wallet is refused with.
+/// The immediate lane refuses a sweep over the relay limit when it is proposed, as
+/// [`ErrorKind::TransactionTooLarge`] with the same message as the user's Send Max over the same
+/// wallet, so the wallet can tell the user why the sweep cannot go in one transaction.
 #[test]
 fn the_immediate_lane_refuses_a_sweep_over_the_relay_limit() {
     let mut st = wallet_with_note_count(OVER_RELAY_LIMIT);
 
-    let e = propose_immediate(&mut st).expect_err("the sweep is too large to relay");
-    assert_eq!(e.kind(), ErrorKind::ProposalInvalid);
-    assert_eq!(
-        e.message(),
-        "the transaction proposal was rejected as invalid"
-    );
-    assert_eq!(e.amounts(), None);
+    let lane = propose_immediate(&mut st).expect_err("the sweep is too large to relay");
+    assert_eq!(lane.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.amounts(), None);
 
     let recipient = external_recipient(&st);
-    let e = refusal(&mut st, user_send_max(recipient, None));
-    assert_eq!(e.kind(), ErrorKind::TransactionTooLarge);
+    let user = refusal(&mut st, user_send_max(recipient, None));
+    assert_eq!(user.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.message(), user.message());
 }
 
 /// The turnstile refuses a sweep over the relay limit when it is proposed, with upstream's text

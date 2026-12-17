@@ -44,6 +44,7 @@ use zcash_client_backend::{
         Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
+        error::Error as WalletError,
         scanning::ScanPriority,
         wallet::{
             self, SignerView, SpendPurpose, create_pczt_from_proposal,
@@ -62,7 +63,7 @@ use zcash_client_backend::{
         DecodingError, Era, ReceiverRequirement, ReceiverRequirementError, UnifiedAddressRequest,
         UnifiedFullViewingKey, UnifiedSpendingKey, transparent::TransparentKeyScope,
     },
-    proposal::MaxTransactionSize,
+    proposal::{MaxTransactionSize, ProposalError},
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
     wallet::{Exposure, NoteId, OvkPolicy, WalletTransparentOutput},
@@ -3392,7 +3393,8 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 /// sitting in Ironwood) along with it. It takes no size bound and no send-max classification.
 /// Upstream holds the sweep to the relay limit of ZIP 273
 /// ([`MaxTransactionSize::ZIP_273_DEFAULT`]), above which nodes do not relay it, and a sweep over
-/// it fails as an invalid proposal. It is generic only so the synthetic test wallet can drive it.
+/// it fails as [`ErrorKind::TransactionTooLarge`], as the user's Send Max does, so the wallet can
+/// tell the user why. It is generic only so the synthetic test wallet can drive it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn propose_orchard_only_send_max<DbT, P>(
     db_data: &mut DbT,
@@ -3431,7 +3433,12 @@ where
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
-        ClassifiedError::classify(context, &e)
+        match &e {
+            WalletError::Proposal(too_large @ ProposalError::TransactionTooLarge { .. }) => {
+                ClassifiedError::classify_proposal(context, too_large)
+            }
+            other => ClassifiedError::classify(context, other),
+        }
     })
 }
 

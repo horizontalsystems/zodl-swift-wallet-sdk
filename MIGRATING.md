@@ -374,15 +374,18 @@ is handled.
 Every proposal is refused when its transaction would exceed 320,000 bytes, the default relay limit of ZIP 273
 and the largest transaction nodes relay; only the size of a block, 2,000,000 bytes, held it before. A
 transaction that spends more than about 100 Orchard notes is over the limit. `proposeTransfer`,
-`proposefulfillingPaymentURI`, `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)` and
-`quantumSafeMoveFee(accountUUID:sources:)` throw `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) for
-it, the case they threw for a transaction too large for a block. `proposeShielding` throws `rustShieldFunds`,
-`proposeImmediateMigration(accountUUID:)` throws `rustProposeSendMaxTransfer`, and
+`proposefulfillingPaymentURI`, `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)`,
+`quantumSafeMoveFee(accountUUID:sources:)` and `proposeImmediateMigration(accountUUID:)` throw
+`ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) for it. The first five threw that case for a
+transaction too large for a block; `proposeImmediateMigration(accountUUID:)` threw `rustProposeSendMaxTransfer`
+(`ZRUST0129`) for a sweep too large for a block, and now throws `rustProposalTransactionTooLarge` for any sweep
+over the relay limit. `proposeShielding` throws `rustShieldFunds`, and
 `proposeOrchardToIronwoodMigration(accountUUID:)` throws `rustProposeOrchardToIronwoodMigration`.
 
 No call changes. A wallet that handles `rustProposalTransactionTooLarge` already handles the new refusals of
-those calls; a wallet that offers the immediate migration offers `proposeMigrationTransfers(accountUUID:)`
-when it throws.
+the first five calls. A wallet that offers `proposeMigrationTransfers(accountUUID:)` when
+`proposeImmediateMigration(accountUUID:)` throws `rustProposeSendMaxTransfer` for a sweep that is too large
+must catch `rustProposalTransactionTooLarge` instead.
 
 Before:
 

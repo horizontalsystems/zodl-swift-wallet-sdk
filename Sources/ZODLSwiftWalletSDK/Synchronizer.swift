@@ -1771,8 +1771,8 @@ public protocol Synchronizer: AnyObject {
     /// next block, judged against the higher of the wallet's tip and the submission server's height.
     /// - Parameter accountUUID: the account to propose the immediate migration for.
     /// - Throws: the rust layer's `InsufficientFunds` (mapped) when the fee would consume the whole
-    ///   balance, and `ZcashError.rustProposeSendMaxTransfer` when the Orchard notes are more than one
-    ///   transaction can spend within the relay limit of ZIP 273 (320,000 bytes), which
+    ///   balance, and `ZcashError.rustProposalTransactionTooLarge` when the Orchard notes are more than
+    ///   one transaction can spend within the relay limit of ZIP 273 (320,000 bytes), which
     ///   ``proposeMigrationTransfers(accountUUID:)`` migrates instead.
     func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal
 
