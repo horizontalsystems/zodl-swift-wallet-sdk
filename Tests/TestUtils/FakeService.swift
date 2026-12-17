@@ -25,6 +25,15 @@ class MockLightWalletService: LightWalletService {
         try service.getTaddressTransactions(request, mode: mode)
     }
 
+    func getPostQuantumHistory(
+        _ request: ZODLSwiftWalletSDK.TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<ZODLSwiftWalletSDK.RawTransaction, any Error> {
+        try service.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
+    }
+
     var connectionStateChange: ((ZODLSwiftWalletSDK.ConnectionState, ZODLSwiftWalletSDK.ConnectionState) -> Void)? {
         get { service.connectionStateChange }
         set { service.connectionStateChange = newValue }

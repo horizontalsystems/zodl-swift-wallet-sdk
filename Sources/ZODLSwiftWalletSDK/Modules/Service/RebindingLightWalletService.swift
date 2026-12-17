@@ -105,6 +105,15 @@ final class RebindingLightWalletService: LightWalletService {
         try currentService.getTaddressTransactions(request, mode: mode)
     }
 
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        try currentService.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
+    }
+
     func getMempoolStream() throws -> AsyncThrowingStream<RawTransaction, Error> {
         try currentService.getMempoolStream()
     }

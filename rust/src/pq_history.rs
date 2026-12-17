@@ -29,6 +29,8 @@ use zcash_protocol::{
 
 use crate::error_report::{ClassifiedError, ErrorKind};
 
+pub(crate) mod tor_reply;
+
 #[cfg(test)]
 mod tests;
 

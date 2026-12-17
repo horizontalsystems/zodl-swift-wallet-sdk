@@ -108,6 +108,17 @@ struct BlockEnhancerImpl {
     /// continues on the next pass.
     static let maxPostQuantumHistoryRounds = 500
 
+    /// The limits a server's reply to a post-quantum history request over `blocks` blocks is read within. A transport that
+    /// reads a reply in one call is given them, so that it reads no further than the transaction this pass stops at.
+    static func postQuantumHistoryLimits(blocks: UInt32) -> PostQuantumHistoryLimits {
+        PostQuantumHistoryLimits(
+            maxTransactions: blocks > 1 ? maxPostQuantumHistoryTransactions : nil,
+            byteBudget: postQuantumHistoryByteBudget(blocks: blocks),
+            maxTransactionBytes: maxTransactionBytes,
+            minTransactionBytes: minTransactionBytes
+        )
+    }
+
     let blockDownloaderService: BlockDownloaderService
     let rustBackend: ZcashRustBackendWelding
     let transactionRepository: TransactionRepository
@@ -115,6 +126,8 @@ struct BlockEnhancerImpl {
     let service: LightWalletService
     let logger: Logger
     let sdkFlags: SDKFlags
+    /// The network the wallet is on, which a post-quantum history request over the direct Tor connection names.
+    let networkType: NetworkType
 }
 
 /// Whether the connected server can be asked for post-quantum history, as far as one enhance pass knows.
@@ -465,8 +478,15 @@ extension BlockEnhancerImpl {
         filter.address = request.address
         filter.range = BlockRange(startHeight: Int(request.blockRangeStart), endHeight: Int(blockRangeEnd - 1))
 
-        // Wallet-identifying: its own Tor circuit when Tor is on.
-        let stream = try service.getTaddressTransactions(filter, mode: await sdkFlags.ifTor(.uniqueTor))
+        // Wallet-identifying: its own Tor circuit when Tor is on. The limits are those this loop applies: a transport that
+        // reads the reply in one call, as the direct Tor connection does, reads it no further than the transaction this loop
+        // stops at, so the loop decides on it as on a stream.
+        let stream = try service.getPostQuantumHistory(
+            filter,
+            limits: Self.postQuantumHistoryLimits(blocks: blocks),
+            networkType: networkType,
+            mode: await sdkFlags.ifTor(.uniqueTor)
+        )
 
         var reply: [PostQuantumHistoryTransaction] = []
         var received = 0

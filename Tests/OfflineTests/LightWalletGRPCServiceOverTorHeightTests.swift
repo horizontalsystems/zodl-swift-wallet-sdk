@@ -84,6 +84,71 @@ final class LightWalletGRPCServiceOverTorHeightTests: ZcashTestCase {
         }
     }
 
+    // MARK: - getPostQuantumHistory
+
+    /// Over Tor, a post-quantum history request whose range the Rust layer can't take, with a height past `UInt32.max`,
+    /// fails before a connection is asked for, with the error of a failed history request and a message that names neither
+    /// the height nor the address.
+    func testPostQuantumHistoryOverARangeTheRustLayerCannotTakeFailsBeforeConnecting() async throws {
+        let ranges = [
+            (start: UInt64(UInt32.max) + 1, end: UInt64(UInt32.max) + 2),
+            (start: UInt64(4_726_000), end: UInt64(UInt32.max) + 1),
+            (start: UInt64(4_726_000), end: UInt64.max)
+        ]
+        for range in ranges {
+            guard let outcome = await postQuantumHistoryOutcome(start: range.start, end: range.end) else {
+                XCTFail("The history request over \(range) did not fail within \(Self.bound) s: it must not wait for a Tor connection.")
+                return
+            }
+
+            switch outcome {
+            case .success:
+                XCTFail("Expected the history request over \(range) to fail.")
+            case .failure(ZcashError.serviceGetTaddressTxidsFailed(LightWalletServiceError.generalError(let message))):
+                XCTAssertFalse(message.contains(String(range.end)), "The message must not carry the height.")
+                XCTAssertFalse(message.contains(Self.lookupAddress), "The message must not carry the address.")
+            case .failure(let error):
+                XCTFail("Expected ZcashError.serviceGetTaddressTxidsFailed for \(range) but got \(error).")
+            }
+        }
+    }
+
+    /// Stands for a lookup address; the request fails before the address is read.
+    private static let lookupAddress = "utest1lookupaddress"
+
+    /// The outcome of reading a post-quantum history request's reply over Tor, or `nil` when it has not finished within
+    /// `bound` seconds. Its request runs in a task of its own, as `treeStateOutcome(at:)`'s does.
+    private func postQuantumHistoryOutcome(start: UInt64, end: UInt64) async -> Result<[RawTransaction], Error>? {
+        let service = makeService()
+        var filter = TransparentAddressBlockFilter()
+        filter.address = Self.lookupAddress
+        filter.range = BlockRange(startHeight: 0, endHeight: 0)
+        filter.range.start.height = start
+        filter.range.end.height = end
+        let limits = BlockEnhancerImpl.postQuantumHistoryLimits(blocks: 121)
+        let finished = expectation(description: "getPostQuantumHistory over \(start)...\(end) finished")
+        let outcome = OSAllocatedUnfairLock<Result<[RawTransaction], Error>?>(initialState: nil)
+
+        let task = Task {
+            let result: Result<[RawTransaction], Error>
+            do {
+                var transactions: [RawTransaction] = []
+                for try await transaction in try service.getPostQuantumHistory(filter, limits: limits, networkType: .testnet, mode: .uniqueTor) {
+                    transactions.append(transaction)
+                }
+                result = .success(transactions)
+            } catch {
+                result = .failure(error)
+            }
+            outcome.withLock { $0 = result }
+            finished.fulfill()
+        }
+
+        await fulfillment(of: [finished], timeout: Self.bound)
+        task.cancel()
+        return outcome.withLock { $0 }
+    }
+
     private static let bound: TimeInterval = 5
 
     /// The outcome of a `getTreeState` request, or `nil` when it has not finished within `bound` seconds.

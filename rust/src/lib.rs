@@ -169,6 +169,7 @@ mod os_log;
 
 use crate::error_report::{ClassifiedError, ErrorKind};
 use crate::migration_gate::{SubmissionRefusal, check_submittable};
+use crate::pq_history::tor_reply;
 use crate::tor::{TorRuntime, http::with_http_timeout};
 
 fn unwrap_exc_or<T>(exc: Result<T, ()>, def: T) -> T {
@@ -7335,6 +7336,96 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_update_transparent_address_transac
         Ok(ffi::AddressCheckResult::from_rust(&network, found))
     });
 
+    unwrap_exc_or_null(res)
+}
+
+/// The `max_transactions` of [`zcashlc_tor_lwd_conn_fetch_pq_history`] that sets no count limit.
+pub const PQ_HISTORY_NO_COUNT_LIMIT: u32 = 0;
+
+/// Fetches a server's reply to a post-quantum history request over the Tor connection, read no
+/// further than the caller reads such a reply.
+///
+/// Asks the server for the transactions involving the post-quantum receiver whose canonical lookup
+/// address on the network is `lookup_address`, from `start_height` through `end_height`, both
+/// included, as the SDK asks `GetTaddressTransactions` over plain gRPC. A legacy transparent
+/// address is refused. The reply is read until its first transaction that passes one of the limits
+/// the caller applies to such a reply, which it passes in: the transaction is one more than
+/// `max_transactions` (no count limit applies when that is [`PQ_HISTORY_NO_COUNT_LIMIT`]), it is
+/// longer than `max_transaction_bytes`, or it takes the bytes charged for the reply past
+/// `byte_budget`, each transaction charged its length but no less than `min_transaction_bytes`.
+/// That transaction is kept and the rest of the reply is not read, so that a caller that applies
+/// the same limits to what this returns, as it applies them to a stream, meets that transaction and
+/// decides on it. Nothing else is decided here: the transactions are returned in the order the
+/// server sent them, each as the server sent it, with the height the server reports for it.
+///
+/// Returns null on error, with the last error set, which names no address: `lookup_address` is not
+/// the lookup address of a post-quantum receiver on the network, `end_height` is below
+/// `start_height`, `min_transaction_bytes` is zero, `lwd_conn` is null, or the server fails the
+/// request.
+///
+/// # Safety
+///
+/// - `lwd_conn` must be a non-null pointer returned by a `zcashlc_*` method with
+///   return type `*mut tor::LwdConn` that has not previously been freed.
+/// - `lwd_conn` must not be passed to two FFI calls at the same time.
+/// - `lookup_address` must be non-null and must point to a null-terminated string that is not
+///   mutated for the duration of the function call.
+/// - Call [`zcashlc_free_pq_history_raw_transactions`](ffi::zcashlc_free_pq_history_raw_transactions)
+///   to free the memory associated with the returned pointer when done using it.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the connection and network, the request, then the limits
+pub unsafe extern "C" fn zcashlc_tor_lwd_conn_fetch_pq_history(
+    lwd_conn: *mut tor::LwdConn,
+    network_id: u32,
+    lookup_address: *const c_char,
+    start_height: u32,
+    end_height: u32,
+    max_transactions: u32,
+    byte_budget: u64,
+    max_transaction_bytes: u64,
+    min_transaction_bytes: u64,
+) -> *mut ffi::PqHistoryRawTransactions {
+    // SAFETY: We ensure unwind safety by:
+    // - using `*mut tor::LwdConn` and respecting mutability rules on the Swift side, to
+    //   avoid observing the effects of a panic in another thread.
+    // - discarding the `tor::LwdConn` whenever we get an error that is due to a panic.
+    let lwd_conn = AssertUnwindSafe(lwd_conn);
+
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        // A string that is not UTF-8 is not a lookup address either.
+        let lookup_address = if lookup_address.is_null() {
+            Err(tor_reply::RequestError::NotALookupAddress)
+        } else {
+            unsafe { CStr::from_ptr(lookup_address) }
+                .to_str()
+                .map_err(|_| tor_reply::RequestError::NotALookupAddress)
+        }
+        .map_err(tor_reply::FetchError::from)?;
+        let request = tor_reply::HistoryRequest::new(
+            &network,
+            lookup_address,
+            BlockHeight::from_u32(start_height),
+            BlockHeight::from_u32(end_height),
+        )
+        .map_err(tor_reply::FetchError::from)?;
+        let max_transactions = match max_transactions {
+            PQ_HISTORY_NO_COUNT_LIMIT => None,
+            limit => NonZeroU32::new(limit),
+        };
+        let limits = tor_reply::ReplyLimits::new(
+            max_transactions,
+            tor_reply::ByteCount::new(byte_budget),
+            tor_reply::ByteCount::new(max_transaction_bytes),
+            tor_reply::ByteCount::new(min_transaction_bytes),
+        )
+        .map_err(tor_reply::FetchError::from)?;
+        let lwd_conn = unsafe { lwd_conn.as_mut() }.ok_or(tor_reply::FetchError::NoConnection)?;
+
+        let reply = tor_reply::read_bounded(lwd_conn, &network, &request, limits)
+            .map_err(|status| tor_reply::FetchError::Server(status.code()))?;
+        Ok(ffi::PqHistoryRawTransactions::ptr_from_vec(reply))
+    });
     unwrap_exc_or_null(res)
 }
 

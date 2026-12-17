@@ -262,7 +262,8 @@ final class OHTTPTaddressTransactionsTests: XCTestCase {
             metrics: SDKMetricsImpl(),
             service: service,
             logger: OSLogger(logLevel: .debug),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet
         )
 
         _ = try await enhancer.enhance(at: 663_100...663_200) { _ in }

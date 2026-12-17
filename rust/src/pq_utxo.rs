@@ -83,7 +83,7 @@ impl PqCoinQuery {
 }
 
 /// The post-quantum receiver whose canonical lookup address on `network` is `address`.
-fn lookup_receiver<P: Parameters>(
+pub(crate) fn lookup_receiver<P: Parameters>(
     network: &P,
     address: &str,
 ) -> Result<TransparentReceiver, QueryError> {

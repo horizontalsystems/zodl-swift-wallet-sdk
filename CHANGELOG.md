@@ -26,11 +26,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for each receiver's history from NU8 on: the wallet asks for none before NU8, as no such payment can exist. A pass
   answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
   continues on the next pass. It asks
-  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Through a
-  light wallet server reached directly over Tor, the sync does not fetch post-quantum history yet, because
-  librustzcash's protocol definitions do not carry the server's post-quantum flag. Through an OHTTP gateway it
-  is fetched, with Tor on too. With a server that does not advertise that support, directly over Tor, or on a
-  custom network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
+  only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). With Tor mode on,
+  it fetches the history through a light wallet server reached directly over Tor too, each request on a Tor
+  circuit of its own, isolated from the wallet's other requests, and within the same limits as without Tor.
+  Through an OHTTP gateway it is fetched, with Tor on too. With a server that does not advertise that support, or
+  on a custom network registered without an NU8 height, it asks nothing and records nothing, so a later sync with a
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
   asking about a transparent address does. Each request to the server covers at most 121 blocks, however far behind
   the wallet is, which bounds what one reply can cost. A window of blocks whose reply holds more than 12,100

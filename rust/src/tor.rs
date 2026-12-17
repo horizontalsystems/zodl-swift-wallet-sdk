@@ -10,6 +10,7 @@ pub(crate) mod http;
 pub(crate) mod startup;
 
 use std::convert::TryInto;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::{
     future::Future,
@@ -41,6 +42,9 @@ use zodl_ohttp_client::OhttpNetworks;
 
 use crate::ffi;
 use crate::ohttp_config::installed_networks;
+use crate::pq_history::tor_reply::{
+    AddressTransactions, HistoryRequest, ReportedHeight, ServerTransaction,
+};
 
 pub struct TorRuntime {
     runtime: PreferredRuntime,
@@ -401,9 +405,45 @@ impl LwdConn {
     }
 }
 
+impl AddressTransactions for LwdConn {
+    type Error = tonic::Status;
+
+    fn read_address_transactions<P: consensus::Parameters>(
+        &mut self,
+        network: &P,
+        request: &HistoryRequest,
+        mut f: impl FnMut(ServerTransaction) -> ControlFlow<()>,
+    ) -> Result<(), tonic::Status> {
+        let filter = request.to_filter(network);
+        self.runtime.clone().block_on(async {
+            let mut transactions = self
+                .conn
+                .get_taddress_transactions(filter)
+                .await?
+                .into_inner();
+            while let Some(transaction) = transactions.message().await? {
+                let transaction = ServerTransaction::from_parts(
+                    transaction.data,
+                    ReportedHeight::from_server(transaction.height),
+                );
+                if f(transaction).is_break() {
+                    // The stream is dropped on return, which resets it: the rest of the reply is
+                    // not read.
+                    break;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "tor/submission_tests.rs"]
 mod submission_tests;
+
+#[cfg(test)]
+#[path = "tor/lightd_info_tests.rs"]
+mod lightd_info_tests;
 
 #[cfg(test)]
 mod gateway_tests {

@@ -1335,6 +1335,30 @@ class LightWalletServiceMock: LightWalletService {
         }
     }
 
+    // MARK: - getPostQuantumHistory
+
+    var getPostQuantumHistoryLimitsNetworkTypeModeThrowableError: Error?
+    var getPostQuantumHistoryLimitsNetworkTypeModeCallsCount = 0
+    var getPostQuantumHistoryLimitsNetworkTypeModeCalled: Bool {
+        return getPostQuantumHistoryLimitsNetworkTypeModeCallsCount > 0
+    }
+    var getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments: (request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode)?
+    var getPostQuantumHistoryLimitsNetworkTypeModeReturnValue: AsyncThrowingStream<RawTransaction, Error>!
+    var getPostQuantumHistoryLimitsNetworkTypeModeClosure: ((TransparentAddressBlockFilter, PostQuantumHistoryLimits, NetworkType, ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error>)?
+
+    func getPostQuantumHistory(_ request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        if let error = getPostQuantumHistoryLimitsNetworkTypeModeThrowableError {
+            throw error
+        }
+        getPostQuantumHistoryLimitsNetworkTypeModeCallsCount += 1
+        getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments = (request: request, limits: limits, networkType: networkType, mode: mode)
+        if let closure = getPostQuantumHistoryLimitsNetworkTypeModeClosure {
+            return try closure(request, limits, networkType, mode)
+        } else {
+            return getPostQuantumHistoryLimitsNetworkTypeModeReturnValue
+        }
+    }
+
     // MARK: - getMempoolStream
 
     var getMempoolStreamThrowableError: Error?

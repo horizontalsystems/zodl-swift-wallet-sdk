@@ -233,6 +233,20 @@ protocol LightWalletService: AnyObject {
     /// given block range, via the `GetTaddressTransactions` RPC method.
     func getTaddressTransactions(_ request: TransparentAddressBlockFilter, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error>
 
+    /// Returns a stream of the server's reply to a post-quantum history request, `request` naming the lookup address of a
+    /// post-quantum receiver on `networkType`, via the `GetTaddressTransactions` RPC method. The reader applies `limits`
+    /// as it reads. Plain gRPC and OHTTP stream the reply as `getTaddressTransactions` does, so a reader that stops reads
+    /// no further. With a Tor mode, the direct Tor connection reads the reply in one call, on the circuit `mode` names,
+    /// and stops at its first transaction that passes one of `limits`, which it keeps, so the reader meets that
+    /// transaction as it would in a stream.
+    /// - Throws: `serviceGetTaddressTxidsFailed` when the call fails.
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error>
+
     func getMempoolStream() throws -> AsyncThrowingStream<RawTransaction, Error>
 
     func checkSingleUseTransparentAddresses(

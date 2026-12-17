@@ -480,6 +480,18 @@ class LightWalletGRPCService: LightWalletService {
         }
     }
 
+    /// The reply is this service's `getTaddressTransactions` stream, as a subclass overrides it, so that the history comes
+    /// the way it came before the direct Tor connection could fetch it. It is read one transaction at a time, so a reader
+    /// that applies `limits` and stops reads no further, and `limits` and `networkType` have no use here.
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        try getTaddressTransactions(request, mode: mode)
+    }
+
     /// The error a transparent-address history stream throws when its call fails. A reader whose task is cancelled gets
     /// `CancellationError` whatever grpc-swift reported: it throws `CancellationError` to a read that is waiting, but
     /// `GRPCStatus(code: .cancelled)` to a read that starts on an already cancelled task, and the caller needs to tell

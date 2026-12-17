@@ -111,6 +111,21 @@ struct PostQuantumHistoryTransaction: Equatable {
     let minedHeight: UInt32?
 }
 
+/// The limits the SDK's sync applies to a server's reply to a post-quantum history request as it reads it: it stops at
+/// the first transaction that passes one. A transport that reads a reply in one call, as the direct Tor connection does,
+/// reads it no further than that transaction, which it keeps, so that the sync meets it and decides on it as it does on
+/// a stream.
+struct PostQuantumHistoryLimits: Equatable {
+    /// The most transactions a reply holds, when their number is limited: for a request over more than one block.
+    let maxTransactions: Int?
+    /// The most bytes charged for a reply's transactions in all.
+    let byteBudget: Int
+    /// The longest transaction of a reply, in bytes.
+    let maxTransactionBytes: Int
+    /// The fewest bytes charged for each transaction of a reply, whatever its length.
+    let minTransactionBytes: Int
+}
+
 /// Metadata about the status of a transaction obtained by inspecting the chain state.
 enum TransactionStatus: Equatable {
     /// The requested transaction ID was not recognized by the node.

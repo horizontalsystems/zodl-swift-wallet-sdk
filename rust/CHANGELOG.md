@@ -167,6 +167,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then has stored nothing of the reply: the new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a
   transaction cannot be parsed or is longer than the largest block (2,000,000 bytes); `Unclassified` when the
   lengths do not add up or storing a transaction fails.
+- `zcashlc_tor_lwd_conn_fetch_pq_history(lwd_conn, network_id, lookup_address, start_height, end_height,
+  max_transactions, byte_budget, max_transaction_bytes, min_transaction_bytes)` asks a server over the Tor
+  connection for its reply to a post-quantum history request: the transactions involving the post-quantum
+  receiver whose lookup address on the network is `lookup_address` (the `address` of the request, as
+  `zcashlc_transaction_data_requests` returns it), from `start_height` through `end_height`, both included. It
+  reads the reply until its first transaction that passes one of the limits passed in, keeps that transaction
+  and reads no further: the transaction is one more than `max_transactions` (the new constant
+  `PQ_HISTORY_NO_COUNT_LIMIT`, 0, sets no count limit), it is longer than `max_transaction_bytes`, or it takes
+  the bytes charged for the reply past `byte_budget`, each transaction charged its length but no less than
+  `min_transaction_bytes`. So a caller that applies the same limits to the result, in order, meets that
+  transaction and decides on it, as it does on a stream. Each transaction is returned as the server sent it,
+  in order, with the height the server reports, unchecked. It returns an `FfiPqHistoryRawTransactions` (`ptr`,
+  `len`) of `FfiPqHistoryRawTransaction` (`data`, `data_len`, `height`); free it with the new
+  `zcashlc_free_pq_history_raw_transactions`. It returns null with the last error set, `Unclassified`, when
+  `lookup_address` is not the lookup address of a post-quantum receiver on the network (a legacy transparent
+  address included), `end_height` is below `start_height`, `min_transaction_bytes` is 0, `lwd_conn` is null,
+  or the server fails the request. The message names no address. Ask only a server whose
+  `LightdInfo.pqTransparentSupport` is true; `zcashlc_tor_lwd_conn_get_info` reports it.
 - The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
   action limit of ZIP 218, which no block can include. It is the kind of the last error when
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, `zcashlc_create_proposed_transactions` or

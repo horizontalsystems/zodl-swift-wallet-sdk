@@ -57,6 +57,8 @@ fn main() {
         .rename_item("TransactionDataRequest", "FfiTransactionDataRequest")
         .rename_item("TransactionDataRequests", "FfiTransactionDataRequests")
         .rename_item("PqHistoryTransaction", "FfiPqHistoryTransaction")
+        .rename_item("PqHistoryRawTransaction", "FfiPqHistoryRawTransaction")
+        .rename_item("PqHistoryRawTransactions", "FfiPqHistoryRawTransactions")
         .rename_item("Address", "FfiAddress")
         .rename_item("AccountMetadataKey", "FfiAccountMetadataKey")
         .rename_item("SymmetricKeys", "FfiSymmetricKeys")
@@ -137,6 +139,12 @@ fn main() {
             "PQ_UTXO_REJECTED_ADDRESS_MISMATCH",
             "PQ_UTXO_REJECTED_MALFORMED",
             "PQ_UTXO_FAILED",
+            // What the SDK sync calls to answer post-quantum history requests over the direct Tor
+            // connection.
+            "zcashlc_tor_lwd_conn_fetch_pq_history",
+            "zcashlc_free_pq_history_raw_transactions",
+            "PQ_HISTORY_NO_COUNT_LIMIT",
+            "FfiPqHistoryRawTransactions",
             // The wallet half of the transparent-address checks `LightWalletOHTTPService` runs.
             "zcashlc_single_use_taddr_to_check",
             "zcashlc_free_transparent_address_check",
