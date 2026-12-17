@@ -25,8 +25,27 @@ use crate::{
     zcashlc_put_utxo, zcashlc_update_chain_tip,
 };
 
-/// A height above the fixture account's birthday.
+/// A height above the birthday of [`Fixture::new`]'s account, and the birthday of
+/// [`Fixture::scanned_through_the_tip`]'s.
 const CHAIN_TIP: i32 = 4_200_100;
+
+/// The shielding threshold [`Fixture`] proposes a shielding with.
+const SHIELDING_THRESHOLD_MAINNET: u64 = 100_000;
+
+/// The SDK's `ConfirmationsPolicy.defaultShieldingPolicy()`.
+const SDK_SHIELDING_POLICY: ffi::ConfirmationsPolicy = ffi::ConfirmationsPolicy {
+    trusted: 1,
+    untrusted: 1,
+    allow_zero_conf_shielding: true,
+};
+
+/// The SDK's `ConfirmationsPolicy.defaultTransferPolicy()`, which it reads the verified balances
+/// under.
+const SDK_TRANSFER_POLICY: ffi::ConfirmationsPolicy = ffi::ConfirmationsPolicy {
+    trusted: 3,
+    untrusted: 10,
+    allow_zero_conf_shielding: true,
+};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -38,8 +57,24 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let (dir, path, account) =
-            crate::test_support::temp_wallet_db_with_account(NETWORK_ID_MAINNET);
+        Self::with_wallet(crate::test_support::temp_wallet_db_with_account(
+            NETWORK_ID_MAINNET,
+        ))
+    }
+
+    /// A fixture whose wallet has scanned the block at [`CHAIN_TIP`], its birthday, so a
+    /// shielding proposal has an anchor there.
+    fn scanned_through_the_tip() -> Self {
+        let before_tip = u64::try_from(CHAIN_TIP - 1).expect("the chain tip is positive");
+        let wallet = crate::test_support::temp_wallet_db_with_account_scanned_to(
+            NETWORK_ID_MAINNET,
+            before_tip,
+        );
+        crate::test_support::scan_empty_block_after(&wallet.1, NETWORK_ID_MAINNET, before_tip);
+        Self::with_wallet(wallet)
+    }
+
+    fn with_wallet((dir, path, account): (tempfile::TempDir, String, String)) -> Self {
         let account_uuid = Uuid::parse_str(&account).expect("uuid");
         let network = parse_network(NETWORK_ID_MAINNET).expect("network");
         let db = WalletDb::for_path(&path, network, SystemClock, system_rng()).expect("open");
@@ -89,20 +124,36 @@ impl Fixture {
     }
 
     fn propose_shielding(&self) -> *mut ffi::BoxedSlice {
+        self.propose_shielding_under(ffi::ConfirmationsPolicy {
+            trusted: 1,
+            untrusted: 2,
+            allow_zero_conf_shielding: true,
+        })
+    }
+
+    fn propose_shielding_under(&self, policy: ffi::ConfirmationsPolicy) -> *mut ffi::BoxedSlice {
         unsafe {
             zcashlc_propose_shielding(
                 self.path.as_ptr(),
                 self.path.len(),
                 self.account.as_ptr(),
                 std::ptr::null(),
-                100_000,
+                SHIELDING_THRESHOLD_MAINNET,
                 std::ptr::null(),
                 NETWORK_ID_MAINNET,
-                ffi::ConfirmationsPolicy {
-                    trusted: 1,
-                    untrusted: 2,
-                    allow_zero_conf_shielding: true,
-                },
+                policy,
+            )
+        }
+    }
+
+    fn verified_balance_for_account_under(&self, policy: ffi::ConfirmationsPolicy) -> i64 {
+        unsafe {
+            zcashlc_get_verified_transparent_balance_for_account(
+                self.path.as_ptr(),
+                self.path.len(),
+                NETWORK_ID_MAINNET,
+                self.account.as_ptr(),
+                policy,
             )
         }
     }
@@ -211,6 +262,30 @@ fn proposing_a_shielding_with_nothing_to_shield_returns_no_proposal_while_the_sc
     );
     assert!(unsafe { (*proposal).as_slice() }.is_empty());
     unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+}
+
+/// A UTXO mined in the chain tip's block has one confirmation, which is all the SDK's shielding
+/// policy asks for, so shielding spends it. The verified balance, read under the SDK's transfer
+/// policy, counts it only once a payment may spend it: from its tenth confirmation, as an output
+/// someone else paid the wallet.
+#[test]
+fn shielding_spends_a_utxo_at_the_tip_that_the_verified_balance_does_not_count() {
+    let fixture = Fixture::scanned_through_the_tip();
+    fixture.set_chain_tip();
+    fixture.put_utxo(150_000, CHAIN_TIP);
+
+    let proposal = fixture.propose_shielding_under(SDK_SHIELDING_POLICY);
+    assert!(!proposal.is_null(), "shielding the UTXO is not an error");
+    assert!(
+        !unsafe { (*proposal).as_slice() }.is_empty(),
+        "shielding spends the UTXO at the tip"
+    );
+    unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+
+    assert_eq!(
+        fixture.verified_balance_for_account_under(SDK_TRANSFER_POLICY),
+        0
+    );
 }
 
 #[test]

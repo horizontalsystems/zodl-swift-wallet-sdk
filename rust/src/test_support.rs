@@ -3,10 +3,14 @@
 //! They hold only wallet state, so tests outside voting use them too; the
 //! voting fixtures build on them.
 
+use std::convert::Infallible;
+
 use prost::Message as _;
 use zcash_client_backend::data_api::{
     Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
+    chain::{BlockSource, error::Error as ChainError, scan_cached_blocks},
 };
+use zcash_client_backend::proto::compact_formats::{ChainMetadata, CompactBlock};
 use zcash_client_sqlite::WalletDb;
 use zcash_client_sqlite::util::SystemClock;
 use zcash_client_sqlite::wallet::init::WalletMigrator;
@@ -326,4 +330,62 @@ pub(crate) fn temp_wallet_db_with_account_scanned_to(
     );
 
     (dir, path, account_uuid)
+}
+
+/// Serves the compact blocks it holds to a scan.
+struct FixtureBlocks(Vec<CompactBlock>);
+
+impl BlockSource for FixtureBlocks {
+    type Error = Infallible;
+
+    fn with_blocks<F, WalletErrT>(
+        &self,
+        from_height: Option<zcash_protocol::consensus::BlockHeight>,
+        limit: Option<usize>,
+        mut with_block: F,
+    ) -> Result<(), ChainError<WalletErrT, Self::Error>>
+    where
+        F: FnMut(CompactBlock) -> Result<(), ChainError<WalletErrT, Self::Error>>,
+    {
+        let blocks = self
+            .0
+            .iter()
+            .filter(|block| from_height.is_none_or(|from| block.height() >= from))
+            .take(limit.unwrap_or(usize::MAX));
+        for block in blocks {
+            with_block(block.clone())?;
+        }
+        Ok(())
+    }
+}
+
+/// Scans one empty block at `snapshot_height + 1` into the wallet database at `path`, on top of
+/// the [`synthetic_tree_state`] at `snapshot_height`, so the wallet is scanned through that block
+/// and a proposal can anchor there.
+pub(crate) fn scan_empty_block_after(path: &str, network_id: u32, snapshot_height: u64) {
+    let network = crate::parse_network(network_id).expect("network");
+    let mut db = WalletDb::for_path(path, network, SystemClock, crate::system_rng()).expect("open");
+    let from_state = zcash_client_backend::proto::service::TreeState::decode(
+        synthetic_tree_state(snapshot_height).as_slice(),
+    )
+    .expect("tree state")
+    .to_chain_state()
+    .expect("chain state");
+    let block = CompactBlock {
+        height: snapshot_height + 1,
+        hash: vec![0x11; 32],
+        prev_hash: from_state.block_hash().0.to_vec(),
+        chain_metadata: Some(ChainMetadata::default()),
+        ..CompactBlock::default()
+    };
+    let height = block.height();
+    scan_cached_blocks(
+        &network,
+        &FixtureBlocks(vec![block]),
+        &mut db,
+        height,
+        &from_state,
+        1,
+    )
+    .expect("scanning the empty block");
 }
