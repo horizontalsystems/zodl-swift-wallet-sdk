@@ -134,14 +134,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `zcashlc_complete_pre_upgrade_pq_history(db_data, db_data_len, network_id)` records the history of the
-  wallet's post-quantum receivers before NU8 as checked, with no server call: every post-quantum
-  `TransactionsInvolvingAddress` request that starts before NU8 is recorded through the chain tip while the
-  tip is before NU8, so the next request starts after the tip, and through the block before NU8 from NU8 on, so
-  the next request starts at NU8. It returns
-  `PQ_HISTORY_PRE_UPGRADE_COMPLETED` (0), `PQ_HISTORY_NU8_HEIGHT_UNKNOWN` (1) on a custom network registered
-  without an NU8 height, where it records nothing and the caller must skip every post-quantum request, or
-  `PQ_HISTORY_PRE_UPGRADE_FAILED` (-1) with the last error set.
 - `zcashlc_store_pq_history(db_data, db_data_len, network_id, tx_bytes, tx_bytes_len, txs, txs_len)` stores a
   server's whole reply to a post-quantum request, each transaction as `zcashlc_decrypt_and_store_transaction`
   stores one, ordered by mined height, unmined last, and within a block each transaction after those of the

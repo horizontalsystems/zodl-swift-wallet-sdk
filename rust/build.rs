@@ -124,7 +124,6 @@ fn main() {
             "zcashlc_ohttp_envelope_from_doh_json",
             "zcashlc_ohttp_free_bytes",
             // What the SDK sync calls to answer post-quantum history requests.
-            "zcashlc_complete_pre_upgrade_pq_history",
             "zcashlc_notify_address_checked",
             "zcashlc_store_pq_history",
             // The wallet half of the transparent-address checks `LightWalletOHTTPService` runs.

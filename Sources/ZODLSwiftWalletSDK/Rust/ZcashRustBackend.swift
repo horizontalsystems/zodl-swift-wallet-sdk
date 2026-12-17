@@ -1782,26 +1782,6 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
-    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
-        let result = zcashlc_complete_pre_upgrade_pq_history(
-            dbData.0,
-            dbData.1,
-            networkType.networkId
-        )
-
-        switch result {
-        case PQ_HISTORY_PRE_UPGRADE_COMPLETED:
-            return PreUpgradePostQuantumHistory.completed
-        case PQ_HISTORY_NU8_HEIGHT_UNKNOWN:
-            return PreUpgradePostQuantumHistory.upgradeHeightUnknown
-        default:
-            throw ZcashError.rustCompletePreUpgradePostQuantumHistory(
-                lastErrorReport(fallback: "`completePreUpgradePostQuantumHistory` failed with unknown error").message
-            )
-        }
-    }
-
-    @DBActor
     func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
         // The reply crosses the FFI as one buffer of encodings with one entry per transaction, so that
         // the Rust layer orders and stores it as a whole.

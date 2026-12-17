@@ -909,10 +909,6 @@ public enum ZcashError: Equatable, Error {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     /// ZRUST0202
     case rustCreateToAddressQuantumSafeSeedRequired
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    /// - `rustError` is the redacted message of the failure from the rust layer.
-    /// ZRUST0203
-    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     /// - `rustError` is the redacted message of the failure from the rust layer.
     /// ZRUST0204
@@ -1654,7 +1650,6 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return "NU8 is not active at the next block, and the move needs a version 7 transaction."
         case .rustQuantumSafeMove: return "Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove"
         case .rustCreateToAddressQuantumSafeSeedRequired: return "The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass."
-        case .rustCompletePreUpgradePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory"
         case .rustNotifyAddressChecked: return "Error from rust layer when calling ZcashRustBackend.notifyAddressChecked"
         case .rustStorePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory"
         case .rustPostQuantumHistoryTransactionInvalid: return "A transaction in the server's reply to a post-quantum history request is malformed."
@@ -2055,7 +2050,6 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return .rustQuantumSafeMoveIncompatibleTxVersion
         case .rustQuantumSafeMove: return .rustQuantumSafeMove
         case .rustCreateToAddressQuantumSafeSeedRequired: return .rustCreateToAddressQuantumSafeSeedRequired
-        case .rustCompletePreUpgradePostQuantumHistory: return .rustCompletePreUpgradePostQuantumHistory
         case .rustNotifyAddressChecked: return .rustNotifyAddressChecked
         case .rustStorePostQuantumHistory: return .rustStorePostQuantumHistory
         case .rustPostQuantumHistoryTransactionInvalid: return .rustPostQuantumHistoryTransactionInvalid

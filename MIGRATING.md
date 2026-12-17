@@ -32,12 +32,12 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-three cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-two cases, listed in the next section,
 and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have thirty-three new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have thirty-two new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
 Public API throws four of them:
@@ -63,8 +63,8 @@ Public API throws four of them:
   Create the transactions with the `seed:` overload instead. See
   [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
 
-The sync logs six of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
-`rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked` (`ZRUST0204`),
+The sync logs five of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
+`rustNotifyAddressChecked` (`ZRUST0204`),
 `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
 `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
 `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`).

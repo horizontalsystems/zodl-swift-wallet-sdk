@@ -9,7 +9,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Added
 
 - The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
-  for each receiver's history from NU8 on, and records the history before NU8 as empty without asking. A pass
+  for each receiver's history from NU8 on: the wallet asks for none before NU8, as no such payment can exist. A pass
   answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
   continues on the next pass. It asks
   only a server that advertises post-quantum transparent support (lightwallet-protocol v0.7.0). Through a
@@ -20,9 +20,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supporting server finds the payments. Asking reveals each post-quantum receiver's address to the server, as
   asking about a transparent address does. A window of blocks whose reply holds more than 12,100
   transactions is fetched again in smaller pieces, down to one block, so that a receiver paid that much
-  inside one window still syncs. The sync logs and does not throw the six new errors of this
-  work: `ZcashError.rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked`
-  (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
+  inside one window still syncs. The sync logs and does not throw the five new errors of this
+  work: `ZcashError.rustNotifyAddressChecked` (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid`
   (`ZRUST0206`, a reply with a transaction that cannot be parsed),
   `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`, a reply with more bytes of
   transactions than the blocks it asks about can hold, 2,000,000 bytes a block, each transaction counting as at
@@ -695,9 +694,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.quantumSafeSeedMismatch` (26), `.quantumSafeDerivationRefused` (27), `.quantumSafeReceiversNotProvisioned`
   (28) and `.quantumSafeAddressWindowFull` (29). An exhaustive `switch` over it stops compiling until the new
   cases are handled; see `MIGRATING.md`.
-- `ZcashError` and `ZcashErrorCode` have six new cases, the errors the sync logs, and does not throw, when it
-  fetches the history of the wallet's post-quantum receivers: `rustCompletePreUpgradePostQuantumHistory(_:)`
-  (`ZRUST0203`), `rustNotifyAddressChecked(_:)` (`ZRUST0204`), `rustStorePostQuantumHistory(_:)` (`ZRUST0205`),
+- `ZcashError` and `ZcashErrorCode` have five new cases, the errors the sync logs, and does not throw, when it
+  fetches the history of the wallet's post-quantum receivers: `rustNotifyAddressChecked(_:)` (`ZRUST0204`), `rustStorePostQuantumHistory(_:)` (`ZRUST0205`),
   `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`), `compactBlockProcessorPostQuantumHistoryReplyTooLarge`
   (`ZCBPEO0026`) and `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`). `RustErrorKind`
   gains `.pqHistoryTransactionInvalid` (38), a transaction of a server's reply to a post-quantum history request

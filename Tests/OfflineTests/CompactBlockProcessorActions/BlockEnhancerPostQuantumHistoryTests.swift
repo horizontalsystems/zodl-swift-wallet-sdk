@@ -1,8 +1,8 @@
 //
 //  BlockEnhancerPostQuantumHistoryTests.swift
 //
-//  Verifies how `BlockEnhancerImpl.enhance` answers the wallet's post-quantum history requests: the part before NU8
-//  locally, the rest only from a server that supports it, and each request recorded as checked only after the server's
+//  Verifies how `BlockEnhancerImpl.enhance` answers the wallet's post-quantum history requests: only from a server
+//  that supports it, and each request recorded as checked only after the server's
 //  whole reply to it is stored.
 //
 
@@ -128,14 +128,10 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         return repository
     }
 
-    /// A Rust backend serving `wallet`'s requests, whose history before NU8 completes with `completion`.
-    private func rustBackend(
-        for wallet: PostQuantumHistoryWallet,
-        completion: PreUpgradePostQuantumHistory = PreUpgradePostQuantumHistory.completed
-    ) -> ZcashRustBackendWeldingMock {
+    /// A Rust backend serving `wallet`'s requests.
+    private func rustBackend(for wallet: PostQuantumHistoryWallet) -> ZcashRustBackendWeldingMock {
         let rustBackend = ZcashRustBackendWeldingMock()
         rustBackend.transactionDataRequestsClosure = { wallet.requests() }
-        rustBackend.completePreUpgradePostQuantumHistoryReturnValue = completion
         rustBackend.storePostQuantumHistoryClosure = { wallet.store($0) }
         rustBackend.notifyAddressCheckedAsOfClosure = { wallet.notify($0, asOf: $1) }
         return rustBackend
@@ -219,7 +215,6 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(recorded.fetched.first?.start.height, UInt64(nu8))
         XCTAssertEqual(recorded.fetched.first?.end.height, UInt64(nu8 + 120))
         XCTAssertEqual(service.getInfoModeCallsCount, 1)
-        XCTAssertEqual(rustBackend.completePreUpgradePostQuantumHistoryCallsCount, 1)
         XCTAssertFalse(rustBackend.decryptAndStoreTransactionTxBytesMinedHeightCalled)
     }
 
@@ -239,7 +234,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
     /// Over Tor, the server's info reaches the SDK through librustzcash's copy of the lightwalletd protocol, which has no
     /// post-quantum flag, so even a v0.7.0 server that supports post-quantum history reads as unsupported. No post-quantum
-    /// history is asked for and nothing is recorded, although the history before NU8 is still completed locally.
+    /// history is asked for and nothing is recorded.
     func testOverTorASupportingServerReadsAsUnsupportedAndNothingIsAsked() async throws {
         let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
         let rustBackend = rustBackend(for: wallet)
@@ -251,7 +246,6 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
 
-        XCTAssertTrue(rustBackend.completePreUpgradePostQuantumHistoryCalled)
         XCTAssertEqual(service.getInfoModeReceivedMode, ServiceMode.defaultTor)
         XCTAssertFalse(service.getTaddressTransactionsModeCalled)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
@@ -581,33 +575,6 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(Self.longestTransactionsWithinTheBudget, 121)
         XCTAssertEqual(wallet.recorded.stored.map(\.count), [Self.longestTransactionsWithinTheBudget])
         XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 120)])
-    }
-
-    /// Where NU8's height is unknown, no post-quantum history request is answered: the server is not asked, and nothing is
-    /// recorded.
-    func testUnknownUpgradeHeightSkipsPostQuantumHistory() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
-        let rustBackend = rustBackend(for: wallet, completion: PreUpgradePostQuantumHistory.upgradeHeightUnknown)
-        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
-
-        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
-
-        XCTAssertFalse(service.getInfoModeCalled)
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
-        XCTAssertTrue(wallet.recorded.notified.isEmpty)
-    }
-
-    /// When the history before NU8 cannot be completed, no post-quantum history request is answered in this pass.
-    func testFailedLocalCompletionSkipsPostQuantumHistory() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
-        let rustBackend = rustBackend(for: wallet)
-        rustBackend.completePreUpgradePostQuantumHistoryThrowableError = ZcashError.rustCompletePreUpgradePostQuantumHistory("failed")
-        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
-
-        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
-
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
-        XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 
     /// A request the wallet asks to be answered later is left for a later pass: the server is not asked, and nothing is

@@ -102,18 +102,6 @@ enum TransactionDataRequest: Equatable {
     case transactionsInvolvingAddress(TransactionsInvolvingAddress)
 }
 
-/// What `ZcashRustBackendWelding.completePreUpgradePostQuantumHistory()` did.
-enum PreUpgradePostQuantumHistory: Equatable {
-    /// Every post-quantum history request that started before NU8, if there was any, is recorded
-    /// as checked: through the chain tip while the tip is before NU8, so the next request starts after it, and through
-    /// the block before NU8 from NU8 on, so the next request starts at NU8.
-    case completed
-    /// NU8's activation height on the wallet's network is unknown, as on a custom network
-    /// registered without one, so nothing was recorded. No post-quantum history request may be
-    /// answered on this network: it could not be recorded as checked.
-    case upgradeHeightUnknown
-}
-
 /// One transaction of a server's reply to a post-quantum history request.
 struct PostQuantumHistoryTransaction: Equatable {
     /// The transaction's encoding, as the server sent it.

@@ -332,7 +332,7 @@ extension BlockEnhancerImpl: BlockEnhancer {
 }
 
 extension BlockEnhancerImpl {
-    /// Answers the wallet's post-quantum history requests: the part before NU8 locally, and the rest from the server, in
+    /// Answers the wallet's post-quantum history requests from the server, in
     /// rounds, until no request advances or `maxPostQuantumHistoryRounds` is reached. Each round serves one 121-block slice
     /// of each account's single post-quantum address, so the rest of a long history continues on the next pass. A stopped
     /// sync records nothing of the request it was reading and ends the pass.
@@ -341,19 +341,6 @@ extension BlockEnhancerImpl {
     /// serve, whose reply fails or holds more bytes than its blocks can, or whose `requestAt` is still ahead of `now` is
     /// left for a later pass, and nothing of it is recorded. Log lines name no address.
     private func answerPostQuantumHistoryRequests(cycleID: String, now: Date) async throws {
-        do {
-            switch try await rustBackend.completePreUpgradePostQuantumHistory() {
-            case .completed:
-                break
-            case .upgradeHeightUnknown:
-                logger.info("BlockEnhancer [\(cycleID)] post-quantum history skipped: NU8's height on this network is unknown")
-                return
-            }
-        } catch {
-            logger.error("BlockEnhancer [\(cycleID)] post-quantum history before NU8 not completed: \(Self.addressFreeDescription(of: error))")
-            return
-        }
-
         var server = PostQuantumHistoryServer.notAsked
         // A request that fails is not asked again in this pass, so that a server that fails it cannot keep the pass busy.
         var failed: Set<String> = []

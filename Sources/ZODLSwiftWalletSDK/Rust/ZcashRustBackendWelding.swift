@@ -518,18 +518,6 @@ protocol ZcashRustBackendWelding {
     /// by this method to be authoritative and to subsume that returned by previous calls.
     func transactionDataRequests() async throws -> [TransactionDataRequest]
 
-    /// Records the history of the wallet's post-quantum receivers before NU8 as checked, with no server call.
-    ///
-    /// The wallet asks for a post-quantum receiver's history from the account's birthday on, but no post-quantum
-    /// transparent output can exist before NU8. Every post-quantum history request that starts before NU8 is recorded
-    /// as checked in one step, whatever its `requestAt`. Before the chain tip reaches NU8 that is through the tip, and the
-    /// next request starts after it; from NU8 on it is through the block before NU8, and the next request starts at NU8.
-    /// - Returns: `.completed`, or `.upgradeHeightUnknown` when NU8's height on the network is unknown, as on a custom
-    ///   network registered without one. Then nothing is recorded, and no post-quantum history request may be
-    ///   answered.
-    /// - Throws: `rustCompletePreUpgradePostQuantumHistory` with a redacted message.
-    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory
-
     /// Stores a server's whole reply to a post-quantum history request, each transaction as
     /// `decryptAndStoreTransaction(txBytes:minedHeight:)` stores one, in the order the wallet requires: increasing
     /// mined height, unmined transactions last, and within one block each transaction after those of the reply whose

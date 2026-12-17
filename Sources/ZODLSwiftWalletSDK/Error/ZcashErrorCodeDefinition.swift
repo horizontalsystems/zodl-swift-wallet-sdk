@@ -966,10 +966,6 @@ enum ZcashErrorDefinition {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     // sourcery: code="ZRUST0202"
     case rustCreateToAddressQuantumSafeSeedRequired
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    /// - `rustError` is the redacted message of the failure from the rust layer.
-    // sourcery: code="ZRUST0203"
-    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     /// - `rustError` is the redacted message of the failure from the rust layer.
     // sourcery: code="ZRUST0204"

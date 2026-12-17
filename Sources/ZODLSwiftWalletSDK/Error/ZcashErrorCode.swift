@@ -461,8 +461,6 @@ public enum ZcashErrorCode: String {
     case rustQuantumSafeMove = "ZRUST0201"
     /// The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass.
     case rustCreateToAddressQuantumSafeSeedRequired = "ZRUST0202"
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    case rustCompletePreUpgradePostQuantumHistory = "ZRUST0203"
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     case rustNotifyAddressChecked = "ZRUST0204"
     /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory

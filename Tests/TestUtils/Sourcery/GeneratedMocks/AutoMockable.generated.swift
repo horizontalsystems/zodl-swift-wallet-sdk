@@ -5984,28 +5984,6 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
-    // MARK: - completePreUpgradePostQuantumHistory
-
-    var completePreUpgradePostQuantumHistoryThrowableError: Error?
-    var completePreUpgradePostQuantumHistoryCallsCount = 0
-    var completePreUpgradePostQuantumHistoryCalled: Bool {
-        return completePreUpgradePostQuantumHistoryCallsCount > 0
-    }
-    var completePreUpgradePostQuantumHistoryReturnValue: PreUpgradePostQuantumHistory!
-    var completePreUpgradePostQuantumHistoryClosure: (() async throws -> PreUpgradePostQuantumHistory)?
-
-    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
-        if let error = completePreUpgradePostQuantumHistoryThrowableError {
-            throw error
-        }
-        completePreUpgradePostQuantumHistoryCallsCount += 1
-        if let closure = completePreUpgradePostQuantumHistoryClosure {
-            return try await closure()
-        } else {
-            return completePreUpgradePostQuantumHistoryReturnValue
-        }
-    }
-
     // MARK: - storePostQuantumHistory
 
     var storePostQuantumHistoryThrowableError: Error?
