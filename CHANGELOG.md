@@ -696,8 +696,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cases are handled; see `MIGRATING.md`.
 - `ZcashError` and `ZcashErrorCode` have five new cases, the errors the sync logs, and does not throw, when it
   fetches the history of the wallet's post-quantum receivers: `rustNotifyAddressChecked(_:)` (`ZRUST0204`),
-  `rustStorePostQuantumHistory(_:)` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`), `compactBlockProcessorPostQuantumHistoryReplyTooLarge`
-  (`ZCBPEO0026`) and `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`). `RustErrorKind`
+  `rustStorePostQuantumHistory(_:)` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
+  `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
+  `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`). `RustErrorKind`
   gains `.pqHistoryTransactionInvalid` (38), a transaction of a server's reply to a post-quantum history request
   that cannot be parsed or is longer than the largest block. An exhaustive `switch` over `ZcashError`,
   `ZcashErrorCode` or `RustErrorKind` stops compiling until the new cases are handled; see `MIGRATING.md`.
