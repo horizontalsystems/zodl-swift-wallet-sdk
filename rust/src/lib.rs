@@ -9837,6 +9837,19 @@ mod tests {
             TxVersion::V6 => TransactionData::<Authorized>::from_parts_v6(
                 branch, 0, expiry, None, None, None, None,
             ),
+            TxVersion::V7 => TransactionData::<Authorized>::from_parts_v7_balanced(
+                branch,
+                0,
+                expiry,
+                ZatBalance::zero(),
+                |_| None,
+                Zatoshis::ZERO,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("an empty v7 transaction balances"),
             version => TransactionData::<Authorized>::from_parts(
                 version, branch, 0, expiry, None, None, None, None,
             )
@@ -9969,6 +9982,95 @@ mod tests {
         // Wrong on both counts: built for the old branch, and expired by the next block.
         let both = empty_v6_transaction(BranchId::Nu6_3, 3_543_000);
         assert_eq!(fixture.check(&both, 3_543_404), 1);
+    }
+
+    /// The wire encoding of a v7 transaction built for `branch` and expiring at `expiry`, which
+    /// spends one transparent coin the wallet does not know and pays most of it to one transparent
+    /// output. Unlike an empty transaction, its body reaches past byte 19.
+    fn v7_payment(branch: BranchId, expiry: u32) -> Vec<u8> {
+        let coin_value = Zatoshis::const_from_u64(100_000_000);
+        let paid = Zatoshis::const_from_u64(99_990_000);
+        let bundle = transparent::bundle::Bundle::<transparent::bundle::Authorized, Zatoshis>::from_legacy_parts(
+            vec![transparent::bundle::TxIn::from_parts(
+                OutPoint::new([3; 32], 0),
+                transparent::address::Script(zcash_script::script::Code(vec![])),
+                u32::MAX,
+            )],
+            vec![TxOut::new(
+                paid,
+                TransparentAddress::PublicKeyHash([7; 20]).script().into(),
+            )],
+            transparent::bundle::Authorized,
+        );
+        let transparent_balance = (coin_value - paid).expect("the coin covers the payment");
+        let data = zcash_primitives::transaction::TransactionData::<
+            zcash_primitives::transaction::Authorized,
+        >::from_parts_v7_balanced(
+            branch,
+            0,
+            BlockHeight::from_u32(expiry),
+            ZatBalance::from(transparent_balance),
+            |_| Some(coin_value),
+            Zatoshis::ZERO,
+            Some(bundle),
+            None,
+            None,
+            None,
+        )
+        .expect("the payment balances");
+        let mut raw = Vec::new();
+        data.freeze()
+            .expect("the payment freezes")
+            .write(&mut raw)
+            .expect("the payment serializes");
+        raw
+    }
+
+    /// The 32-bit little-endian word at `offset` of a raw transaction.
+    fn word_at(raw: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(raw[offset..offset + 4].try_into().expect("four bytes"))
+    }
+
+    /// A v7 transaction (ZIP 248) is judged by the expiry it carries. Its header has no lock time,
+    /// so the expiry is at byte 12, where v5 and v6 keep the lock time, and bytes 16 to 19, where v5
+    /// and v6 keep the expiry, already belong to its body. A check that reads the expiry at the v6
+    /// offset takes body bytes for it, and refused valid v7 sends as expired in the Android SDK.
+    /// Testnet activates NU8, whose transactions are v7, at 4,726,000; the heights are those of one
+    /// of the refused sends, which expired at 4,756,326.
+    #[test]
+    fn check_transaction_submittable_reads_the_expiry_of_a_v7_transaction() {
+        let fixture = SubmissionFixture::new(NETWORK_ID_TESTNET, Some(4_756_200));
+        let expiry = 4_756_326;
+        let raw = v7_payment(BranchId::Nu8, expiry);
+
+        assert_eq!(word_at(&raw, 12), expiry, "v7 keeps its expiry at byte 12");
+        let v6 = empty_v6_transaction(BranchId::Nu8, expiry);
+        assert_eq!(word_at(&v6, 16), expiry, "v6 keeps its expiry at byte 16");
+        // Only the expiry at byte 12 passes the three checks below, which pin both sides of it.
+        assert_ne!(
+            word_at(&raw, 16),
+            expiry,
+            "bytes 16 to 19 of a v7 transaction are not its expiry"
+        );
+
+        assert_eq!(fixture.check(&raw, 4_756_200), 0);
+        // It can still be mined in the block at its expiry height, and no longer after it.
+        assert_eq!(fixture.check(&raw, 4_756_325), 0);
+        assert_eq!(fixture.check(&raw, 4_756_326), 2);
+    }
+
+    /// The branch a v7 transaction carries is compared like that of any other v5 or later
+    /// encoding: one built for NU8 fits no block before NU8's activation, which mainnet has at
+    /// 3,685,000.
+    #[test]
+    fn check_transaction_submittable_compares_the_branch_of_a_v7_transaction() {
+        let fixture = SubmissionFixture::mainnet(3_684_000);
+        let raw = empty_transaction(TxVersion::V7, BranchId::Nu8, 3_690_000);
+
+        // The next block is the last one under NU7.
+        assert_eq!(fixture.check(&raw, 3_684_998), 1);
+        // The next block is the activation block.
+        assert_eq!(fixture.check(&raw, 3_684_999), 0);
     }
 
     /// A valid transaction remains submittable through the final preactivation block.
