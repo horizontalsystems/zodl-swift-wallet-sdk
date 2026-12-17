@@ -309,7 +309,7 @@ strip = false
 # its verifiers to (`envelope_v2::install_verifier`), the engine's sender-context pool and the
 # typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client =2.7.0 from crates.io with the
 # same two features as this package, so the graph keeps one copy of that crate.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "a66a44d80bd9c5946e3478c59800518c6f5751a8" }
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "55271194cbe531026d4b3a0a0631f46b9574f61b" }
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "731bb9707674301e6d595edb209e472091f89870" }
 zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "ada9a5d3e978742c83ecb5dd679e8e368b6c6f97" }
 voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "c423a032c57b474617fa678a6f1e60cea901b7df" }
