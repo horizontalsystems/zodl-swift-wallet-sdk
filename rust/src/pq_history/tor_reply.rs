@@ -158,11 +158,23 @@ pub(crate) enum RequestError {
 
 /// A post-quantum history request as a server is asked it: a post-quantum receiver and an
 /// inclusive range of block heights.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct HistoryRequest {
     receiver: TransparentReceiver,
     start: BlockHeight,
     end: BlockHeight,
+}
+
+impl fmt::Debug for HistoryRequest {
+    /// Shows the range, not the receiver, so that a failed assertion that prints a request names
+    /// no address.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryRequest")
+            .field("receiver", &"<redacted>")
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .finish()
+    }
 }
 
 impl HistoryRequest {
@@ -287,16 +299,18 @@ impl BoundedReply {
 }
 
 /// The reply of `server` to `request` on `network`, read no further than its first transaction
-/// that passes one of `limits`, which is kept: see [`BoundedReply::keep`].
+/// that passes one of `limits`, which is kept: see [`BoundedReply::keep`]. A failure of `server`
+/// is returned as the [`FetchError`] it converts into, which keeps no server message.
 pub(crate) fn read_bounded<S, P>(
     server: &mut S,
     network: &P,
     request: &HistoryRequest,
     limits: ReplyLimits,
-) -> Result<Vec<ServerTransaction>, S::Error>
+) -> Result<Vec<ServerTransaction>, FetchError>
 where
     S: AddressTransactions,
     P: Parameters,
+    FetchError: From<S::Error>,
 {
     let mut reply = BoundedReply::new(limits);
     server.read_address_transactions(network, request, |transaction| {
@@ -310,7 +324,7 @@ where
 
 /// Why a post-quantum history request over the Tor connection failed. No case names the address
 /// or repeats the server's message, which may.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub(crate) enum FetchError {
     /// The caller passed no connection.
@@ -322,4 +336,16 @@ pub(crate) enum FetchError {
     /// The server failed the request, or its reply could not be read.
     #[error("the server failed the post-quantum history request: {0}")]
     Server(tonic::Code),
+    /// The connection's own deadline, which a submission connection has, passed before the reply
+    /// was read.
+    #[error("the Tor connection's deadline passed before the post-quantum history was read")]
+    DeadlinePassed,
+}
+
+impl From<tonic::Status> for FetchError {
+    /// Keeps the status code alone: the server's message may repeat the address it was asked
+    /// about.
+    fn from(status: tonic::Status) -> Self {
+        Self::Server(status.code())
+    }
 }

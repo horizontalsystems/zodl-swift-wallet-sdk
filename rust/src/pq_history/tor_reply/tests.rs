@@ -15,8 +15,8 @@ use zcash_client_backend::address::{Address, TransparentReceiver};
 use zcash_protocol::consensus::{BlockHeight, Network};
 
 use super::{
-    AddressTransactions, BoundedReply, ByteCount, HistoryRequest, PassedLimit, ReplyLimits,
-    ReportedHeight, RequestError, ServerTransaction, read_bounded,
+    AddressTransactions, BoundedReply, ByteCount, FetchError, HistoryRequest, PassedLimit,
+    ReplyLimits, ReportedHeight, RequestError, ServerTransaction, read_bounded,
 };
 use crate::{
     NETWORK_ID_TESTNET, PQ_HISTORY_NO_COUNT_LIMIT, ffi, zcashlc_tor_lwd_conn_fetch_pq_history,
@@ -328,7 +328,7 @@ fn a_server_failure_fails_the_reading() {
     let error = read_bounded(&mut server, &NETWORK, &request(), sync_limits())
         .expect_err("a failed reply is not read");
 
-    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert_eq!(error, FetchError::Server(tonic::Code::Unavailable));
 }
 
 // The request
@@ -505,16 +505,52 @@ fn the_ffi_needs_a_connection() {
     assert!(!message.contains(&address), "the error names no address");
 }
 
-/// A server failure is reported by its code alone: the server's message may repeat the address it
-/// was asked about.
+/// A server failure is reported by its code alone, as the FFI reports the failure `read_bounded`
+/// returns: the server's message may repeat the address it was asked about.
 #[test]
 fn a_server_failure_is_reported_without_the_server_message() {
     let address = lookup_address(pq_receiver(0x11));
-    let error = super::FetchError::Server(tonic::Status::invalid_argument(address.clone()).code());
+    let message = format!("{address} is not a valid address");
+    let mut server = FakeServer::failing_after(vec![], tonic::Status::invalid_argument(message));
 
+    let error = read_bounded(&mut server, &NETWORK, &request(), sync_limits())
+        .expect_err("a failed reply is not read");
+
+    assert!(
+        error == FetchError::Server(tonic::Code::InvalidArgument),
+        "the server's code is kept"
+    );
     assert!(
         !error.to_string().contains(&address),
         "the error names no address"
+    );
+    assert!(
+        !format!("{error:?}").contains(&address),
+        "the error's debug output names no address"
+    );
+}
+
+/// A request's debug output shows its range, but neither the receiver nor its lookup address, so
+/// that a failed assertion that prints a request names no address.
+#[test]
+fn a_request_is_debugged_without_its_receiver() {
+    let receiver = pq_receiver(0x11);
+    let address = lookup_address(receiver);
+
+    let debug = format!("{:?}", request());
+
+    assert!(
+        debug.contains(&TESTNET_NU8.to_string()),
+        "the range is shown"
+    );
+    assert!(
+        debug.contains(&(TESTNET_NU8 + 120).to_string()),
+        "the range is shown"
+    );
+    assert!(!debug.contains(&address), "the lookup address is not shown");
+    assert!(
+        !debug.contains(&format!("{receiver:?}")),
+        "the receiver is not shown"
     );
 }
 

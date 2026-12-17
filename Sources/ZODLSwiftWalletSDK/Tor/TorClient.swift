@@ -814,37 +814,25 @@ extension TorLwdConn {
     /// further than its first transaction that passes one of `limits`, which is kept, so that a reader that applies
     /// `limits` to what this returns meets that transaction and decides on it as it does on a stream. Each transaction is
     /// returned as the server sent it, with the height the server reports for it, in the order the server sent them.
-    /// - Throws: `serviceGetTaddressTxidsFailed` when the call fails or is refused: a limit the Rust layer cannot take, an
-    ///   address that is not the lookup address of a post-quantum receiver, or a server that fails the request. Its
-    ///   message names no address.
+    /// - Throws: `serviceGetTaddressTxidsFailed` when the call fails or is refused: an address that is not the lookup
+    ///   address of a post-quantum receiver, or a server that fails the request. Its message names no address.
     func getPostQuantumHistory(
         lookupAddress: String,
         startHeight: UInt32,
         endHeight: UInt32,
-        limits: PostQuantumHistoryLimits,
+        limits: TorPostQuantumHistoryLimits,
         networkType: NetworkType
     ) throws -> [RawTransaction] {
-        guard
-            let maxTransactions = Self.maxTransactionsArgument(limits.maxTransactions),
-            let byteBudget = UInt64(exactly: limits.byteBudget),
-            let maxTransactionBytes = UInt64(exactly: limits.maxTransactionBytes),
-            let minTransactionBytes = UInt64(exactly: limits.minTransactionBytes)
-        else {
-            throw ZcashError.serviceGetTaddressTxidsFailed(
-                LightWalletServiceError.generalError(message: "The post-quantum history was asked with a limit the Rust layer can't take.")
-            )
-        }
-
         let replyPtr = zcashlc_tor_lwd_conn_fetch_pq_history(
             conn,
             networkType.networkId,
             lookupAddress,
             startHeight,
             endHeight,
-            maxTransactions,
-            byteBudget,
-            maxTransactionBytes,
-            minTransactionBytes
+            limits.maxTransactions,
+            limits.byteBudget,
+            limits.maxTransactionBytes,
+            limits.minTransactionBytes
         )
 
         guard let replyPtr else {
@@ -868,20 +856,6 @@ extension TorLwdConn {
             transactions.append(transaction)
         }
         return transactions
-    }
-
-    /// The `max_transactions` argument of `zcashlc_tor_lwd_conn_fetch_pq_history` for the count limit
-    /// `maxTransactions`, or nil when the Rust layer can't take it.
-    private static func maxTransactionsArgument(_ maxTransactions: Int?) -> UInt32? {
-        let noCountLimit = UInt32(PQ_HISTORY_NO_COUNT_LIMIT)
-        guard let maxTransactions else {
-            return noCountLimit
-        }
-        // The value that stands for no count limit can't be a count limit.
-        guard let limit = UInt32(exactly: maxTransactions), limit != noCountLimit else {
-            return nil
-        }
-        return limit
     }
 }
 

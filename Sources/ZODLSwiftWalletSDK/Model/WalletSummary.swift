@@ -59,8 +59,9 @@ public struct AccountBalance: Equatable {
     /// librustzcash has registered the keys of the receivers that hold them, which it does when the wallet is
     /// prepared with its seed (`prepare(with:…)`) or creates the account, and creating its transactions takes
     /// the wallet's seed. `proposeSendMax` and shielding never spend them. The sync finds post-quantum coins only from a light wallet server that supports
-    /// post-quantum transparent addresses, and not through a server reached directly over Tor yet (through an OHTTP
-    /// gateway it does, the server then seeing each receiver's lookup address); coins it has not found are not in the value.
+    /// post-quantum transparent addresses, the server then seeing each receiver's lookup address. Through a server reached
+    /// directly over Tor it finds them through the history of their payments, as only its UTXO refresh asks nothing there.
+    /// Coins it has not found are not in the value.
     /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317 marginal
     /// fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither this balance nor `unshielded`. A Quantum Safe
     /// move counts here as `valuePendingSpendability` from the moment

@@ -415,14 +415,19 @@ extension LightWalletGRPCServiceOverTor {
             return try super.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
         }
 
-        // The range is checked before a connection is asked for: a range the SDK can't use says nothing about the
-        // connection, and failing on it must not drop a healthy one.
+        // The range and the limits are checked before a connection is asked for: a request the Rust layer can't take says
+        // nothing about the connection, and failing on it must not build a circuit or drop a healthy connection.
         guard
             let startHeight = UInt32(exactly: request.range.start.height),
             let endHeight = UInt32(exactly: request.range.end.height)
         else {
             throw ZcashError.serviceGetTaddressTxidsFailed(
                 LightWalletServiceError.generalError(message: "The post-quantum history was asked over a range the SDK can't use.")
+            )
+        }
+        guard let torLimits = TorPostQuantumHistoryLimits(limits) else {
+            throw ZcashError.serviceGetTaddressTxidsFailed(
+                LightWalletServiceError.generalError(message: "The post-quantum history was asked with a limit the Rust layer can't take.")
             )
         }
 
@@ -432,7 +437,7 @@ extension LightWalletGRPCServiceOverTor {
                 lookupAddress: request.address,
                 startHeight: startHeight,
                 endHeight: endHeight,
-                limits: limits,
+                limits: torLimits,
                 networkType: networkType
             )
         } catch {

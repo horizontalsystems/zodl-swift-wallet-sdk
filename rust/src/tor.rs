@@ -43,7 +43,7 @@ use zodl_ohttp_client::OhttpNetworks;
 use crate::ffi;
 use crate::ohttp_config::installed_networks;
 use crate::pq_history::tor_reply::{
-    AddressTransactions, HistoryRequest, ReportedHeight, ServerTransaction,
+    AddressTransactions, FetchError, HistoryRequest, ReportedHeight, ServerTransaction,
 };
 
 pub struct TorRuntime {
@@ -406,21 +406,18 @@ impl LwdConn {
 }
 
 impl AddressTransactions for LwdConn {
-    type Error = tonic::Status;
+    type Error = FetchError;
 
     fn read_address_transactions<P: consensus::Parameters>(
         &mut self,
         network: &P,
         request: &HistoryRequest,
         mut f: impl FnMut(ServerTransaction) -> ControlFlow<()>,
-    ) -> Result<(), tonic::Status> {
+    ) -> Result<(), FetchError> {
         let filter = request.to_filter(network);
-        self.runtime.clone().block_on(async {
-            let mut transactions = self
-                .conn
-                .get_taddress_transactions(filter)
-                .await?
-                .into_inner();
+        let conn = &mut self.conn;
+        let read = async move {
+            let mut transactions = conn.get_taddress_transactions(filter).await?.into_inner();
             while let Some(transaction) = transactions.message().await? {
                 let transaction = ServerTransaction::from_parts(
                     transaction.data,
@@ -432,8 +429,17 @@ impl AddressTransactions for LwdConn {
                     break;
                 }
             }
-            Ok(())
+            Ok::<(), tonic::Status>(())
+        };
+        // The reading runs where the connection's other calls run, so that a submission
+        // connection's executor polls its connection tasks and its deadline bounds the reading.
+        // The operation itself never fails, so that the server's failure keeps its code and
+        // `run_lwd` fails only for the connection's deadline.
+        run_lwd(&self.runtime, self.submission.as_ref(), async move {
+            Ok(read.await)
         })
+        .map_err(|_| FetchError::DeadlinePassed)?
+        .map_err(FetchError::from)
     }
 }
 

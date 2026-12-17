@@ -464,15 +464,16 @@ extension BlockEnhancerImpl {
     }
 
     /// Fetches the server's reply to `request` over `[blockRangeStart, blockRangeEnd)`, bounded by
-    /// `maxPostQuantumHistoryTransactions` (when more than one block is asked about), `maxTransactionBytes` and
-    /// `postQuantumHistoryByteBudget(blocks:)`. Throws `CancellationError` when its task is cancelled before the reply's end,
-    /// even when the stream ended without an error.
+    /// `postQuantumHistoryLimits(blocks:)`: `maxPostQuantumHistoryTransactions` (when more than one block is asked about),
+    /// `maxTransactionBytes` and `postQuantumHistoryByteBudget(blocks:)`. Throws `CancellationError` when its task is
+    /// cancelled before the reply's end, even when the stream ended without an error.
     private func fetchPostQuantumHistory(
         _ request: TransactionsInvolvingAddress,
         blockRangeEnd: UInt32
     ) async throws -> PostQuantumHistoryReply {
-        let blocks = blockRangeEnd - request.blockRangeStart
-        let byteBudget = Self.postQuantumHistoryByteBudget(blocks: blocks)
+        // The one value of the limits, which this loop applies and the service is given, so that a transport that reads the
+        // reply in one call cannot read further or stop sooner than this loop decides.
+        let limits = Self.postQuantumHistoryLimits(blocks: blockRangeEnd - request.blockRangeStart)
 
         var filter = TransparentAddressBlockFilter()
         filter.address = request.address
@@ -483,7 +484,7 @@ extension BlockEnhancerImpl {
         // stops at, so the loop decides on it as on a stream.
         let stream = try service.getPostQuantumHistory(
             filter,
-            limits: Self.postQuantumHistoryLimits(blocks: blocks),
+            limits: limits,
             networkType: networkType,
             mode: await sdkFlags.ifTor(.uniqueTor)
         )
@@ -493,17 +494,17 @@ extension BlockEnhancerImpl {
         var chargedBytes = 0
         for try await rawTransaction in stream {
             received += 1
-            if blocks > 1 && received > Self.maxPostQuantumHistoryTransactions {
+            if let maxTransactions = limits.maxTransactions, received > maxTransactions {
                 return .tooManyTransactions
             }
-            guard rawTransaction.data.count <= Self.maxTransactionBytes else {
+            guard rawTransaction.data.count <= limits.maxTransactionBytes else {
                 throw ZcashError.compactBlockProcessorPostQuantumHistoryTransactionTooLarge
             }
 
             // Every transaction the reply delivers is charged, whether it is kept or dropped below, and before it is copied, so
             // that neither what the reply keeps nor the work it costs passes the budget, whatever the transaction's length.
-            chargedBytes += max(rawTransaction.data.count, Self.minTransactionBytes)
-            guard chargedBytes <= byteBudget else {
+            chargedBytes += max(rawTransaction.data.count, limits.minTransactionBytes)
+            guard chargedBytes <= limits.byteBudget else {
                 throw ZcashError.compactBlockProcessorPostQuantumHistoryReplyTooLarge
             }
 

@@ -183,7 +183,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_free_pq_history_raw_transactions`. It returns null with the last error set, `Unclassified`, when
   `lookup_address` is not the lookup address of a post-quantum receiver on the network (a legacy transparent
   address included), `end_height` is below `start_height`, `min_transaction_bytes` is 0, `lwd_conn` is null,
-  or the server fails the request. The message names no address. Ask only a server whose
+  the server fails the request, or the deadline of a connection opened with
+  `zcashlc_tor_connect_to_lightwalletd_with_timeout` passes before the reply is read. The message names no
+  address. Ask only a server whose
   `LightdInfo.pqTransparentSupport` is true; `zcashlc_tor_lwd_conn_get_info` reports it.
 - The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
   action limit of ZIP 218, which no block can include. It is the kind of the last error when

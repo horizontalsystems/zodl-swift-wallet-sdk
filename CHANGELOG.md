@@ -121,8 +121,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a policy that allows zero-confirmation shielding.
     A post-quantum coin worth no more than the ZIP 317 marginal fee (1,000
     zatoshis, as post-quantum coins exist only from NU8) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
-    only from a light wallet server that supports post-quantum transparent addresses, and not through a
-    server reached directly over Tor yet; coins it has not found are not in the value. Shielding never spends it, and it is not
+    only from a light wallet server that supports post-quantum transparent addresses. Through one reached directly over
+    Tor it finds them through the history of their payments, as only its UTXO refresh asks nothing there. Coins it has
+    not found are not in the value. Shielding never spends it, and it is not
     part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
     moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
@@ -140,8 +141,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     is issued, every call returns that same address, whether or not it has been paid: the call never issues a
     second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
     on the blockchain. The sync finds payments to this address only from a light wallet server that supports
-    post-quantum transparent addresses, and not through a server reached directly over Tor yet; until then
-    they do not appear in balances or history. It throws
+    post-quantum transparent addresses. Through one reached directly over Tor it finds them through their history,
+    as only its UTXO refresh asks nothing there. Payments it has not found do not appear in balances or history. It
+    throws
     `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
     receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`, then try again;
     `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as

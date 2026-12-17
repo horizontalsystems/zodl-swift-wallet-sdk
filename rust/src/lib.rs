@@ -7360,8 +7360,8 @@ pub const PQ_HISTORY_NO_COUNT_LIMIT: u32 = 0;
 ///
 /// Returns null on error, with the last error set, which names no address: `lookup_address` is not
 /// the lookup address of a post-quantum receiver on the network, `end_height` is below
-/// `start_height`, `min_transaction_bytes` is zero, `lwd_conn` is null, or the server fails the
-/// request.
+/// `start_height`, `min_transaction_bytes` is zero, `lwd_conn` is null, the server fails the
+/// request, or the deadline of a connection that has one passes before the reply is read.
 ///
 /// # Safety
 ///
@@ -7422,8 +7422,7 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_fetch_pq_history(
         .map_err(tor_reply::FetchError::from)?;
         let lwd_conn = unsafe { lwd_conn.as_mut() }.ok_or(tor_reply::FetchError::NoConnection)?;
 
-        let reply = tor_reply::read_bounded(lwd_conn, &network, &request, limits)
-            .map_err(|status| tor_reply::FetchError::Server(status.code()))?;
+        let reply = tor_reply::read_bounded(lwd_conn, &network, &request, limits)?;
         Ok(ffi::PqHistoryRawTransactions::ptr_from_vec(reply))
     });
     unwrap_exc_or_null(res)
