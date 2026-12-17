@@ -5,10 +5,12 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use rusqlite::named_params;
 use secrecy::SecretVec;
 use uuid::Uuid;
 use zcash_client_backend::data_api::{
-    WalletCommitmentTrees as _, WalletRead as _, chain::CommitmentTreeRoot, wallet,
+    Balance as UpstreamBalance, WalletCommitmentTrees as _, WalletRead as _,
+    chain::CommitmentTreeRoot, wallet,
 };
 use zcash_client_sqlite::{AccountUuid, WalletDb, util::SystemClock};
 use zcash_primitives::{merkle_tree::HashSer as _, transaction::fees::zip317};
@@ -455,4 +457,149 @@ fn recovery_override_does_not_double_count_pq_coins() {
     let held = AccountBalance::recovery_only(account, net, false);
     assert_eq!(Reported::of(&held), Reported::NOTHING);
     assert_eq!(total(&held), net);
+}
+
+/// The `key_scope` of a post-quantum receiver's row in librustzcash's `addresses` table.
+const PQ_EXTERNAL_KEY_SCOPE: i64 = -2;
+/// A post-quantum coin that is mined but not yet spendable.
+const PENDING_VALUE: Zatoshis = Zatoshis::const_from_u64(81_000);
+/// A post-quantum coin that a lock holds.
+const LOCKED_VALUE: Zatoshis = Zatoshis::const_from_u64(92_000);
+
+/// Where a coin is mined to have `confirmations` confirmations at the chain tip.
+fn mined_with(confirmations: u32) -> u32 {
+    CHAIN_TIP + 1 - confirmations
+}
+
+/// Moves the coin of `value` to a transaction of its own, mined at `height`.
+///
+/// The fixture stores every coin in one transaction, so the coins share a mined height.
+fn mine_coin_at(path: &str, value: Zatoshis, height: u32) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let params = named_params![":height": height, ":value": value.into_u64()];
+    conn.execute(
+        "INSERT INTO transactions (
+             txid, created, mined_height, tx_index, expiry_height, raw, fee, target_height,
+             min_observed_height, trust_status, zip318_kind)
+         SELECT randomblob(32), created, :height, tx_index, expiry_height, raw, fee,
+             target_height, min(min_observed_height, :height), trust_status, zip318_kind
+         FROM transactions
+         WHERE id_tx = (
+             SELECT transaction_id FROM transparent_received_outputs WHERE value_zat = :value)",
+        params,
+    )
+    .unwrap();
+    let moved = conn
+        .execute(
+            "UPDATE transparent_received_outputs SET transaction_id = last_insert_rowid()
+             WHERE value_zat = :value",
+            named_params![":value": value.into_u64()],
+        )
+        .unwrap();
+    assert_eq!(moved, 1, "exactly the one coin moved");
+}
+
+/// Asserts that the Quantum Safe balance the FFI reports for `wallet`'s account under the default policy is
+/// the account's `AccountBalance::pq_balance()` from librustzcash: its spendable, pending change,
+/// pending spendability and locked values. Returns that balance.
+fn assert_reported_matches_upstream(wallet: &Wallet) -> UpstreamBalance {
+    let network = parse_network(NETWORK_ID_TESTNET).unwrap();
+    let db = WalletDb::for_path(wallet.path(), network, SystemClock, system_rng()).unwrap();
+    let upstream = db
+        .get_wallet_summary(wallet::ConfirmationsPolicy::default())
+        .unwrap()
+        .unwrap();
+    let expected = *upstream.account_balances()[&wallet.account].pq_balance();
+    let reported = wallet.reported_under(wallet.account, ConfirmationsPolicy::default());
+    assert_eq!(
+        reported.quantum_safe,
+        [
+            zat_i64(expected.spendable_value()),
+            zat_i64(expected.change_pending_confirmation()),
+            zat_i64(expected.value_pending_spendability()),
+            zat_i64(expected.locked_value()),
+        ]
+    );
+    expected
+}
+
+#[test]
+fn the_reported_quantum_safe_balance_is_librustzcashs_pq_balance() {
+    let a = Wallet::new();
+    a.store_pq_coin_mined_at(a.account, PQ_VALUE, 0, mined_with(10));
+    a.store_pq_coin_mined_at(a.account, PENDING_VALUE, 1, mined_with(10));
+    a.store_pq_coin_mined_at(a.account, DUST_PQ_VALUE, 2, mined_with(10));
+    a.store_pq_coin_mined_at(a.account, LOCKED_VALUE, 3, mined_with(10));
+    mine_coin_at(a.path(), PENDING_VALUE, mined_with(1));
+    let locked = rusqlite::Connection::open(a.path())
+        .unwrap()
+        .execute(
+            "UPDATE transparent_received_outputs SET lock_expiry_height = :height
+             WHERE value_zat = :value",
+            named_params![":height": CHAIN_TIP + 1000, ":value": LOCKED_VALUE.into_u64()],
+        )
+        .unwrap();
+    assert_eq!(locked, 1, "exactly the locked coin is locked");
+
+    let balance = assert_reported_matches_upstream(&a);
+    assert_eq!(balance.spendable_value(), PQ_VALUE);
+    assert_eq!(balance.value_pending_spendability(), PENDING_VALUE);
+    assert_eq!(balance.locked_value(), LOCKED_VALUE);
+
+    // A coin whose receiver's public key the wallet does not hold waits for that key, not for
+    // confirmations.
+    let b = Wallet::new();
+    b.store_pq_coin_mined_at(b.account, PQ_VALUE, 0, mined_with(10));
+    rusqlite::Connection::open(b.path())
+        .unwrap()
+        .execute(
+            "UPDATE addresses SET pq_public_key = NULL, pq_key_mode = NULL
+             WHERE key_scope = :key_scope",
+            named_params![":key_scope": PQ_EXTERNAL_KEY_SCOPE],
+        )
+        .unwrap();
+
+    let balance = assert_reported_matches_upstream(&b);
+    assert_eq!(balance.spendable_value(), Zatoshis::ZERO);
+    assert_eq!(balance.value_pending_spendability(), PQ_VALUE);
+}
+
+#[test]
+fn a_quantum_safe_coin_is_pending_until_its_tenth_confirmation_despite_zero_conf_shielding() {
+    let default = ConfirmationsPolicy::default();
+    assert!(
+        default.allow_zero_conf_shielding,
+        "the policy allows zero-confirmation shielding"
+    );
+    let young = Wallet::new();
+    young.store_pq_coin_mined_at(young.account, PQ_VALUE, 0, mined_with(1));
+    let nine = Wallet::new();
+    nine.store_pq_coin_mined_at(nine.account, PQ_VALUE, 0, mined_with(9));
+    let ripe = Wallet::new();
+    ripe.store_pq_coin_mined_at(ripe.account, PQ_VALUE, 0, mined_with(10));
+
+    let young = young.reported_under(young.account, default);
+    let nine = nine.reported_under(nine.account, ConfirmationsPolicy::default());
+    let ripe = ripe.reported_under(ripe.account, ConfirmationsPolicy::default());
+
+    assert_eq!(young.quantum_safe, [0, 0, zat_i64(PQ_VALUE), 0]);
+    assert_eq!(nine.quantum_safe, [0, 0, zat_i64(PQ_VALUE), 0]);
+    assert_eq!(ripe, Reported::spendable_pq(PQ_VALUE));
+}
+
+#[test]
+fn other_balances_keep_the_callers_policy() {
+    let wallet = Wallet::new();
+    wallet.store_legacy_utxo_mined_at(wallet.account, LEGACY_VALUE, mined_with(1));
+
+    let reported = wallet.reported_under(wallet.account, ConfirmationsPolicy::default());
+
+    assert_eq!(
+        reported,
+        Reported {
+            unshielded: zat_i64(LEGACY_VALUE),
+            quantum_safe: [0; 4],
+        },
+        "zero-conf shielding still counts the one-confirmation legacy coin"
+    );
 }

@@ -98,7 +98,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     that wants to leave such sources out applies its own threshold, using
     `quantumSafeMoveFee(accountUUID:sources:)` and `Zip317.quantumSafeCoinSpendFee(networkType:targetHeight:)`.
   - `AccountBalance.quantumSafeBalance` (a `PoolBalance`, SPI group `QuantumSafe`) is the account's
-    post-quantum transparent balance, read right after the other balances under the payment rule (a write that lands between the two reads shows up in the next summary): the value of the
+    post-quantum transparent balance, read from the same summary as the other balances: the value of the
     post-quantum coins the wallet holds for the account, split into spendable and pending values the
     way a payment selects coins. A coin whose receiver key the wallet holds is in `spendableValue` from
     its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs

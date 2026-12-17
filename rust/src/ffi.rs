@@ -15,11 +15,7 @@ use zcash_client_sqlite::AccountUuid;
 use zcash_protocol::{consensus::Parameters, value::ZatBalance};
 use zip32::DiversifierIndex;
 
-use crate::{
-    free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec,
-    wallet_summary::{PqBalanceMissing, SummaryWithPq},
-    zcashlc_string_free,
-};
+use crate::{free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec, zcashlc_string_free};
 
 pub(crate) mod sys;
 
@@ -555,8 +551,12 @@ pub struct AccountBalance {
     ironwood_balance: Balance,
 
     /// The value of the account's unspent post-quantum transparent coins, which `unshielded`
-    /// leaves out, counted the way a payment selects them: a coin is spendable from the
-    /// confirmation policy's untrusted confirmations and pending before that.
+    /// leaves out, as librustzcash's `AccountBalance::pq_balance` reports it.
+    ///
+    /// A coin is spendable when a payment may spend it under the confirmation policy's per-coin
+    /// confirmations: the policy's zero-confirmation shielding allowance does not make a coin
+    /// spendable here. A change coin without those confirmations is pending change, and any other
+    /// coin that is not spendable yet is pending spendability.
     quantum_safe_balance: Balance,
 
     /// The value of all unspent legacy transparent outputs belonging to the account,
@@ -571,21 +571,13 @@ pub struct AccountBalance {
 
 impl AccountBalance {
     /// The FFI view of `balance`.
-    ///
-    /// `pq_balance` is the account's post-quantum balance as a payment can spend it, which is not
-    /// the one in `balance` (see [`crate::wallet_summary`]).
-    pub(crate) fn new(
-        account_uuid: &AccountUuid,
-        balance: &data_api::AccountBalance,
-        pq_balance: &data_api::Balance,
-    ) -> Self {
+    pub(crate) fn new(account_uuid: &AccountUuid, balance: &data_api::AccountBalance) -> Self {
         Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),
             sapling_balance: Balance::new(balance.sapling_balance()),
             orchard_balance: Balance::new(balance.orchard_balance()),
             ironwood_balance: Balance::new(balance.ironwood_balance()),
-            // UPSTREAM(lrz): pq_balance follows the zero-conf shielding flag while payments need the untrusted confirmations (librustzcash #3717, closed upstream and to be replaced), so the Quantum Safe part is read under the payment policy
-            quantum_safe_balance: Balance::new(pq_balance),
+            quantum_safe_balance: Balance::new(balance.pq_balance()),
             unshielded: ZatBalance::from(balance.unshielded_balance().total()).into(),
         }
     }
@@ -699,20 +691,13 @@ pub struct WalletSummary {
 
 impl WalletSummary {
     /// The FFI view of `summary`.
-    pub(crate) fn some(summary_with_pq: SummaryWithPq<AccountUuid>) -> anyhow::Result<*mut Self> {
-        let summary = summary_with_pq.summary();
+    pub(crate) fn some(summary: data_api::WalletSummary<AccountUuid>) -> anyhow::Result<*mut Self> {
         let (account_balances, account_balances_len) = {
             let account_balances = summary
                 .account_balances()
                 .iter()
-                .map(|(uuid, balance)| {
-                    Ok(AccountBalance::new(
-                        uuid,
-                        balance,
-                        summary_with_pq.pq_balance(uuid)?,
-                    ))
-                })
-                .collect::<Result<Vec<AccountBalance>, PqBalanceMissing>>()?;
+                .map(|(uuid, balance)| AccountBalance::new(uuid, balance))
+                .collect::<Vec<AccountBalance>>();
 
             ptr_from_vec(account_balances)
         };

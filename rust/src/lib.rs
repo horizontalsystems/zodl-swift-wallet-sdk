@@ -40,8 +40,8 @@ use zcash_client_backend::{
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
         MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
-        TransparentBalances, TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite,
-        Zip32Derivation,
+        TransparentBalances, TransparentKeyOrigin, WalletCommitmentTrees, WalletRead,
+        WalletSummary, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         error::Error as WalletError,
@@ -161,7 +161,6 @@ mod test_support;
 #[cfg(test)]
 mod transparent_balance_tests;
 mod voting;
-mod wallet_summary;
 mod zip317;
 
 #[cfg(target_vendor = "apple")]
@@ -2609,7 +2608,8 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
-        match wallet_summary::read_wallet_summary(&db_data, confirmations_policy)
+        match db_data
+            .get_wallet_summary(confirmations_policy)
             .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?
         {
             Some(summary) => ffi::WalletSummary::some(summary),
@@ -10050,7 +10050,7 @@ struct SummaryCacheEntry {
     state: u8,
     /// [#1806] `None` = a walked "no balance data yet" result, cached like any other so a
     /// fresh / just-imported wallet does not re-walk synchronously on every poll tick.
-    summary: Option<wallet_summary::SummaryWithPq<AccountUuid>>,
+    summary: Option<WalletSummary<AccountUuid>>,
     /// [#1806] The `is_recovering` flag captured when THIS entry's walk STARTED. A `Some`
     /// walked while recovering predates the `is_recovering 1→0` flip, so it is a STALE pre-flip
     /// summary (see [`classify_upstream`] / C1): the post-restore hold must not release on it or
@@ -11661,97 +11661,94 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
 
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
         // stale (pre-flip) cached `Some` can be told from a fresh (post-flip) one below.
-        let (resolved, walked_while_recovering): (
-            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
-            bool,
-        ) = match cached {
-            None => {
-                // First call on this handle: walk synchronously and prime the cache with the
-                // walked Option in BOTH arms. [#1806] A None walk ("no balance data yet" on a
-                // fresh / just-imported wallet) is cached too, so later poll ticks serve that
-                // cached None instead of repeating this synchronous walk; the boundary/TTL
-                // refresh below then replaces it once the first scan commits real balances.
-                let path_bytes = db_path.as_os_str().as_bytes();
-                let db_data = unsafe {
-                    wallet_db(
-                        system_rng(),
-                        path_bytes.as_ptr(),
-                        path_bytes.len(),
-                        NetworkParams::Standard(network),
-                    )?
-                };
-                let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-                let walked = wallet_summary::read_wallet_summary(&db_data, policy)
-                    .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
-                let recovering_at = snap.is_recovering == 1;
-                *handle
-                    .summary_cache
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner()) = Some(SummaryCacheEntry {
-                    captured_at: std::time::Instant::now(),
-                    ranges_completed: snap.ranges_completed,
-                    state: snap.state,
-                    summary: walked.clone(),
-                    walked_while_recovering: recovering_at,
-                });
-                (walked, recovering_at)
-            }
-            Some(entry) => {
-                let boundary_crossed =
-                    snap.ranges_completed != entry.ranges_completed || snap.state != entry.state;
-                let idle_ttl_due =
-                    snap.state != 1 && entry.captured_at.elapsed() >= SUMMARY_IDLE_TTL;
-                if (boundary_crossed || idle_ttl_due)
-                    && !handle
-                        .summary_refresh_inflight
-                        .swap(true, std::sync::atomic::Ordering::SeqCst)
-                {
-                    let cache = std::sync::Arc::clone(&handle.summary_cache);
-                    let inflight = std::sync::Arc::clone(&handle.summary_refresh_inflight);
-                    let thread_db_path = db_path.clone();
-                    let thread_policy = confirmations_policy;
-                    let (ranges_at, state_at, recovering_at) =
-                        (snap.ranges_completed, snap.state, snap.is_recovering == 1);
-                    std::thread::spawn(move || {
-                        let walk = || -> anyhow::Result<
-                            Option<wallet_summary::SummaryWithPq<AccountUuid>>,
-                        > {
-                            let path_bytes = thread_db_path.as_os_str().as_bytes();
-                            let db_data = unsafe {
-                                wallet_db(
-                                    system_rng(),
-                                    path_bytes.as_ptr(),
-                                    path_bytes.len(),
-                                    NetworkParams::Standard(network),
-                                )?
-                            };
-                            let policy =
-                                wallet::ConfirmationsPolicy::try_from(thread_policy)?;
-                            let walked = wallet_summary::read_wallet_summary(&db_data, policy)
-                                .map_err(|e| anyhow!("summary refresh: {}", e))?;
-                            Ok(walked)
-                        };
-                        // [#1806] Store the whole walked Option: a refresh that walks to None
-                        // caches None (later ticks then serve that cached None). Only an Err
-                        // leaves the cache untouched — a contended refresh must not clobber a
-                        // good entry with nothing.
-                        if let Ok(walked) = walk() {
-                            *cache.lock().unwrap_or_else(|p| p.into_inner()) =
-                                Some(SummaryCacheEntry {
-                                    captured_at: std::time::Instant::now(),
-                                    ranges_completed: ranges_at,
-                                    state: state_at,
-                                    summary: walked,
-                                    walked_while_recovering: recovering_at,
-                                });
-                        }
-                        // Always clears — on the stored, walked-None, and Err paths alike.
-                        inflight.store(false, std::sync::atomic::Ordering::SeqCst);
+        let (resolved, walked_while_recovering): (Option<WalletSummary<AccountUuid>>, bool) =
+            match cached {
+                None => {
+                    // First call on this handle: walk synchronously and prime the cache with the
+                    // walked Option in BOTH arms. [#1806] A None walk ("no balance data yet" on a
+                    // fresh / just-imported wallet) is cached too, so later poll ticks serve that
+                    // cached None instead of repeating this synchronous walk; the boundary/TTL
+                    // refresh below then replaces it once the first scan commits real balances.
+                    let path_bytes = db_path.as_os_str().as_bytes();
+                    let db_data = unsafe {
+                        wallet_db(
+                            system_rng(),
+                            path_bytes.as_ptr(),
+                            path_bytes.len(),
+                            NetworkParams::Standard(network),
+                        )?
+                    };
+                    let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+                    let walked = db_data
+                        .get_wallet_summary(policy)
+                        .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
+                    let recovering_at = snap.is_recovering == 1;
+                    *handle
+                        .summary_cache
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner()) = Some(SummaryCacheEntry {
+                        captured_at: std::time::Instant::now(),
+                        ranges_completed: snap.ranges_completed,
+                        state: snap.state,
+                        summary: walked.clone(),
+                        walked_while_recovering: recovering_at,
                     });
+                    (walked, recovering_at)
                 }
-                (entry.summary, entry.walked_while_recovering)
-            }
-        };
+                Some(entry) => {
+                    let boundary_crossed = snap.ranges_completed != entry.ranges_completed
+                        || snap.state != entry.state;
+                    let idle_ttl_due =
+                        snap.state != 1 && entry.captured_at.elapsed() >= SUMMARY_IDLE_TTL;
+                    if (boundary_crossed || idle_ttl_due)
+                        && !handle
+                            .summary_refresh_inflight
+                            .swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        let cache = std::sync::Arc::clone(&handle.summary_cache);
+                        let inflight = std::sync::Arc::clone(&handle.summary_refresh_inflight);
+                        let thread_db_path = db_path.clone();
+                        let thread_policy = confirmations_policy;
+                        let (ranges_at, state_at, recovering_at) =
+                            (snap.ranges_completed, snap.state, snap.is_recovering == 1);
+                        std::thread::spawn(move || {
+                            let walk = || -> anyhow::Result<Option<WalletSummary<AccountUuid>>> {
+                                let path_bytes = thread_db_path.as_os_str().as_bytes();
+                                let db_data = unsafe {
+                                    wallet_db(
+                                        system_rng(),
+                                        path_bytes.as_ptr(),
+                                        path_bytes.len(),
+                                        NetworkParams::Standard(network),
+                                    )?
+                                };
+                                let policy = wallet::ConfirmationsPolicy::try_from(thread_policy)?;
+                                let walked = db_data
+                                    .get_wallet_summary(policy)
+                                    .map_err(|e| anyhow!("summary refresh: {}", e))?;
+                                Ok(walked)
+                            };
+                            // [#1806] Store the whole walked Option: a refresh that walks to None
+                            // caches None (later ticks then serve that cached None). Only an Err
+                            // leaves the cache untouched — a contended refresh must not clobber a
+                            // good entry with nothing.
+                            if let Ok(walked) = walk() {
+                                *cache.lock().unwrap_or_else(|p| p.into_inner()) =
+                                    Some(SummaryCacheEntry {
+                                        captured_at: std::time::Instant::now(),
+                                        ranges_completed: ranges_at,
+                                        state: state_at,
+                                        summary: walked,
+                                        walked_while_recovering: recovering_at,
+                                    });
+                            }
+                            // Always clears — on the stored, walked-None, and Err paths alike.
+                            inflight.store(false, std::sync::atomic::Ordering::SeqCst);
+                        });
+                    }
+                    (entry.summary, entry.walked_while_recovering)
+                }
+            };
 
         // [#1806 / C1] Classify the resolved summary by presence + the recovery state its walk ran
         // under, then serve via the extracted, unit-tested [`serve_wallet_summary`]. A `Some` whose
@@ -11764,8 +11761,8 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
             .as_ref()
             .map(|s| {
                 Ok::<_, SummaryHeightError>((
-                    ffi_summary_height(s.summary().chain_tip_height())?,
-                    ffi_summary_height(s.summary().fully_scanned_height())?,
+                    ffi_summary_height(s.chain_tip_height())?,
+                    ffi_summary_height(s.fully_scanned_height())?,
                 ))
             })
             .transpose()?;
