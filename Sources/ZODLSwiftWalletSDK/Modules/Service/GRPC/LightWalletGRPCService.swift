@@ -427,21 +427,43 @@ class LightWalletGRPCService: LightWalletService {
             throw ZcashError.grpcServiceCalledWithTorMode
         }
 
-        let stream = compactTxStreamer.getTaddressTransactions(
-            request,
-            callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+        // Dropping a response stream does not cancel its call, so the call is kept in a holder that cancels it when the
+        // stream is released, whether the reader stops early or reads to the end. Otherwise a busy reply keeps
+        // downloading until the server is done or the streaming deadline passes. The stream pulls one message at a time, so
+        // it adds no buffer of its own to the one grpc-swift keeps. A reader cancelled during a read gets
+        // `CancellationError`. One cancelled between two reads sees the stream end, as with any stream, which is why the
+        // enhancer checks for cancellation itself.
+        let holder = CancellingCall(
+            compactTxStreamer.makeGetTaddressTransactionsCall(
+                request,
+                callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+            )
         )
-        var iterator = stream.makeAsyncIterator()
+        var iterator = holder.call.responseStream.makeAsyncIterator()
 
         return AsyncThrowingStream() {
             do {
-                guard let rawTransaction = try await iterator.next() else { return nil }
+                guard let rawTransaction = try await iterator.next() else {
+                    holder.call.cancel()
+                    return nil
+                }
                 return rawTransaction
             } catch {
-                let serviceError = error.mapToServiceError()
-                throw ZcashError.serviceGetTaddressTxidsFailed(serviceError)
+                holder.call.cancel()
+                throw Self.taddressTransactionsStreamError(error, readerCancelled: Task.isCancelled)
             }
         }
+    }
+
+    /// The error a transparent-address history stream throws when its call fails. A reader whose task is cancelled gets
+    /// `CancellationError` whatever grpc-swift reported: it throws `CancellationError` to a read that is waiting, but
+    /// `GRPCStatus(code: .cancelled)` to a read that starts on an already cancelled task, and the caller needs to tell
+    /// both from a failed call. Any other failure is mapped to `serviceGetTaddressTxidsFailed`.
+    static func taddressTransactionsStreamError(_ error: Error, readerCancelled: Bool) -> Error {
+        if readerCancelled || error is CancellationError {
+            return CancellationError()
+        }
+        return ZcashError.serviceGetTaddressTxidsFailed(error.mapToServiceError())
     }
 
     func checkSingleUseTransparentAddresses(
@@ -550,5 +572,19 @@ class ConnectionStatusManager: ConnectivityStateDelegate {
 
     func connectivityStateDidChange(from oldState: ConnectivityState, to newState: ConnectivityState) {
         connectionStateChange?(oldState.toConnectionState(), newState.toConnectionState())
+    }
+}
+
+/// Keeps a `getTaddressTransactions` call and cancels it when the last reference goes, which is when the stream reading it
+/// is released.
+private final class CancellingCall: Sendable {
+    let call: GRPCAsyncServerStreamingCall<TransparentAddressBlockFilter, RawTransaction>
+
+    init(_ call: GRPCAsyncServerStreamingCall<TransparentAddressBlockFilter, RawTransaction>) {
+        self.call = call
+    }
+
+    deinit {
+        call.cancel()
     }
 }

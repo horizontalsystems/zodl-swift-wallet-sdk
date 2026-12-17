@@ -2106,8 +2106,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
         // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
         QuantumSafeGate.availability(
-            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID),
-            isMoveBuildable: QuantumSafeGate.isMoveBuildable
+            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
         )
     }
 
@@ -2132,19 +2131,19 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         }
         let balances = try await getAccountsBalances()
         // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
-        // only those the shielding confirmations policy allows. `spendable(in:transparent:)` caps this value at
-        // the balance, which the stale-tip mask zeroes, because this read is not masked.
-        let transparent = try await initializer.rustBackend.getVerifiedTransparentBalance(accountUUID: accountUUID)
+        // only those the transfer confirmations policy allows, the policy it selects every input under, so
+        // that is the policy this read applies. `spendable(in:transparent:)` caps this value at the balance,
+        // which the stale-tip mask zeroes, because this read is not masked.
+        let transparent = try await initializer.rustBackend.getTransferVerifiedTransparentBalance(accountUUID: accountUUID)
         return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
     }
 
-    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
     @_spi(QuantumSafe)
     public func quantumSafeMoveFee(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>
     ) async throws -> Zatoshi {
-        throw ZcashError.quantumSafeNotSupported
+        try await initializer.rustBackend.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
     }
 
     @_spi(QuantumSafe)
@@ -2152,22 +2151,25 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
     }
 
-    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func proposeQuantumSafeMove(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>
     ) async throws -> QuantumSafeMoveProposal {
-        throw ZcashError.quantumSafeNotSupported
+        let proposal = try await initializer.rustBackend.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        return QuantumSafeMoveProposal(proposal: Proposal(inner: proposal), sources: sources)
     }
 
-    // UPSTREAM(lrz): build and submit the move (COR-3362)
     @_spi(QuantumSafe)
     public func submitQuantumSafeMove(
         _ proposal: QuantumSafeMoveProposal,
         spendingKey: UnifiedSpendingKey
     ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
-        throw ZcashError.quantumSafeNotSupported
+        // A proposal built by hand carries nothing the wallet could create a transaction from.
+        guard let proposal = proposal.proposal else {
+            throw ZcashError.quantumSafeMoveProposalNotSubmittable
+        }
+        return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey)
     }
 
     public func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
@@ -2255,6 +2257,23 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             spendingKey: spendingKey,
             ovkPolicy: ovkPolicy,
             sizeBound: sizeBound
+        )
+        return submitTransactions(transactions)
+    }
+
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        let transactions = try await broadcaster.createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed
         )
         return submitTransactions(transactions)
     }

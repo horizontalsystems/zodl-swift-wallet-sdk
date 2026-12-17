@@ -32,6 +32,7 @@ fn main() {
         .with_language(cbindgen::Language::C)
         .rename_item("Account", "FfiAccount")
         .rename_item("QuantumSafeConditions", "FfiQuantumSafeConditions")
+        .rename_item("QuantumSafeMoveSources", "FfiQuantumSafeMoveSources")
         .rename_item("Uuid", "FfiUuid")
         .rename_item("Accounts", "FfiAccounts")
         .rename_item("BinaryKey", "FFIBinaryKey")
@@ -55,6 +56,7 @@ fn main() {
         .rename_item("TransactionStatus", "FfiTransactionStatus")
         .rename_item("TransactionDataRequest", "FfiTransactionDataRequest")
         .rename_item("TransactionDataRequests", "FfiTransactionDataRequests")
+        .rename_item("PqHistoryTransaction", "FfiPqHistoryTransaction")
         .rename_item("Address", "FfiAddress")
         .rename_item("AccountMetadataKey", "FfiAccountMetadataKey")
         .rename_item("SymmetricKeys", "FfiSymmetricKeys")
@@ -121,6 +123,10 @@ fn main() {
             "zcashlc_ohttp_doh_query_url",
             "zcashlc_ohttp_envelope_from_doh_json",
             "zcashlc_ohttp_free_bytes",
+            // What the SDK sync calls to answer post-quantum history requests.
+            "zcashlc_complete_pre_upgrade_pq_history",
+            "zcashlc_notify_address_checked",
+            "zcashlc_store_pq_history",
             // The wallet half of the transparent-address checks `LightWalletOHTTPService` runs.
             "zcashlc_single_use_taddr_to_check",
             "zcashlc_free_transparent_address_check",

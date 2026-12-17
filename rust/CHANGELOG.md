@@ -8,18 +8,47 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_transaction_data_requests` returns the history requests of the wallet's post-quantum receivers,
+  which it left out before. The `TransactionsInvolvingAddress` variant of `FfiTransactionDataRequest` gains a
+  `receiver_kind` field, a `TransparentReceiverKind` (`TransparentReceiverKind_Legacy` or
+  `TransparentReceiverKind_PostQuantum`), after `address`. This changes the layout: code that reads the
+  request must be rebuilt against the new header. `address` is the receiver's lookup address: a transparent
+  address, as before, for a legacy receiver, and for a post-quantum receiver a unified address whose only
+  receiver is that receiver. Ask only a server whose `LightdInfo.pqTransparentSupport` is true about a
+  post-quantum request, store its whole reply with `zcashlc_store_pq_history`, and then call
+  `zcashlc_notify_address_checked`; a caller that cannot do that skips the request.
+- `zcashlc_create_proposed_transactions` takes two trailing arguments after `size_bound`:
+  `seed: *const u8` and `seed_len: usize`, the seed the spending key's account was derived from, which
+  signs the proposal's post-quantum transparent inputs. Null means no seed. The seed is checked against
+  the account's seed fingerprint before anything is derived; it is used for the call only, never stored,
+  logged or put in an error message. A proposal that spends a post-quantum coin, created without a
+  seed, fails with the new `ErrorKind` value `37` (`QuantumSafeSeedRequired`) and stores nothing. With a
+  seed, the call fails with `QuantumSafeSeedMismatch` (26) for a seed that is not the account's,
+  `QuantumSafeAccountNotSeedDerived` (25) for an account not derived from a seed, and
+  `QuantumSafeDerivationRefused` (27) when librustzcash refuses the derivation, and `AccountNotFound` when no
+  account of the wallet matches the spending key. Existing callers must pass
+  a null `seed` and `0` to keep their behavior.
+- `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` spend the account's post-quantum
+  transparent coins once its shielded funds do not cover the payment and its fee. The shielded notes are
+  selected first and kept, and post-quantum coins cover the rest, so a proposal can spend both. Legacy
+  transparent funds are still never spent by a transfer, and coinbase post-quantum coins are not spent.
+  Creating such a proposal needs the account's seed (see `zcashlc_create_proposed_transactions`). No
+  other proposer spends post-quantum coins: not `zcashlc_propose_send_max_transfer`, not shielding, not
+  the migration.
 - `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
   between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
   reads the struct must be rebuilt against the new header, and code that builds it must add the
   field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
-  post-quantum coins there, all of their value as `value_pending_spendability`, and `unshielded`
-  counts legacy transparent outputs. A post-quantum coin worth no more than the ZIP 317 marginal fee
-  (5,000 zatoshis today) is not counted in `quantum_safe_balance`, and is counted in `unshielded`
-  when the coins it is grouped with together exceed that fee, until librustzcash reports
-  post-quantum balances itself. While `zcashlc_slipstream_wallet_summary` serves the restore
+  post-quantum coins there, and `unshielded` counts legacy transparent outputs. A post-quantum
+  coin whose receiver key the wallet holds is in `spendable_value` from its Nth confirmation, where N is
+  the policy's `untrusted` confirmations (10 under the default policy), which a payment needs before it
+  spends a transparent coin, also under a policy that allows zero-confirmation shielding; before
+  that, and for a coin without that key, it is pending spendability. A post-quantum coin worth no more than the
+  ZIP 317 marginal fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
   balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
   post-quantum coins.
-- `zcashlc_get_total_transparent_balance_for_account` counts legacy transparent outputs only, and
+- `zcashlc_get_total_transparent_balance_for_account` and
+  `zcashlc_get_verified_transparent_balance_for_account` count legacy transparent outputs only, and
   `zcashlc_propose_shielding` never selects a post-quantum receiver as a source.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
@@ -88,44 +117,105 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_complete_pre_upgrade_pq_history(db_data, db_data_len, network_id)` records the history of the
+  wallet's post-quantum receivers before NU8 as checked, with no server call: every post-quantum
+  `TransactionsInvolvingAddress` request that starts before NU8 is recorded through the chain tip while the
+  tip is before NU8, so the next request starts after the tip, and through the block before NU8 from NU8 on, so
+  the next request starts at NU8. It returns
+  `PQ_HISTORY_PRE_UPGRADE_COMPLETED` (0), `PQ_HISTORY_NU8_HEIGHT_UNKNOWN` (1) on a custom network registered
+  without an NU8 height, where it records nothing and the caller must skip every post-quantum request, or
+  `PQ_HISTORY_PRE_UPGRADE_FAILED` (-1) with the last error set.
+- `zcashlc_store_pq_history(db_data, db_data_len, network_id, tx_bytes, tx_bytes_len, txs, txs_len)` stores a
+  server's whole reply to a post-quantum request, each transaction as `zcashlc_decrypt_and_store_transaction`
+  stores one, ordered by mined height, unmined last, and within a block each transaction after those of the
+  reply whose outputs it spends. `tx_bytes` holds the encodings one after the other; `txs` holds an
+  `FfiPqHistoryTransaction` (`tx_len`, `mined_height`, zero or less for none) for each. Every transaction is
+  parsed before any is stored. It records nothing as checked. It returns false with the last error set, and
+  then has stored nothing of the reply: the new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a
+  transaction cannot be parsed or is longer than the largest block (2,000,000 bytes); `Unclassified` when the
+  lengths do not add up or storing a transaction fails.
+- The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
+  action limit of ZIP 218, which no block can include. It is the kind of the last error when
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, `zcashlc_create_proposed_transactions` or
+  `zcashlc_create_pczt_from_proposal` fails because of it. `zcashlc_propose_send_max_transfer` and
+  `zcashlc_propose_quantum_safe_move` do not check the limits, and their transaction is refused with it when it
+  is created. The shielding proposals still report it as unclassified. The message names the limit and carries
+  none of the transaction's counts.
+- `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
+  block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
+  `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`
+  returned, was checked through `as_of_height`, which must be `block_range_end - 1`. A post-quantum
+  history request may be passed back with a smaller `block_range_end`, covering the first part of the
+  listed range, with the same address, `block_range_start`, `request_at` and filters: `as_of_height` is
+  then its end - 1, and the next request for the receiver starts after it. It returns false with
+  the last error set, `Unclassified`, for any other height, an address that is not the request's lookup
+  address, or a wallet that cannot be written.
+- `zcashlc_quote_quantum_safe_move(db_data, db_data_len, network_id, account_uuid_bytes, sources,
+  confirmations_policy)` returns the fee, in zatoshis, of moving the account's funds to its
+  post-quantum receiver at external index 0, or `-1` with the last error set. It writes nothing.
+  `zcashlc_propose_quantum_safe_move` takes the same arguments and returns the proposal, encoded as
+  `zcashlc_propose_transfer` returns one (free it with `zcashlc_free_boxed_slice`), or null with the
+  last error set. `sources` is an `FfiQuantumSafeMoveSources`: for each of Sapling, Orchard and
+  Ironwood, a kind (`QUANTUM_SAFE_SOURCE_NONE` 0, `QUANTUM_SAFE_SOURCE_EXACT` 1 or
+  `QUANTUM_SAFE_SOURCE_MAX` 2) and a value in zatoshis that only an exact kind reads, and
+  `transparent`, which takes every legacy transparent output. A maximum source takes the notes that
+  are spendable now. Legacy transparent funds cannot be moved in an exact amount, and fail if any
+  would be left behind. The transaction is version 7, the fee is deducted from what the receiver is
+  paid, and change returns as one internal Ironwood note. The account's receivers must be set up first,
+  as `zcashlc_provision_pq_receivers` describes. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
+  `PqTransferNoIronwoodReceiver` (31), `PqTransferInsufficientSource` (33),
+  `PqTransferExactLegacyUnsupported` (34), `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is
+  not active at the next block), and with `ScanRequired` as `zcashlc_propose_transfer` does. Only the proposal
+  fails with `PqPaymentBelowDustThreshold` (32) and `InsufficientFunds`: the quote is returned even when the
+  move would pay only the fee or a dust payment. An unknown
+  source kind, or an exact value above the maximum amount of money, fails with no kind.
 - `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
   unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
   recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is
   ignored, as when a payment is proposed. It returns false for any other
   text, for an address of another network, and on any failure.
-- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the three
+- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the two
   conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
-  (`is_seed_account`, `is_upgrade_active`, `is_network_supported`), or null with the last error set when the
-  wallet has no such account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and
-  is never active for a wallet that has not scanned. On mainnet, NU8 activates at 3,685,000, so
-  `is_upgrade_active` is true from a chain tip of 3,684,999, while `is_network_supported` stays false.
-  Free the result with `zcashlc_free_quantum_safe_conditions`.
+  (`is_seed_account`, `is_upgrade_active`), or null with the last error set when the wallet has no such
+  account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and is never active
+  for a wallet that has not scanned. The network is not a condition: on mainnet, NU8 activates at
+  3,685,000, so both can hold from a chain tip of 3,684,999. Free the result with
+  `zcashlc_free_quantum_safe_conditions`.
+- `ErrorKind` value `37` (`QuantumSafeSeedRequired`) in the error report of
+  `zcashlc_create_proposed_transactions`: the proposal spends a post-quantum transparent coin and no seed
+  was given to sign it. Nothing is stored; call again with the account's seed.
 - `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
   the account reached its gap limit of single-use addresses. The call returns null as before; other
   failures keep their kind. An unknown kind value still reads as `Unclassified`.
-- `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)`
-  derives an account's post-quantum P2SH receivers from its seed, as ZIP 333 specifies, and stores in the
-  wallet those it lacks, in one write. A second call stores only what is missing, and nothing when nothing
-  is. It returns `true` on success, and `false` with the last error set otherwise; nothing is stored then.
-  The seed is checked against the account's seed fingerprint before anything is derived. It is never
-  logged and never appears in an error message. It never creates a wallet database. Its error report
-  carries kind `AccountNotFound` for an unknown account, and the new `ErrorKind` values
-  `25` (`QuantumSafeAccountNotSeedDerived`) for an account not derived from a seed,
-  `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including one of an invalid
-  length, and `27` (`QuantumSafeDerivationRefused`) when librustzcash refuses the derivation. Any other failure, such as a wallet that cannot be read or
-  receivers that cannot be stored, is `Unclassified` with a redacted message.
+- librustzcash sets up each seed-derived account's post-quantum P2SH receiver, as ZIP 333 specifies, on every
+  network: whenever `zcashlc_init_data_database` is given the seed, for every account the seed derives, and
+  when `zcashlc_create_account` creates an account. It stores the receiver the account requests, key index 0,
+  and registers its public key, so that the coins it receives can be spent, in one database transaction.
+  `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)` asks it
+  to do the same for an account of a wallet opened without the seed: it checks the seed against the account's
+  seed fingerprint, opens the wallet with the seed through the migrator `zcashlc_init_data_database` uses, and
+  then checks that the account holds its receiver at key index 0 with a registered key. A second call changes
+  nothing. It returns `true` on success, and `false` with the last error set otherwise; a failure while
+  librustzcash sets up the receivers stores none of them. The seed is never logged and never appears in an
+  error message. It never creates a wallet database. Its error report carries kind `AccountNotFound` for an
+  unknown account, and the new `ErrorKind` values `25` (`QuantumSafeAccountNotSeedDerived`) for an account
+  not derived from a seed, `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including
+  one of an invalid length, and `27` (`QuantumSafeDerivationRefused`) when the account still has no receiver
+  with a registered key after librustzcash's setup. Any other failure, such as a wallet that cannot be read or
+  a setup that librustzcash cannot complete, including a key it cannot derive, is `Unclassified` with a
+  redacted message.
 - `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
   account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
-  for the network. When the wallet has issued none for the account, the call issues one from the receivers
-  `zcashlc_provision_pq_receivers` stored. Once one is issued, every call returns that same address, whether
-  or not it has been paid: the call never issues a second one. It needs no seed. The wallet does not yet detect
-  payments to this address: they do not appear in balances or history and cannot be spent until a later SDK
-  version. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
+  for the network. When the wallet has issued none for the account, the call issues one from the account's
+  stored receivers. Once one is issued, every call returns that same address, whether
+  or not it has been paid: the call never issues a second one. It needs no seed. The wallet finds payments to
+  this address through the post-quantum history requests of `zcashlc_transaction_data_requests`, once the
+  caller answers them. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
   and then issues nothing. It never creates a wallet database. Its
   error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
   no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the
-  wallet has no stored receiver of the account left to issue, as before `zcashlc_provision_pq_receivers`
-  has run, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
+  wallet has no stored receiver of the account left to issue, as for an account whose receivers are not
+  set up yet, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
   already used, so the wallet has none left to issue, which can happen only before the account's address is
   issued. Any other failure, such as a wallet that cannot be read or written, is `Unclassified` with a
   redacted message.
@@ -1373,12 +1463,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash revision 46dd0a78 (`zcash_client_backend` 0.25.0,
+- `libzcashlc` builds against librustzcash revision 794d6269 (`zcash_client_backend` 0.25.0,
   `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
   `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
   `zcash_script` 0.7), with `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
   (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
   0.1.0-rc9.6) on the same librustzcash revision.
+  `zcashlc_migration_keystone_apply_batch_signatures` takes a new last argument, `network_id` (`u32`,
+  the wallet's network id like every other entry point's), and fails for a PCZT of another network's
+  coin type. Callers must rebuild against the new header and pass the network. It also fails for a
+  PCZT whose output carries a ZIP 374 `user_address` and a note commitment that does not match the
+  output's recipient, value and seed.
   Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
   schema upgrades the first time.
   - A Bech32-encoded string with invalid trailing padding is rejected by `zcashlc_get_address_metadata`,
@@ -1388,6 +1483,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
     `zcashlc_derive_address_from_ufvk`, `zcashlc_derive_address_from_uivk` and
     `zcashlc_derive_private_use_metadata_key`.
+  - A Revision 0 unified address whose items are only transparent ones and unknown ones is refused
+    (librustzcash `ParseError::OnlyTransparent`).
   - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
     carries typecode `0x04`, are accepted by `zcashlc_is_valid_unified_full_viewing_key`,
     `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,

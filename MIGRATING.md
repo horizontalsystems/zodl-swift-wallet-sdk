@@ -32,15 +32,15 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain fifteen cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-three cases, listed in the next section,
 and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have fifteen new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have thirty-three new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
-Public API throws three of them:
+Public API throws four of them:
 
 - `customNetworkActivationOrder` (`ZINIT0007`): `prepare` of `SDKSynchronizer` and
   `SlipstreamSynchronizer`, and each throwing method of `OrchardMigration` built for that network, throw
@@ -58,20 +58,30 @@ Public API throws three of them:
   payload. Tell the user to wait for earlier deposits to confirm, then try again: a paid address
   frees its place once its payment has 100 confirmations.
 
-Only `@_spi(QuantumSafe)` members throw the other twelve:
+- `rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`): `createProposedTransactions(proposal:spendingKey:)`
+  and the other seedless overloads throw it when the proposal spends Quantum Safe funds. It carries no payload.
+  Create the transactions with the `seed:` overload instead. See
+  [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
+
+The sync logs six of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
+`rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked` (`ZRUST0204`),
+`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
+`compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
+`compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`).
+
+Only `@_spi(QuantumSafe)` members throw the other twenty-three:
 
 - `rustQuantumSafeConditions` (`ZRUST0181`): `quantumSafeMovableFunds(accountUUID:)` and
   `quantumSafeConditions(accountUUID:)` throw it when the wallet cannot read the account's Quantum
   Safe conditions, for example for an account it does not know.
-- `quantumSafeNotSupported` (`ZQSAFE0001`): `quantumSafeMoveFee(accountUUID:sources:)`,
-  `proposeQuantumSafeMove(accountUUID:sources:)` and `submitQuantumSafeMove(_:spendingKey:)` throw it for
-  every account, because the librustzcash revision the SDK builds against cannot yet price or build the
-  move. The protocol defaults of `quantumSafeConditions(accountUUID:)`,
-  `provisionQuantumSafeReceivers(accountUUID:seed:)` and `quantumSafeAddress(accountUUID:)` throw it too,
-  although the SDK's synchronizers read the conditions, store the receivers and return the address.
+- `quantumSafeNotSupported` (`ZQSAFE0001`): the protocol defaults of `quantumSafeMoveFee(accountUUID:sources:)`,
+  `proposeQuantumSafeMove(accountUUID:sources:)`, `submitQuantumSafeMove(_:spendingKey:)`,
+  `quantumSafeConditions(accountUUID:)`, `provisionQuantumSafeReceivers(accountUUID:seed:)` and
+  `quantumSafeAddress(accountUUID:)` throw it, although the SDK's synchronizers price and build the move,
+  read the conditions, store the receivers and return the address.
   `quantumSafeMovableFunds(accountUUID:)` throws it only where no move can happen: for an account not
-  derived from the wallet's seed and on mainnet, which do not change, and before NU8 is active,
-  including before the wallet knows the chain tip, which passes.
+  derived from the wallet's seed, which does not change, and before NU8 is active, including before
+  the wallet knows the chain tip, which passes.
   Otherwise it returns the account's movable funds. `quantumSafeAvailability(accountUUID:)` throws
   neither case: it reports `.notSupported`.
 - `provisionQuantumSafeReceivers(accountUUID:seed:)` throws the next five, none of which carries the
@@ -82,15 +92,17 @@ Only `@_spi(QuantumSafe)` members throw the other twelve:
     seed (Ledger, Keystone, view-only), which has no post-quantum receivers to set up.
   - `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when the seed is not the one the
     account was derived from. Nothing is derived or stored: ask for the account's own seed and try again.
-  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses to derive the
-    account's post-quantum keys.
+  - `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when the account still has no receiver
+    with a registered key after librustzcash's setup.
   - `rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
-    read or the receivers cannot be stored.
+    read or librustzcash fails to set up the receivers. A call that fails while librustzcash sets them up
+    stores none of them.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
-  once it is issued, whether or not it has been paid. The wallet does not yet detect payments to this address:
-  they do not appear in balances or history and cannot be spent until a later SDK version. This holds on
-  mainnet too, where the address is now issued: gate its display on `quantumSafeAvailability(accountUUID:)`,
-  which stays `.notSupported` there. It throws the last five, none of which carries the address or the account:
+  once it is issued, whether or not it has been paid. The sync finds payments to this address only from a light
+  wallet server that supports post-quantum transparent addresses, and not through a server reached directly over
+  Tor yet; until then they do not appear in balances or history. The address is issued on
+  mainnet too, and `quantumSafeAvailability(accountUUID:)` reports `.available` there once NU8 is active:
+  gate its display on that. It throws the next five, none of which carries the address or the account:
   - `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know.
   - `rustQuantumSafeAddressScanRequired` (`ZRUST0188`) when the wallet does not know the chain tip yet, as
     before its first sync. Sync, then try again.
@@ -102,6 +114,29 @@ Only `@_spi(QuantumSafe)` members throw the other twelve:
     address is issued; once one is issued, every call returns that same address.
   - `rustQuantumSafeAddress` (`ZRUST0191`), with a redacted message, when the wallet cannot be read or
     written.
+
+- `proposeQuantumSafeMove(accountUUID:sources:)` throws the next ten, and `quantumSafeMoveFee(accountUUID:sources:)`
+  all but `rustQuantumSafeMovePaymentBelowDustThreshold` (the fee is quoted even when the move would pay only the
+  fee or a dust payment), none of which carries an amount, a source or the account:
+  - `rustQuantumSafeMoveNoReceiver` (`ZRUST0194`): call `provisionQuantumSafeReceivers(accountUUID:seed:)`
+    with the account's seed, then try again.
+  - `rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`): the move leaves change and the account has no
+    Ironwood receiver to return it to.
+  - `rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`): what arrives after the fee is below the
+    smallest amount a post-quantum output can carry. Choose more.
+  - `rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`): a shielded source cannot give the amount asked
+    for, or holds notes that are not spendable yet.
+  - `rustQuantumSafeMoveExactLegacyUnsupported` (`ZRUST0198`): transparent funds can only move in full.
+  - `rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`): the move would leave transparent funds behind
+    that are worth moving.
+  - `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`): NU8 is not active at the next block.
+  - `rustQuantumSafeMove` (`ZRUST0201`), with a redacted message, for any other failure.
+  - `quantumSafeMoveDuplicateSource` (`ZQSAFE0003`): the sources name one shielded pool twice. Give each
+    pool one source.
+  - `quantumSafeMoveInvalidAmount` (`ZQSAFE0004`): an exact amount is below zero.
+- `submitQuantumSafeMove(_:spendingKey:)` throws `quantumSafeMoveProposalNotSubmittable` (`ZQSAFE0002`)
+  for a `QuantumSafeMoveProposal` made with its public initializer. Propose the move again and submit
+  what `proposeQuantumSafeMove(accountUUID:sources:)` returns.
 
 The payload of `rustZip317Fee` describes the failure and never contains a key or a seed.
 Cases the rust layer reports itself keep their own codes: an insufficient balance is still
@@ -148,30 +183,127 @@ case .rustQuantumSafeAddressAccountNotFound, .rustQuantumSafeAddress:
     break
 ```
 
+## `QuantumSafeMoveProposal` equality covers the proposal
+
+`QuantumSafeMoveProposal`'s `==` compares four fields: the three amounts and the proposal the SDK built,
+which only `proposeQuantumSafeMove(accountUUID:sources:)` sets. A proposal made with the public initializer
+has none, so it is not equal to the proposal the SDK returned, even with the same amounts, and
+`submitQuantumSafeMove(_:spendingKey:)` throws `ZcashError.quantumSafeMoveProposalNotSubmittable` for it.
+
+Before:
+
+```swift
+let move = QuantumSafeMoveProposal(amountsBySource: amounts, networkFee: fee, amountReceived: received)
+try await synchronizer.submitQuantumSafeMove(move, spendingKey: key) // threw quantumSafeNotSupported
+```
+
+After:
+
+```swift
+let move = try await synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+let results = try await synchronizer.submitQuantumSafeMove(move, spendingKey: key)
+```
+
+## `QuantumSafeConditions` has no network condition, and Quantum Safe is offered on mainnet
+
+`QuantumSafeConditions` (SPI group `QuantumSafe`) has two conditions, `isSeedAccount` and `isUpgradeActive`.
+`isNetworkSupported` is gone, and so is the third argument of the public initializer:
+`init(isSeedAccount:isUpgradeActive:)`. `allHold` is `isSeedAccount && isUpgradeActive`. A call that passes
+`isNetworkSupported:`, or a read of the property, does not compile.
+
+Quantum Safe is offered on mainnet once NU8 activates there, at height 3,685,000:
+`quantumSafeAvailability(accountUUID:)` returns `.available` for a seed-derived account from a chain tip of
+3,684,999, and `quantumSafeMovableFunds(accountUUID:)` no longer throws `ZcashError.quantumSafeNotSupported`
+for the network. An app that must keep Quantum Safe hidden on mainnet gates it on the network itself.
+
+Before:
+
+```swift
+let conditions = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: true)
+let offered = conditions.isSeedAccount && conditions.isUpgradeActive && conditions.isNetworkSupported
+```
+
+After:
+
+```swift
+let conditions = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true)
+let offered = conditions.allHold
+```
+
+## Sends may spend Quantum Safe funds, and creating them takes the seed
+
+`proposeTransfer(accountUUID:recipient:amount:memo:)`, `proposefulfillingPaymentURI(_:accountUUID:)` and their
+`sizeBound:` variants now fall back to the account's Quantum Safe funds when its shielded funds do not cover the
+payment. `proposeSendMax` still never spends them. A proposal that spends Quantum Safe funds can only be turned
+into transactions with the wallet's seed, which signs those inputs. The seedless overloads of
+`createProposedTransactions` throw the new `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`)
+for such a proposal before anything is stored; a proposal that spends none is created as before.
+
+Two things change:
+
+- `Synchronizer` gains one requirement,
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`, with `seed: WalletSeed`, and the
+  two conveniences `createProposedTransactions(proposal:spendingKey:seed:)` (`.sender`, `.consensus`) and
+  `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` (`.consensus`).
+  `ClosureSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:completion:)`,
+  `CombineSynchronizer` gains `createProposedTransactions(proposal:spendingKey:sizeBound:seed:)`, each with a
+  convenience without `sizeBound:`. The requirements have no default, so a conformer or test double of
+  `Synchronizer`, `ClosureSynchronizer` or `CombineSynchronizer` stops compiling until it provides them.
+  `Broadcaster` gains the same overload as `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`
+  with a default that throws, so its conformers keep compiling.
+- An app that sends to a recipient, or fulfils a payment URI, passes the seed when it creates the transactions.
+
+Before:
+
+```swift
+let proposal = try await synchronizer.proposeTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: nil)
+let results = try await synchronizer.createProposedTransactions(proposal: proposal, spendingKey: key)
+```
+
+After:
+
+```swift
+let proposal = try await synchronizer.proposeTransfer(accountUUID: accountUUID, recipient: recipient, amount: amount, memo: nil)
+let results = try await synchronizer.createProposedTransactions(proposal: proposal, spendingKey: key, seed: seed)
+```
+
 ## `RustErrorKind` gained cases — `gapLimitReached` and the post-quantum receiver and address refusals
 
-`RustErrorKind`, the type of `RedactedRustError.kind`, has six new cases:
+`RustErrorKind`, the type of `RedactedRustError.kind`, has fifteen new cases:
 
 - `gapLimitReached` (24): the account has reached its gap limit of single-use transparent addresses.
   `getSingleUseTransparentAddress(accountUUID:)` throws
   `ZcashError.rustGetSingleUseTransparentAddressGapLimitReached` (`ZRUST0180`) for it.
 - `quantumSafeAccountNotSeedDerived` (25), `quantumSafeSeedMismatch` (26) and
   `quantumSafeDerivationRefused` (27): `provisionQuantumSafeReceivers(accountUUID:seed:)` refused the
-  account, the seed or the derivation. It throws `rustProvisionQuantumSafeReceiversNotSeedAccount`
+  account or the seed, or the account still had no receiver with a registered key after librustzcash's
+  setup. It throws `rustProvisionQuantumSafeReceiversNotSeedAccount`
   (`ZRUST0183`), `rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) and
   `rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) for them.
 - `quantumSafeReceiversNotProvisioned` (28) and `quantumSafeAddressWindowFull` (29):
   `quantumSafeAddress(accountUUID:)` found no stored post-quantum receiver of the account left to issue, or
   every one of its issue window already used. It throws `rustQuantumSafeAddressReceiversNotProvisioned`
   (`ZRUST0189`) and `rustQuantumSafeAddressWindowFull` (`ZRUST0190`) for them.
+- `pqTransferNoReceiver` (30), `pqTransferNoIronwoodReceiver` (31), `pqPaymentBelowDustThreshold` (32),
+  `pqTransferInsufficientSource` (33), `pqTransferExactLegacyUnsupported` (34), `shieldingIncomplete` (35)
+  and `incompatibleTxVersion` (36): `proposeQuantumSafeMove(accountUUID:sources:)` refused the move, and
+  `quantumSafeMoveFee(accountUUID:sources:)` too except for `pqPaymentBelowDustThreshold`. They throw `rustQuantumSafeMoveNoReceiver`
+  (`ZRUST0194`) to `rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`) for them, in that order.
+- `quantumSafeSeedRequired` (37): the transaction spends Quantum Safe funds and the call passed no seed. The
+  seedless `createProposedTransactions` overloads throw `rustCreateToAddressQuantumSafeSeedRequired`
+  (`ZRUST0202`) for it.
+- `pqHistoryTransactionInvalid` (38): a transaction of a light wallet server's reply to a post-quantum history
+  request cannot be parsed, or is longer than the largest block. The sync logs
+  `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`) for it and throws nothing.
 
 The SDK does not hand any of them out in a `RedactedRustError` today. An exhaustive `switch` over
 `RustErrorKind` stops compiling until the new cases are handled. Treat `gapLimitReached` as "wait for
 earlier deposits to confirm, then try again", `quantumSafeReceiversNotProvisioned` as "set up the account's
 post-quantum receivers first",
 `quantumSafeAddressWindowFull` as "no post-quantum address to show", `quantumSafeSeedMismatch` as "ask for
-the account's own seed and try again", and the other two as "this account cannot have post-quantum receivers
-here", not as a bad request.
+the account's own seed and try again", `quantumSafeAccountNotSeedDerived` and `quantumSafeDerivationRefused` as
+"this account cannot have post-quantum receivers here", not as a bad request, and `pqHistoryTransactionInvalid`
+as a fault of the server's reply, not of the app's request.
 
 ```swift
 // Before: exhaustive over the cases the last release had.
@@ -199,6 +331,43 @@ case .quantumSafeAccountNotSeedDerived, .quantumSafeDerivationRefused:
 // ... the rest of RustErrorKind's cases
 }
 ```
+
+## `ZcashError.rustProposalShieldedActionLimitExceeded` — a transaction over a ZIP 218 action limit
+
+A transaction that exceeds a shielded action limit of ZIP 218 cannot be included in any block. It used to
+reach the wallet as the call site's own case (`rustProposeTransfer`, `rustCreateToAddress`,
+`rustCreatePCZTFromProposal` and the like) with an unclassified, redacted message. It is now
+`ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and the redacted report of those failures
+now carries kind `shieldedActionLimitExceeded` (39).
+
+It is thrown when a transfer is proposed, when a proposal is turned into transactions or into a PCZT, and for
+a send-max or a Quantum Safe move whose transaction is created over the limits. A send-max proposal or a
+Quantum Safe move proposal over the limits is not refused when it is proposed, so `proposeSendMax`
+and `proposeQuantumSafeMove` still return it, and the failure comes when its transaction is created.
+The shielding proposals keep throwing their own case for it.
+
+Before:
+
+```swift
+do {
+    _ = try await synchronizer.proposeTransfer(accountUUID: account, recipient: recipient, amount: amount, memo: nil)
+} catch ZcashError.rustProposeTransfer {
+    // Could be anything, including a transaction over the limits.
+}
+```
+
+After:
+
+```swift
+do {
+    _ = try await synchronizer.proposeTransfer(accountUUID: account, recipient: recipient, amount: amount, memo: nil)
+} catch ZcashError.rustProposalShieldedActionLimitExceeded {
+    // Pay in several smaller transactions, or consolidate small notes first.
+}
+```
+
+An exhaustive `switch` over `ZcashError`, `ZcashErrorCode` or `RustErrorKind` stops compiling until the new case
+is handled.
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 

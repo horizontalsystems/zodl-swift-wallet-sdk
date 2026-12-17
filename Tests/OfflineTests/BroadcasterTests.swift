@@ -157,7 +157,7 @@ final class BroadcasterTests: ZcashTestCase {
             expiryHeight: 123_456
         )
         let rustBackend = ZcashRustBackendWeldingMock()
-        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = [rawID]
+        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [rawID]
         rustBackend.getTransactionTxIdReturnValue = transactionData
         let encoder = WalletTransactionEncoder(
             rustBackend: rustBackend,
@@ -185,7 +185,7 @@ final class BroadcasterTests: ZcashTestCase {
         let firstTxId = Data(repeating: 0xBC, count: 32)
         let missingTxId = Data(repeating: 0xBD, count: 32)
         let rustBackend = ZcashRustBackendWeldingMock()
-        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = [firstTxId, missingTxId]
+        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [firstTxId, missingTxId]
         rustBackend.getTransactionTxIdClosure = { txId in
             guard txId == firstTxId else { return nil }
             return TransactionData(txId: firstTxId, raw: Data([0x01]), expiryHeight: 123_456)
@@ -314,7 +314,7 @@ final class BroadcasterTests: ZcashTestCase {
     func testWalletTransactionEncoderPassesTheOvkPolicyToTheRustBackend() async throws {
         let rawID = Data(repeating: 0xA4, count: 32)
         let rustBackend = ZcashRustBackendWeldingMock()
-        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = [rawID]
+        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [rawID]
         rustBackend.getTransactionTxIdReturnValue = TransactionData(txId: rawID, raw: Data([0x01]), expiryHeight: 1)
         let encoder = makeWalletTransactionEncoder(rustBackend: rustBackend)
 
@@ -325,7 +325,7 @@ final class BroadcasterTests: ZcashTestCase {
                 ovkPolicy: policy,
                 sizeBound: .consensus
             )
-            XCTAssertEqual(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments?.ovkPolicy, policy)
+            XCTAssertEqual(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments?.ovkPolicy, policy)
         }
     }
 
@@ -384,7 +384,7 @@ final class BroadcasterTests: ZcashTestCase {
     func testWalletTransactionEncoderCreatesNonSaplingProposalsWithoutParameters() async throws {
         let rawID = Data(repeating: 0xA5, count: 32)
         let rustBackend = ZcashRustBackendWeldingMock()
-        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = [rawID]
+        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [rawID]
         rustBackend.getTransactionTxIdReturnValue = TransactionData(txId: rawID, raw: Data([0x01]), expiryHeight: 1)
         let missing = testTempDirectory.appendingPathComponent("missing", isDirectory: true)
         let encoder = makeWalletTransactionEncoder(
@@ -411,7 +411,7 @@ final class BroadcasterTests: ZcashTestCase {
             )
             XCTFail("A Sapling proposal needs the parameters")
         } catch ZcashError.walletTransEncoderCreateTransactionMissingSaplingParams {
-            XCTAssertEqual(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+            XCTAssertEqual(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
         }
     }
 
@@ -1903,6 +1903,202 @@ final class BroadcasterTests: ZcashTestCase {
         XCTAssertEqual(plan, StoredSubmitPlan.ready([gateway, publicServer], acceptedBy: "public.example.com:443"))
     }
 
+    // MARK: - Quantum Safe seed
+
+    func testWalletTransactionEncoderPassesTheSeedToTheBackend() async throws {
+        let rawID = Data(repeating: 0xA7, count: 32)
+        let rustBackend = ZcashRustBackendWeldingMock()
+        rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = [rawID]
+        rustBackend.getTransactionTxIdReturnValue = TransactionData(txId: rawID, raw: Data([0x01]), expiryHeight: 1)
+        let encoder = makeWalletTransactionEncoder(rustBackend: rustBackend)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x11, count: 32))
+
+        _ = try await encoder.createProposedTransactions(
+            proposal: Proposal(inner: Self.proposal(inputPool: .ironwood, paymentPool: .ironwood)),
+            spendingKey: TestsData(networkType: .testnet).spendingKey,
+            ovkPolicy: .sender,
+            sizeBound: .consensus,
+            seed: seed
+        )
+
+        XCTAssertTrue(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments?.seed === seed)
+
+        _ = try await encoder.createProposedTransactions(
+            proposal: Proposal(inner: Self.proposal(inputPool: .ironwood, paymentPool: .ironwood)),
+            spendingKey: TestsData(networkType: .testnet).spendingKey
+        )
+
+        XCTAssertNil(rustBackend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments?.seed, "the seedless call passes no seed")
+    }
+
+    func testSynchronizerSeedOverloadPassesTheSeedAndTheBoundToTheEncoder() async throws {
+        let rawID = Data(repeating: 0xA8, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x12, count: 32))
+        let bound = TransactionSizeBound(maxShieldedActions: 75)
+
+        let stream = try await synchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: TestsData(networkType: .testnet).spendingKey,
+            ovkPolicy: .discard,
+            sizeBound: bound,
+            seed: seed
+        )
+        for try await _ in stream {}
+
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+        XCTAssertEqual(transactionEncoder.receivedOvkPolicy, .discard)
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, bound)
+    }
+
+    func testSynchronizerSeedConveniencesUseTheSenderPolicyAndTheConsensusBound() async throws {
+        let rawID = Data(repeating: 0xA9, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x13, count: 32))
+        let key = TestsData(networkType: .testnet).spendingKey
+
+        let first = try await synchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: key,
+            seed: seed
+        )
+        for try await _ in first {}
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+        XCTAssertEqual(transactionEncoder.receivedOvkPolicy, .sender)
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, .consensus)
+
+        let second = try await synchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: key,
+            ovkPolicy: .discard,
+            seed: seed
+        )
+        for try await _ in second {}
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+        XCTAssertEqual(transactionEncoder.receivedOvkPolicy, .discard)
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, .consensus)
+    }
+
+    func testSeedlessSynchronizerCallsPassNoSeed() async throws {
+        let rawID = Data(repeating: 0xAA, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+
+        let stream = try await synchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: TestsData(networkType: .testnet).spendingKey
+        )
+        for try await _ in stream {}
+
+        XCTAssertNil(transactionEncoder.receivedSeed)
+    }
+
+    func testBroadcasterSeedOverloadPassesTheSeedToTheEncoder() async throws {
+        let rawID = Data(repeating: 0xAC, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x14, count: 32))
+
+        _ = try await synchronizer.broadcaster.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: TestsData(networkType: .testnet).spendingKey,
+            ovkPolicy: .sender,
+            sizeBound: .consensus,
+            seed: seed
+        )
+
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+    }
+
+    func testBroadcasterWithoutSeedSupportRefusesTheSeed() async throws {
+        let broadcaster = SenderOnlyBroadcaster()
+
+        do {
+            _ = try await broadcaster.createProposedTransactions(
+                proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+                spendingKey: TestsData(networkType: .testnet).spendingKey,
+                ovkPolicy: .sender,
+                sizeBound: .consensus,
+                seed: WalletSeed(bytes: [UInt8](repeating: 0x15, count: 32))
+            )
+            XCTFail("A conformer that cannot sign post-quantum inputs must refuse the seed")
+        } catch is SeedUnsupported {
+            XCTAssertEqual(broadcaster.createCallsCount, 0)
+        }
+    }
+
+    func testClosureSynchronizerPassesTheSeedAndTheBound() async throws {
+        let rawID = Data(repeating: 0xAD, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+        let closureSynchronizer = ClosureSDKSynchronizer(synchronizer: synchronizer)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x16, count: 32))
+        let bound = TransactionSizeBound(maxShieldedActions: 75)
+        let key = TestsData(networkType: .testnet).spendingKey
+
+        let withBound: AsyncThrowingStream<TransactionSubmitResult, Error> = try await withCheckedThrowingContinuation { continuation in
+            closureSynchronizer.createProposedTransactions(
+                proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+                spendingKey: key,
+                sizeBound: bound,
+                seed: seed
+            ) { continuation.resume(with: $0) }
+        }
+        for try await _ in withBound {}
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+        XCTAssertEqual(transactionEncoder.receivedOvkPolicy, .sender)
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, bound)
+
+        let plain: AsyncThrowingStream<TransactionSubmitResult, Error> = try await withCheckedThrowingContinuation { continuation in
+            closureSynchronizer.createProposedTransactions(
+                proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+                spendingKey: key,
+                seed: seed
+            ) { continuation.resume(with: $0) }
+        }
+        for try await _ in plain {}
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, .consensus)
+        XCTAssertEqual(transactionEncoder.receivedOvkPolicy, .sender)
+    }
+
+    func testCombineSynchronizerPassesTheSeedAndTheBound() async throws {
+        let rawID = Data(repeating: 0xAE, count: 32)
+        let transactionEncoder = StubTransactionEncoder(createdTransactions: [makeTransaction(raw: Data([0x01]), rawID: rawID)])
+        let synchronizer = try makeSynchronizer(transactionEncoder: transactionEncoder)
+        await synchronizer.updateStatus(.stopped)
+        let combineSynchronizer = CombineSDKSynchronizer(synchronizer: synchronizer)
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x17, count: 32))
+        let bound = TransactionSizeBound(maxShieldedActions: 75)
+        let key = TestsData(networkType: .testnet).spendingKey
+
+        for try await stream in combineSynchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: key,
+            sizeBound: bound,
+            seed: seed
+        ).values {
+            for try await _ in stream {}
+        }
+        XCTAssertTrue(transactionEncoder.receivedSeed === seed)
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, bound)
+
+        for try await stream in combineSynchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: key,
+            seed: seed
+        ).values {
+            for try await _ in stream {}
+        }
+        XCTAssertEqual(transactionEncoder.receivedSizeBound, .consensus)
+    }
+
     // MARK: - Helpers
 
     /// What the repository reports as neither mined nor expired. Call it after `makeSynchronizer`, which
@@ -2070,6 +2266,7 @@ private final class StubTransactionEncoder: TransactionEncoder {
     private(set) var receivedCreateArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey)?
     private(set) var receivedOvkPolicy: OvkPolicy?
     private(set) var receivedSizeBound: TransactionSizeBound?
+    private(set) var receivedSeed: WalletSeed?
     /// When set, `submit(transaction:)` records the transaction and then throws this error.
     var submitError: Error?
     private(set) var requiresSaplingParametersCallsCount = 0
@@ -2135,11 +2332,13 @@ private final class StubTransactionEncoder: TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [CreatedTransaction] {
         receivedCreateArguments = (proposal, spendingKey)
         receivedOvkPolicy = ovkPolicy
         receivedSizeBound = sizeBound
+        receivedSeed = seed
         if let onCreateProposedTransactions {
             await onCreateProposedTransactions()
         }

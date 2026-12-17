@@ -30,6 +30,7 @@ use zcash_client_backend::fees::ChangeError;
 use zcash_client_backend::proposal::ProposalError;
 use zcash_client_backend::zip321::{PaymentError, Zip321Error};
 use zcash_protocol::value::Zatoshis;
+use zcash_protocol::zip218::ShieldedLimit;
 
 /// The message of every [`ErrorKind::NoSupportedReceivers`] classification.
 const NO_SUPPORTED_RECEIVERS_MESSAGE: &str =
@@ -112,7 +113,12 @@ pub enum ErrorKind {
     /// The seed given for an account's post-quantum receivers is not the one the account was
     /// derived from. Nothing was derived.
     QuantumSafeSeedMismatch = 26,
-    /// librustzcash refuses to derive the account's post-quantum keys.
+    /// The account's post-quantum keys could not be set up or derived. From
+    /// `zcashlc_provision_pq_receivers`: after librustzcash set up the receivers of the accounts the
+    /// seed derives, the account still holds no receiver with a registered key at key index 0. From
+    /// `zcashlc_create_proposed_transactions`: librustzcash refused to derive the key that signs for
+    /// a post-quantum coin. It refuses only a seed outside the ZIP 32 length range, which the seed
+    /// check refuses first as kind 26, so this kind is not expected on that path in practice.
     QuantumSafeDerivationRefused = 27,
     /// The wallet has no post-quantum receiver of the account left to issue an address from: the
     /// account's post-quantum receivers must be set up from its seed first.
@@ -120,6 +126,36 @@ pub enum ErrorKind {
     /// Every post-quantum receiver of the account's issue window is already used, so the wallet
     /// has none left to issue as the account's post-quantum address.
     QuantumSafeAddressWindowFull = 29,
+    /// The account's post-quantum receiver at external index 0, which the move to Quantum Safe pays,
+    /// is not stored in the wallet: set up the account's post-quantum receivers from its seed
+    /// first.
+    PqTransferNoReceiver = 30,
+    /// The move to Quantum Safe leaves change, which returns as an Ironwood note, but the account
+    /// has no Ironwood receiver to return it to.
+    PqTransferNoIronwoodReceiver = 31,
+    /// What the move to Quantum Safe would pay the account's post-quantum receiver, after the fee,
+    /// is below the smallest amount a post-quantum output may carry.
+    PqPaymentBelowDustThreshold = 32,
+    /// A shielded source of the move to Quantum Safe cannot give the requested value, or, for a
+    /// source that takes everything, holds notes that are not spendable yet.
+    PqTransferInsufficientSource = 33,
+    /// The move to Quantum Safe asked for an exact value from the legacy transparent source, which
+    /// can give only everything.
+    PqTransferExactLegacyUnsupported = 34,
+    /// The move to Quantum Safe would leave legacy transparent funds behind that are worth moving.
+    ShieldingIncomplete = 35,
+    /// NU8 is not active at the next block, and the move to Quantum Safe needs a version 7
+    /// transaction.
+    IncompatibleTxVersion = 36,
+    /// The transaction spends a post-quantum transparent coin, and no seed was given to sign it.
+    QuantumSafeSeedRequired = 37,
+    /// A transaction of a server's reply to a post-quantum history request cannot be parsed, or is
+    /// longer than the largest block, so the reply is malformed. Nothing of it was stored.
+    PqHistoryTransactionInvalid = 38,
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include
+    /// it. Paying in several smaller transactions, or consolidating small notes first, spends
+    /// fewer notes in each.
+    ShieldedActionLimitExceeded = 39,
 }
 
 /// The two amounts describing an [`ErrorKind::InsufficientFunds`] condition.
@@ -232,12 +268,79 @@ impl ClassifiedError {
                 ErrorKind::InvalidAmount,
                 "the amount is below the smallest a post-quantum output may carry",
             ),
+            // The message names the limit and nothing of the transaction: the counts describe the
+            // user's own notes and stay out of the report.
+            ProposalError::ShieldedActionLimitExceeded(exceeded) => Self::new(
+                context,
+                ErrorKind::ShieldedActionLimitExceeded,
+                match exceeded.limit() {
+                    ShieldedLimit::OrchardActions => {
+                        "the transaction exceeds the Orchard action limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::IronwoodActions => {
+                        "the transaction exceeds the Ironwood action limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::SaplingSpendsAndOutputs => {
+                        "the transaction exceeds the Sapling spend and output limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::SproutJoinSplits => {
+                        "the transaction exceeds the Sprout JoinSplit limit of ZIP 218; split the payment into several smaller transactions"
+                    }
+                    ShieldedLimit::GlobalShieldedBudget => {
+                        "the transaction exceeds the global shielded budget of ZIP 218; split the payment into several smaller transactions"
+                    }
+                },
+            ),
             _ => Self::new(
                 context,
                 ErrorKind::ProposalInvalid,
                 "the transaction proposal was rejected as invalid",
             ),
         }
+    }
+
+    /// Classifies a failure from quoting or proposing the move to Quantum Safe.
+    ///
+    /// The refusals the move adds to `zcash_client_backend`'s proposal errors each have an
+    /// [`ErrorKind`] of their own, and a shortfall is [`ErrorKind::InsufficientFunds`] with its
+    /// amounts. Anything else is classified as [`Self::classify_greedy_proposing`] classifies it.
+    /// No message carries an amount.
+    pub fn classify_quantum_safe_move<DbE, CtE, FeeE, ChE, NoteRef>(
+        context: &'static str,
+        e: &WalletError<DbE, CtE, GreedyInputSelectorError, FeeE, ChE, NoteRef>,
+    ) -> Self {
+        let (kind, message) = match e {
+            WalletError::Proposal(ProposalError::PqTransferNoReceiver) => (
+                ErrorKind::PqTransferNoReceiver,
+                "the account's post-quantum receiver is not set up; set it up from the account's seed first",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferNoIronwoodReceiver) => (
+                ErrorKind::PqTransferNoIronwoodReceiver,
+                "the move leaves change and the account has no Ironwood receiver to return it to",
+            ),
+            WalletError::Proposal(ProposalError::PqPaymentBelowDustThreshold { .. }) => (
+                ErrorKind::PqPaymentBelowDustThreshold,
+                "the amount to move, after the fee, is below the smallest a post-quantum output may carry",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferInsufficientSource { .. }) => (
+                ErrorKind::PqTransferInsufficientSource,
+                "a source of the move cannot give the requested value, or holds notes that are not spendable yet",
+            ),
+            WalletError::Proposal(ProposalError::PqTransferExactLegacyUnsupported) => (
+                ErrorKind::PqTransferExactLegacyUnsupported,
+                "legacy transparent funds can only be moved in full, not in an exact amount",
+            ),
+            WalletError::Proposal(ProposalError::ShieldingIncomplete { .. }) => (
+                ErrorKind::ShieldingIncomplete,
+                "the move would leave legacy transparent funds behind",
+            ),
+            WalletError::Proposal(ProposalError::IncompatibleTxVersion(_)) => (
+                ErrorKind::IncompatibleTxVersion,
+                "the move needs a network upgrade that is not active yet",
+            ),
+            other => return Self::classify_greedy_proposing(context, other),
+        };
+        Self::new(context, kind, message)
     }
 
     /// An [`ErrorKind::NoSupportedReceivers`] classification, however upstream reported it.
@@ -421,6 +524,12 @@ impl ClassifiedError {
                 ErrorKind::AnchorNotFound,
                 "the wallet has not scanned far enough to anchor this payment; retry once scanning catches up",
             ),
+            // Upstream checks the ZIP 218 limits again when it builds a transaction or a PCZT, and
+            // a send-max or a Quantum Safe move is checked only then, so the refusal is the same
+            // kind here as when proposing.
+            WalletError::Proposal(e @ ProposalError::ShieldedActionLimitExceeded(_)) => {
+                return Self::classify_proposal(context, e);
+            }
             WalletError::Proposal(_) => (
                 ErrorKind::ProposalInvalid,
                 "the transaction proposal was rejected as invalid",
@@ -493,6 +602,12 @@ impl ClassifiedError {
             WalletError::ExpiryHeightConflictsWithCanonicalCrossing { .. } => (
                 ErrorKind::ExpiryHeightInvalid,
                 "the requested expiry height conflicts with the canonical ZIP 318 crossing",
+            ),
+            // The proposal spends a post-quantum coin, and the call that creates it was given no
+            // seed. The wallet asks for the seed and creates the transaction again.
+            WalletError::PqSignerNotConfigured => (
+                ErrorKind::QuantumSafeSeedRequired,
+                "the transaction spends post-quantum funds, which only the wallet's seed can sign",
             ),
             // Variants behind upstream feature gates (`AddressNotRecognized`, the rest of `Pczt`,
             // which is `#[non_exhaustive]`) and any variant added by a future release land here.

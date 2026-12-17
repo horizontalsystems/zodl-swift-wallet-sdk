@@ -229,6 +229,8 @@ public enum ZcashErrorCode: String {
     case rustProposalTransparentMemo = "ZRUST0175"
     /// The recipient address has no receiver this wallet can pay.
     case rustProposalUnsupportedAddress = "ZRUST0176"
+    /// The transaction would exceed a shielded action limit of ZIP 218, so no block could include it.
+    case rustProposalShieldedActionLimitExceeded = "ZRUST0207"
     /// Error from rust layer when calling ZcashRustBackend.quantumSafeConditions
     case rustQuantumSafeConditions = "ZRUST0181"
     /// The wallet has no such account when calling ZcashRustBackend.provisionQuantumSafeReceivers.
@@ -237,7 +239,7 @@ public enum ZcashErrorCode: String {
     case rustProvisionQuantumSafeReceiversNotSeedAccount = "ZRUST0183"
     /// The seed is not the one the account was derived from.
     case rustProvisionQuantumSafeReceiversSeedMismatch = "ZRUST0184"
-    /// librustzcash refuses the post-quantum key derivation for the account.
+    /// The account's post-quantum receiver could not be set up from the seed.
     case rustProvisionQuantumSafeReceiversDerivationRefused = "ZRUST0185"
     /// Error from rust layer when calling ZcashRustBackend.provisionQuantumSafeReceivers
     case rustProvisionQuantumSafeReceivers = "ZRUST0186"
@@ -441,6 +443,32 @@ public enum ZcashErrorCode: String {
     case rustSlipstreamOhttpEnvelopeStateFailed = "ZRUST0192"
     /// Error from rust layer when calling OHTTPEndpoints.resetEnvelopeV2State
     case rustOhttpEnvelopeV2StateReset = "ZRUST0193"
+    /// The account's post-quantum receiver at external index 0, which a move to Quantum Safe pays, is not stored.
+    case rustQuantumSafeMoveNoReceiver = "ZRUST0194"
+    /// The move leaves change, which returns as an Ironwood note, and the account has no Ironwood receiver to return it to.
+    case rustQuantumSafeMoveNoIronwoodReceiver = "ZRUST0195"
+    /// What the move pays after its fee is below the smallest amount a post-quantum output may carry.
+    case rustQuantumSafeMovePaymentBelowDustThreshold = "ZRUST0196"
+    /// A shielded source of the move cannot give the requested value, or, for a source that takes everything, holds notes that are not spendable yet.
+    case rustQuantumSafeMoveInsufficientSource = "ZRUST0197"
+    /// The move asked for an exact amount of the account's legacy transparent funds, which can only move in full.
+    case rustQuantumSafeMoveExactLegacyUnsupported = "ZRUST0198"
+    /// The move would leave legacy transparent funds behind that are worth moving.
+    case rustQuantumSafeMoveShieldingIncomplete = "ZRUST0199"
+    /// NU8 is not active at the next block, and the move needs a version 7 transaction.
+    case rustQuantumSafeMoveIncompatibleTxVersion = "ZRUST0200"
+    /// Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove
+    case rustQuantumSafeMove = "ZRUST0201"
+    /// The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass.
+    case rustCreateToAddressQuantumSafeSeedRequired = "ZRUST0202"
+    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
+    case rustCompletePreUpgradePostQuantumHistory = "ZRUST0203"
+    /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
+    case rustNotifyAddressChecked = "ZRUST0204"
+    /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory
+    case rustStorePostQuantumHistory = "ZRUST0205"
+    /// A transaction in the server's reply to a post-quantum history request is malformed.
+    case rustPostQuantumHistoryTransactionInvalid = "ZRUST0206"
     /// SQLite query failed when fetching all accounts from the database.
     case accountDAOGetAll = "ZADAO0001"
     /// Fetched accounts from SQLite but can't decode them.
@@ -607,6 +635,10 @@ public enum ZcashErrorCode: String {
     case compactBlockProcessorServerMissingIronwoodSupport = "ZCBPEO0024"
     /// The connected server reported a block height that is too large for the SDK to use. Only a broken or malicious server does that.
     case compactBlockProcessorServerBlockHeightOutOfRange = "ZCBPEO0025"
+    /// The server's reply to a post-quantum history request holds more bytes of transactions than the blocks of its range can hold.
+    case compactBlockProcessorPostQuantumHistoryReplyTooLarge = "ZCBPEO0026"
+    /// The server's reply to a post-quantum history request holds a transaction that is too large.
+    case compactBlockProcessorPostQuantumHistoryTransactionTooLarge = "ZCBPEO0027"
     /// The synchronizer is unprepared.
     case synchronizerNotPrepared = "ZSYNCO0001"
     /// Memos can't be sent to transparent addresses.
@@ -669,8 +701,14 @@ public enum ZcashErrorCode: String {
     case txIdNot32Bytes = "ZMODEL0001"
     /// Attempt to init TxId with invalid hex encoding.
     case txIdInvalidHexEncoding = "ZMODEL0002"
-    /// Quantum Safe is not supported by this librustzcash revision.
+    /// Quantum Safe is not available for this account: the account is not derived from the wallet's seed, or NU8 is not active yet.
     case quantumSafeNotSupported = "ZQSAFE0001"
+    /// The Quantum Safe move proposal was not built by `proposeQuantumSafeMove`, so the SDK has no transaction to create from it.
+    case quantumSafeMoveProposalNotSubmittable = "ZQSAFE0002"
+    /// The sources of a Quantum Safe move name one shielded pool more than once. Give each pool at most one source.
+    case quantumSafeMoveDuplicateSource = "ZQSAFE0003"
+    /// A Quantum Safe move source asks for an amount below zero.
+    case quantumSafeMoveInvalidAmount = "ZQSAFE0004"
     /// The user declined on the Ledger device.
     case ledgerUserRejected = "ZLEDG0001"
     /// The Ledger device is not running the Zcash app.

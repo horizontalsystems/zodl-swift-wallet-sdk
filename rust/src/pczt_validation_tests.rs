@@ -239,6 +239,7 @@ fn applying_keystone_signatures_to_an_invalid_pczt_fails_cleanly() {
             lens.as_ptr(),
             response.as_ptr(),
             response.len(),
+            NETWORK_ID_TESTNET,
         )
     };
     assert!(signed.is_null());

@@ -435,7 +435,7 @@ fn an_immediate_sweep_pczt_has_a_stable_txid_from_creation() {
     );
 
     let usk = st.test_account().unwrap().usk().clone();
-    let mut signer = pczt::roles::signer::Signer::new(proved).unwrap();
+    let mut signer = pczt::roles::signer::Signer::new(proved, st.network().network_type()).unwrap();
     <zcash_client_backend::data_api::testing::orchard::OrchardPoolTester as zcash_client_backend::data_api::testing::pool::ShieldedPoolTester>::apply_signatures_to_pczt(&mut signer, &usk).unwrap();
     let extracted = st
         .extract_and_store_transaction_from_pczt(signer.finish())

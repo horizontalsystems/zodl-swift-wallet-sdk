@@ -24,16 +24,16 @@ use crate::{
 };
 
 /// A height above the fixture accounts' birthday.
-const CHAIN_TIP: u32 = 4_200_100;
+pub(crate) const CHAIN_TIP: u32 = 4_200_100;
 /// Where the fixture coins are mined: well below the tip, so every policy counts them.
 const MINED: u32 = CHAIN_TIP - 50;
 /// Where the one Sapling subtree the fixture wallets know ends, below the accounts' birthday.
 const SUBTREE_END: u32 = 4_000_000;
-const LEGACY_VALUE: Zatoshis = Zatoshis::const_from_u64(50_000);
-const PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(70_000);
+pub(crate) const LEGACY_VALUE: Zatoshis = Zatoshis::const_from_u64(50_000);
+pub(crate) const PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(70_000);
 /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the fixture's target height
 /// (5_000 on testnet below the fee reduction), which librustzcash treats as dust.
-const DUST_PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(3_000);
+pub(crate) const DUST_PQ_VALUE: Zatoshis = Zatoshis::const_from_u64(3_000);
 const SEED: [u8; 32] = [0xA5; 32];
 
 fn policy() -> ConfirmationsPolicy {
@@ -60,14 +60,14 @@ fn fields(balance: &Balance) -> [i64; 4] {
 /// What the summary reports for one account: `unshielded`, and the spendable, pending change,
 /// pending spendability and locked values of `quantum_safe_balance`.
 #[derive(Debug, PartialEq, Eq)]
-struct Reported {
-    unshielded: i64,
-    quantum_safe: [i64; 4],
+pub(crate) struct Reported {
+    pub(crate) unshielded: i64,
+    pub(crate) quantum_safe: [i64; 4],
 }
 
 impl Reported {
     /// Neither transparent nor post-quantum value.
-    const NOTHING: Self = Self {
+    pub(crate) const NOTHING: Self = Self {
         unshielded: 0,
         quantum_safe: [0; 4],
     };
@@ -79,11 +79,11 @@ impl Reported {
         }
     }
 
-    /// Only post-quantum value, all of it pending spendability.
-    fn pending_pq(value: Zatoshis) -> Self {
+    /// Only post-quantum value, all of it spendable: the fixture registers the coin's public key.
+    pub(crate) fn spendable_pq(value: Zatoshis) -> Self {
         Self {
             unshielded: 0,
-            quantum_safe: [0, 0, zat_i64(value), 0],
+            quantum_safe: [zat_i64(value), 0, 0, 0],
         }
     }
 }
@@ -122,14 +122,14 @@ fn reported(summary: *mut WalletSummary) -> HashMap<AccountUuid, Reported> {
 
 /// A testnet wallet with an account derived from [`SEED`], whose post-quantum receivers are
 /// provisioned and whose chain tip is known.
-struct Wallet {
+pub(crate) struct Wallet {
     _dir: tempfile::TempDir,
     path: String,
-    account: AccountUuid,
+    pub(crate) account: AccountUuid,
 }
 
 impl Wallet {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let seed = SecretVec::new(SEED.to_vec());
         let (dir, path, account) =
             test_support::temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
@@ -160,6 +160,11 @@ impl Wallet {
         }
     }
 
+    /// The path of the wallet database.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
     /// Adds a second account derived from [`SEED`], with its post-quantum receivers provisioned.
     fn add_account(&self) -> AccountUuid {
         let seed = SecretVec::new(SEED.to_vec());
@@ -168,13 +173,23 @@ impl Wallet {
         account
     }
 
-    fn store_legacy_utxo(&self, account: AccountUuid, value: Zatoshis) {
+    pub(crate) fn store_legacy_utxo(&self, account: AccountUuid, value: Zatoshis) {
+        self.store_legacy_utxo_mined_at(account, value, MINED);
+    }
+
+    /// Stores a legacy transparent coin mined at `height`.
+    pub(crate) fn store_legacy_utxo_mined_at(
+        &self,
+        account: AccountUuid,
+        value: Zatoshis,
+        height: u32,
+    ) {
         test_support::store_legacy_utxo(
             &self.path,
             NETWORK_ID_TESTNET,
             account,
             value,
-            BlockHeight::from_u32(MINED),
+            BlockHeight::from_u32(height),
         );
     }
 
@@ -185,15 +200,46 @@ impl Wallet {
     /// Stores a post-quantum coin at output `index` of the fixture transaction, beside the coins
     /// at its other outputs.
     fn store_pq_coin_at(&self, account: AccountUuid, value: Zatoshis, index: u32) {
+        self.store_pq_coin_mined_at(account, value, index, MINED);
+    }
+
+    /// Stores a post-quantum coin at output `index` of the fixture transaction, mined at `height`.
+    pub(crate) fn store_pq_coin_mined_at(
+        &self,
+        account: AccountUuid,
+        value: Zatoshis,
+        index: u32,
+        height: u32,
+    ) {
         test_support::store_pq_coin_at(
             &self.path,
             NETWORK_ID_TESTNET,
             account,
             &SEED,
             value,
-            BlockHeight::from_u32(MINED),
+            BlockHeight::from_u32(height),
             index,
         );
+    }
+
+    /// What `zcashlc_get_wallet_summary` reports for `account` under `policy`.
+    pub(crate) fn reported_under(
+        &self,
+        account: AccountUuid,
+        policy: ConfirmationsPolicy,
+    ) -> Reported {
+        // SAFETY: the path is valid for its length for the duration of the call.
+        let summary = unsafe {
+            zcashlc_get_wallet_summary(
+                self.path.as_ptr(),
+                self.path.len(),
+                NETWORK_ID_TESTNET,
+                policy,
+            )
+        };
+        reported(summary)
+            .remove(&account)
+            .expect("the account is in the summary")
     }
 
     /// The summary `zcashlc_get_wallet_summary` returns. The caller frees it.
@@ -230,6 +276,19 @@ impl Wallet {
 }
 
 #[test]
+fn pq_coin_is_reported_once_in_quantum_safe_balance_not_in_unshielded() {
+    let wallet = Wallet::new();
+    wallet.store_pq_coin(wallet.account, Zatoshis::const_from_u64(50_000));
+    wallet.store_legacy_utxo(wallet.account, Zatoshis::const_from_u64(30_000));
+
+    let reported = wallet.summary();
+
+    let account = &reported[&wallet.account];
+    assert_eq!(account.quantum_safe.iter().sum::<i64>(), 50_000);
+    assert_eq!(account.unshielded, 30_000);
+}
+
+#[test]
 fn summary_reports_pq_coins_in_quantum_safe_balance_not_unshielded() {
     let wallet = Wallet::new();
     wallet.store_legacy_utxo(wallet.account, LEGACY_VALUE);
@@ -242,13 +301,15 @@ fn summary_reports_pq_coins_in_quantum_safe_balance_not_unshielded() {
         account,
         &Reported {
             unshielded: zat_i64(LEGACY_VALUE),
-            quantum_safe: [0, 0, zat_i64(PQ_VALUE), 0],
+            quantum_safe: [zat_i64(PQ_VALUE), 0, 0, 0],
         }
     );
-    // Upstream counts the post-quantum coin in `unshielded`: the split moves it, and loses nothing.
-    let upstream = wallet.upstream_unshielded(wallet.account);
-    assert_eq!(upstream, 120_000);
-    assert_eq!(account.unshielded + account.quantum_safe[2], upstream);
+    // Upstream no longer counts the post-quantum coin in its unshielded balance, so the report
+    // carries that balance as is.
+    assert_eq!(
+        wallet.upstream_unshielded(wallet.account),
+        zat_i64(LEGACY_VALUE)
+    );
 }
 
 #[test]
@@ -276,18 +337,15 @@ fn pq_coins_count_only_for_their_account() {
 
     let reported = wallet.summary();
 
-    assert_eq!(reported[&wallet.account], Reported::pending_pq(PQ_VALUE));
+    assert_eq!(reported[&wallet.account], Reported::spendable_pq(PQ_VALUE));
     assert_eq!(reported[&other], Reported::NOTHING);
 }
 
-/// librustzcash reads the post-quantum total coin by coin and leaves out a coin worth no more than
-/// the ZIP 317 marginal fee, but compares that threshold with the sum of each group of coins (same
-/// account, lock expiry, coinbase flag and maturity) in its unshielded balance. A dust
-/// post-quantum coin whose group exceeds the threshold is therefore counted in `unshielded` and
-/// not in `quantum_safe_balance`, even when every coin of the group is dust. This pins that gap,
-/// which stays until librustzcash reports post-quantum balances itself.
+/// librustzcash leaves a post-quantum coin worth no more than the ZIP 317 marginal fee out of
+/// `pq_balance` and out of `unshielded_balance`, even when it is grouped with larger coins, so the
+/// dust coin is counted in neither field.
 #[test]
-fn a_dust_pq_coin_grouped_with_larger_ones_stays_in_unshielded() {
+fn a_dust_pq_coin_grouped_with_larger_ones_is_in_neither_field() {
     let network = parse_network(NETWORK_ID_TESTNET).expect("network");
     let target = BlockHeight::from_u32(CHAIN_TIP + 1);
     assert!(
@@ -300,17 +358,11 @@ fn a_dust_pq_coin_grouped_with_larger_ones_stays_in_unshielded() {
 
     let reported = wallet.summary();
 
-    assert_eq!(
-        reported[&wallet.account],
-        Reported {
-            unshielded: zat_i64(DUST_PQ_VALUE),
-            quantum_safe: [0, 0, zat_i64(PQ_VALUE), 0],
-        }
-    );
+    assert_eq!(reported[&wallet.account], Reported::spendable_pq(PQ_VALUE));
     assert_eq!(
         wallet.upstream_unshielded(wallet.account),
-        zat_i64(PQ_VALUE) + zat_i64(DUST_PQ_VALUE),
-        "librustzcash counts both coins in its unshielded balance"
+        0,
+        "librustzcash's unshielded balance holds legacy funds only"
     );
 }
 

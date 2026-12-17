@@ -4,44 +4,35 @@
 
 import Foundation
 
-/// The three conditions for Move to Quantum Safe to be available for an account, as the wallet reports them.
+/// The two conditions for Move to Quantum Safe to be available for an account, as the wallet reports them.
+///
+/// The network is not a condition: on mainnet, Quantum Safe is offered once NU8 activates there.
 @_spi(QuantumSafe)
 public struct QuantumSafeConditions: Equatable, Sendable {
     /// The account is derived from the wallet's seed, not imported from a viewing key.
     public let isSeedAccount: Bool
     /// NU8 is active at the block after the wallet's chain tip. Never, for a wallet that has not scanned.
     public let isUpgradeActive: Bool
-    /// The network is not mainnet.
-    public let isNetworkSupported: Bool
 
-    /// Creates conditions from their three values, for tests and app-side simulators. The SDK's own values
+    /// Creates conditions from their two values, for tests and app-side simulators. The SDK's own values
     /// come from the wallet through `quantumSafeConditions(accountUUID:)`.
-    public init(isSeedAccount: Bool, isUpgradeActive: Bool, isNetworkSupported: Bool) {
+    public init(isSeedAccount: Bool, isUpgradeActive: Bool) {
         self.isSeedAccount = isSeedAccount
         self.isUpgradeActive = isUpgradeActive
-        self.isNetworkSupported = isNetworkSupported
     }
 
-    /// Whether all three conditions hold.
+    /// Whether both conditions hold.
     public var allHold: Bool {
-        isSeedAccount && isUpgradeActive && isNetworkSupported
+        isSeedAccount && isUpgradeActive
     }
 }
 
-/// The one switch between the conditions and the availability the synchronizers report.
+/// The one place the conditions become the availability the synchronizers report.
 enum QuantumSafeGate {
-    // UPSTREAM(lrz): build and submit the move (COR-3362)
-    /// Whether librustzcash can build the move. Until it can, availability stays `.notSupported` however the
-    /// conditions stand.
-    static let isMoveBuildable = false
-
-    /// `.available` only when the move is buildable and every condition holds. A missing answer, such as an
-    /// unknown account or a failed read, is `.notSupported`.
-    static func availability(
-        conditions: QuantumSafeConditions?,
-        isMoveBuildable: Bool
-    ) -> QuantumSafeAvailability {
-        guard isMoveBuildable, let conditions, conditions.allHold else {
+    /// `.available` only when every condition holds. A missing answer, such as an unknown account or a failed
+    /// read, is `.notSupported`.
+    static func availability(conditions: QuantumSafeConditions?) -> QuantumSafeAvailability {
+        guard let conditions, conditions.allHold else {
             return .notSupported
         }
         return .available

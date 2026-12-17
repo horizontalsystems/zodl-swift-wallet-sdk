@@ -252,6 +252,13 @@ public protocol Synchronizer: AnyObject {
 
     /// Creates a proposal for transferring funds to the given recipient.
     ///
+    /// The proposal spends the account's shielded funds first. When they do not cover the payment, it spends the
+    /// account's Quantum Safe funds for the rest. Creating the transactions of a proposal that spends Quantum Safe
+    /// funds needs the wallet's seed: pass it to `createProposedTransactions(proposal:spendingKey:seed:)`. The seedless
+    /// overloads throw `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) for it. librustzcash registers
+    /// the keys of the account's receivers when the wallet is prepared with its seed (`prepare(with:…)`) or creates the
+    /// account; `provisionQuantumSafeReceivers` is for a wallet prepared without its seed, or to retry.
+    ///
     /// - Parameter accountUUID: the account from which to transfer funds.
     /// - Parameter recipient: the recipient's address.
     /// - Parameter amount: the amount to send in Zatoshi.
@@ -269,7 +276,8 @@ public protocol Synchronizer: AnyObject {
     /// Creates a proposal for transferring funds to the given recipient, held to `sizeBound`.
     ///
     /// `proposeTransfer(accountUUID:recipient:amount:memo:)` is this call with
-    /// ``TransactionSizeBound/consensus``. A proposal that exceeds `sizeBound` throws
+    /// ``TransactionSizeBound/consensus``. Like it, the proposal spends Quantum Safe funds after shielded funds, and
+    /// creating its transactions then needs the seed. A proposal that exceeds `sizeBound` throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), as one too large for a block does.
     /// A conformer that does not override this throws for any bound other than
     /// ``TransactionSizeBound/consensus`` rather than ignore it.
@@ -288,7 +296,8 @@ public protocol Synchronizer: AnyObject {
     /// the recipient actually receives is `proposal.totalSpendValue() - proposal.totalFeeRequired()`.
     ///
     /// The proposal draws on shielded funds only (Sapling, Orchard, Ironwood); transparent balance is never
-    /// selected and must be shielded first — see `proposeShielding`.
+    /// selected and must be shielded first — see `proposeShielding`. It still never spends Quantum Safe funds, so
+    /// creating its transactions never needs a seed.
     ///
     /// When the account has no spendable balance, or its balance cannot cover the fee, this method throws
     /// `ZcashError.rustProposalInsufficientFunds(available:required:)` (`ZRUST0154`), carrying both amounts;
@@ -334,25 +343,19 @@ public protocol Synchronizer: AnyObject {
 
     /// Reports whether the account can hold funds under the post-quantum protections.
     ///
-    /// `.available` needs three conditions to hold: the account is derived from the wallet's seed, NU8 is
-    /// active at the block after the chain tip, and the network is not mainnet. For an account the wallet
-    /// does not know, before the wallet has scanned, or when the wallet cannot be read, the answer is
-    /// `.notSupported`.
-    ///
-    /// Currently always `.notSupported` even when all three hold: the librustzcash revision this SDK builds
-    /// against cannot build the move yet.
+    /// `.available` needs two conditions to hold: the account is derived from the wallet's seed, and NU8 is
+    /// active at the block after the chain tip. On mainnet that is once NU8 activates at height 3,685,000. For an
+    /// account the wallet does not know, before the wallet has scanned, or when the wallet cannot be read, the
+    /// answer is `.notSupported`.
     ///
     /// - Parameter accountUUID: the account to ask about.
     @_spi(QuantumSafe)
     func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability
 
-    /// Returns the three conditions Move to Quantum Safe needs for an account, as the wallet reports them:
-    /// the account is derived from the wallet's seed, NU8 is active at the block after the chain tip, and
-    /// the network is not mainnet.
+    /// Returns the two conditions Move to Quantum Safe needs for an account, as the wallet reports them:
+    /// the account is derived from the wallet's seed, and NU8 is active at the block after the chain tip.
     ///
-    /// The conditions are real and do not depend on librustzcash being able to build the move.
-    /// `quantumSafeAvailability(accountUUID:)` can therefore lag them: it also needs librustzcash to build
-    /// the move, so it can stay `.notSupported` while every condition here holds.
+    /// `quantumSafeAvailability(accountUUID:)` is `.available` exactly when both conditions hold.
     ///
     /// Throws `ZcashError.rustQuantumSafeConditions` (`ZRUST0181`) for an account the wallet does not know
     /// and when the wallet cannot be read. Before the wallet has scanned, `isUpgradeActive` is `false`.
@@ -364,12 +367,13 @@ public protocol Synchronizer: AnyObject {
     /// Returns the account's post-quantum transparent address, where a Quantum Safe move delivers its funds.
     ///
     /// The address is a unified address whose only receiver is post-quantum transparent. When the wallet has issued
-    /// none for the account, this call issues one from the receivers `provisionQuantumSafeReceivers(accountUUID:seed:)`
-    /// stored and records it as issued. Once one is issued, every call returns that same address, whether or not it has
-    /// been paid: this call never issues a second one. It needs no seed, because it reads the receivers from the wallet
-    /// and cannot derive them. Like any transparent address, its balance and the payments to it are public on the
-    /// blockchain. The wallet does not yet detect payments to this address: they do not appear in balances or history
-    /// and cannot be spent until a later SDK version.
+    /// none for the account, this call issues one from the account's stored receivers, which librustzcash sets up (see
+    /// `provisionQuantumSafeReceivers(accountUUID:seed:)`), and records it as issued. Once one is issued, every call
+    /// returns that same address, whether or not it has been paid: this call never issues a second one. It needs no
+    /// seed, because it reads the receivers from the wallet and cannot derive them. Like any transparent address, its
+    /// balance and the payments to it are public on the blockchain. The sync finds payments to this address only from a
+    /// light wallet server that supports post-quantum transparent addresses, and not through a server reached directly over Tor yet (through an OHTTP gateway it does, the server then seeing each receiver's lookup address); until then they do
+    /// not appear in balances or history.
     ///
     /// Throws:
     /// - `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
@@ -393,7 +397,8 @@ public protocol Synchronizer: AnyObject {
     /// Returns the funds a Quantum Safe move can take, by source.
     ///
     /// A shielded pool is listed with its spendable value, and the transparent funds with the value that
-    /// shielding could spend now, under the confirmations
+    /// a move can spend now, under the transfer confirmations policy the move selects its inputs under, which can
+    /// be stricter than the confirmations
     /// `proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` requires. A source whose
     /// value is zero is left out, so an account with nothing to move gets no pools and `transparent == nil`.
     /// Value that is pending or locked, and transparent outputs without those confirmations, are not
@@ -402,9 +407,9 @@ public protocol Synchronizer: AnyObject {
     /// so the answer is as current as its balances: until the wallet has refreshed its chain tip after
     /// launch, the balances report nothing as spendable, and this call lists nothing either.
     ///
-    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: for an account
-    /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account) and on mainnet,
-    /// which do not change, and before NU8 is active at the block after the chain tip, which passes. The
+    /// Throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move is available: for an account
+    /// that is not derived from the wallet's seed (a Ledger, Keystone or view-only account), which does not
+    /// change, and before NU8 is active at the block after the chain tip, which passes. The
     /// wallet judges NU8 only once it knows the chain tip, so until then, for example before its first
     /// sync, every account gets this error too. A failure to read the wallet, such as an account it does
     /// not know, is thrown as it is rather than reported as not supported.
@@ -430,42 +435,50 @@ public protocol Synchronizer: AnyObject {
     /// so it can tell whether a source is worth moving, for example by comparing a pool's spendable value
     /// with the fee of `.shielded(pool, .max)`.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet price a move for chosen sources.
+    /// The fee is taken out of the moved amount, not added to it. This call throws the errors of
+    /// `proposeQuantumSafeMove(accountUUID:sources:)` for the same sources, except
+    /// `rustQuantumSafeMovePaymentBelowDustThreshold` and `rustProposalInsufficientFunds`, which only the proposal throws.
     ///
     /// - Parameter accountUUID: the account whose funds would move.
-    /// - Parameter sources: where the move would take funds from.
-    // UPSTREAM(lrz): price a move for chosen sources (COR-3362)
+    /// - Parameter sources: where the move would take funds from. A pool may appear once.
     @_spi(QuantumSafe)
     func quantumSafeMoveFee(
         accountUUID: AccountUUID,
         sources: Set<QuantumSafeMoveSource>
     ) async throws -> Zatoshi
 
-    /// Derives the account's post-quantum receivers from its seed, as ZIP 333 specifies, and stores in the wallet those it
-    /// does not have yet.
+    /// Sets up the account's post-quantum receiver from its seed, as ZIP 333 specifies, and registers its spending key with
+    /// the wallet, for a wallet prepared without the seed.
     ///
     /// Only the holder of the seed can derive these receivers: none can be derived from public data, so the wallet cannot
-    /// make them on its own. `quantumSafeAddress(accountUUID:)` reads them afterwards. Call this before the first
-    /// `quantumSafeAddress(accountUUID:)`, and again whenever that call throws
-    /// `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`). Calling it again is harmless: it stores
-    /// only the receivers the wallet does not have yet, and nothing when it has them all.
+    /// make them without it. librustzcash sets up an account's receiver itself, with its key registered, on every network:
+    /// whenever `prepare(with:walletBirthday:name:keySource:)` opens the wallet with the seed, for every account the seed
+    /// derives, and when `prepare` creates the account. A wallet prepared with its seed needs no call to this. An account of
+    /// a wallet an earlier SDK version created has no receiver until the wallet is prepared with the seed or this call runs,
+    /// so call it when `quantumSafeAddress(accountUUID:)` throws `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned`
+    /// (`ZRUST0189`): it asks librustzcash to set the receiver up with the seed. `quantumSafeAddress(accountUUID:)` reads
+    /// the receiver afterwards, and the registered key is what makes the post-quantum coins it receives spendable. Calling
+    /// it again is harmless: once the account holds its receiver, a call changes nothing.
     ///
-    /// The seed must be the one the account was derived from: it is checked against the account before anything is derived,
-    /// and nothing is stored when it does not match. It is used for the derivation only, and it is never logged or put in
-    /// an error.
+    /// The seed must be the one the account was derived from: it is checked against the account before librustzcash is
+    /// given it, and nothing is set up when it does not match. It is never logged or put in an error.
     ///
     /// Throws:
     /// - `ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound` (`ZRUST0182`) for an account the wallet does not know;
     /// - `ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount` (`ZRUST0183`) for an account not derived from a seed
     ///   (a Ledger, Keystone or view-only account);
     /// - `ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch` (`ZRUST0184`) when `seed` is not the account's seed;
-    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when librustzcash refuses the derivation;
+    /// - `ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused` (`ZRUST0185`) when the account still has no
+    ///   receiver with a registered key after librustzcash's setup;
     /// - `ZcashError.rustProvisionQuantumSafeReceivers` (`ZRUST0186`), with a redacted message, when the wallet cannot be
-    ///   read or the receivers cannot be stored.
+    ///   read or librustzcash fails to set up the receivers, including when it cannot derive a key.
+    ///
+    /// librustzcash sets up the receivers in one database transaction, so a call that fails while setting them up stores
+    /// none of them.
     ///
     /// - Parameter accountUUID: the account to set up.
-    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receivers and is not kept.
+    /// - Parameter seed: the seed the account was derived from. It is handed to librustzcash to derive the receiver and is
+    ///   not kept.
     @_spi(QuantumSafe)
     func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws
 
@@ -474,18 +487,29 @@ public protocol Synchronizer: AnyObject {
     /// The move is always a single transaction from the chosen pools to the account's post-quantum
     /// transparent address, never from its post-quantum transparent funds. The total moved is the sum of
     /// the chosen amounts: `.amount(_:)` asks for exactly that amount from its pool, `.max` for all of
-    /// the pool's spendable value, and `.transparent` for the account's transparent funds. The network
-    /// fee is paid out of that total, so `amountReceived` is the sum of `amountsBySource` less
-    /// `networkFee`.
+    /// the pool's spendable value, and `.transparent` for all of the account's transparent funds. The
+    /// network fee is paid out of the moved amount, so what arrives is less than what leaves, and
+    /// whatever the notes selected for an exact amount hold beyond it returns to the account as change in
+    /// an Ironwood note.
     ///
-    /// The user chooses the pools and the total, and librustzcash's coin selection does the rest: which
-    /// pool each zatoshi comes from, whether the transparent funds move in full, and where change goes.
-    /// `amountsBySource` therefore reports what was actually taken from each source, which can differ
-    /// from the amounts asked for. The moved amount, and the address's balance and later payments, are
-    /// public on the blockchain.
+    /// `amountsBySource` reports the value of the notes and coins the move spends from each source, under
+    /// the source it was asked for, change included: it can exceed an exact amount asked for. `amountReceived`
+    /// is the total spent less `networkFee` and the change. The moved amount, and the address's balance and
+    /// later payments, are public on the blockchain.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every account, because
-    /// librustzcash cannot yet build the move.
+    /// Throws `ZcashError.rustQuantumSafeMoveNoReceiver` (`ZRUST0194`) while the account's post-quantum receiver is
+    /// not set up (see `provisionQuantumSafeReceivers(accountUUID:seed:)`),
+    /// `ZcashError.rustQuantumSafeMoveNoIronwoodReceiver` (`ZRUST0195`) when change has no Ironwood receiver to return
+    /// to, `ZcashError.rustQuantumSafeMovePaymentBelowDustThreshold` (`ZRUST0196`) when what arrives would be below the
+    /// smallest a post-quantum output may carry, `ZcashError.rustQuantumSafeMoveInsufficientSource` (`ZRUST0197`) when a
+    /// shielded source cannot give the value asked for or holds notes that are not spendable yet,
+    /// `ZcashError.rustQuantumSafeMoveExactLegacyUnsupported` (`ZRUST0198`) for an exact transparent amount,
+    /// `ZcashError.rustQuantumSafeMoveShieldingIncomplete` (`ZRUST0199`) when the move would leave worthwhile transparent
+    /// funds behind, `ZcashError.rustQuantumSafeMoveIncompatibleTxVersion` (`ZRUST0200`) when NU8 is not active at the
+    /// next block, `ZcashError.rustProposalScanRequired` and `ZcashError.rustProposalInsufficientFunds` as any proposal
+    /// does, and `ZcashError.rustQuantumSafeMove` (`ZRUST0201`) with a redacted message for any other failure.
+    /// Two sources of one pool throw `ZcashError.quantumSafeMoveDuplicateSource` (`ZQSAFE0003`), and a negative
+    /// amount `ZcashError.quantumSafeMoveInvalidAmount` (`ZQSAFE0004`).
     ///
     /// - Parameter accountUUID: the account whose funds to move.
     /// - Parameter sources: where to take funds from, and how much of each.
@@ -501,8 +525,10 @@ public protocol Synchronizer: AnyObject {
     /// pending or failed move is handled like any other transaction: the transaction is created and
     /// stored in the wallet before this returns, and iterating the stream submits it to the network.
     ///
-    /// Currently throws `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) for every proposal, because
-    /// librustzcash cannot yet build the move.
+    /// Only a proposal returned by `proposeQuantumSafeMove(accountUUID:sources:)` can be submitted: one built
+    /// with `QuantumSafeMoveProposal`'s public initializer throws `ZcashError.quantumSafeMoveProposalNotSubmittable`
+    /// (`ZQSAFE0002`). Errors of creating the transaction are thrown as `createProposedTransactions(proposal:spendingKey:)`
+    /// throws them.
     ///
     /// - Parameter proposal: the proposal the user confirmed.
     /// - Parameter spendingKey: the spending key of the account the proposal moves funds of.
@@ -557,8 +583,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
-    // UPSTREAM(lrz): spend post-quantum transparent coins (COR-3360)
-    // Signing them will need post-quantum keys derived from the seed (ZIP 333), which a `UnifiedSpendingKey` does not carry.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey
@@ -585,6 +613,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// If `prepare()` hasn't already been called since creation of the synchronizer instance
     /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
@@ -600,6 +632,10 @@ public protocol Synchronizer: AnyObject {
     /// made under, so that a proposal held across a change of bound is checked again. A conformer
     /// that does not override this throws for any bound other than
     /// ``TransactionSizeBound/consensus`` rather than ignore it.
+    ///
+    /// This call passes no seed. A proposal that spends Quantum Safe funds throws
+    /// `ZcashError.rustCreateToAddressQuantumSafeSeedRequired` (`ZRUST0202`) before anything is stored; use
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)` for it.
     func createProposedTransactions(
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
@@ -607,7 +643,43 @@ public protocol Synchronizer: AnyObject {
         sizeBound: TransactionSizeBound
     ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>
 
+    /// Creates and submits the transactions in the given proposal, as
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)` does, signing the proposal's Quantum Safe
+    /// inputs with keys derived from `seed`.
+    ///
+    /// A proposal made by `proposeTransfer` or `proposefulfillingPaymentURI` spends Quantum Safe funds when the account's
+    /// shielded funds do not cover the payment, and only this overload, `createProposedTransactions(proposal:spendingKey:seed:)`
+    /// and `createProposedTransactions(proposal:spendingKey:ovkPolicy:seed:)` can create its transactions. The seed is
+    /// used for this call only and is never stored, logged or put in an error. A proposal that spends no Quantum Safe funds is
+    /// created as without a seed.
+    ///
+    /// The wallet must hold the keys that spend the account's Quantum Safe funds, which librustzcash registers when it sets
+    /// up the account's receiver: see `provisionQuantumSafeReceivers(accountUUID:seed:)`.
+    ///
+    /// - Parameter proposal: the proposal for which to create transactions.
+    /// - Parameter spendingKey: the `UnifiedSpendingKey` associated with the account for which the proposal was created.
+    /// - Parameter ovkPolicy: the outgoing viewing key policy for the created transactions.
+    /// - Parameter sizeBound: the bound the proposal is checked against. See
+    ///   `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:)`.
+    /// - Parameter seed: the seed the spending key's account was derived from. A seed that is not the account's throws
+    ///   `ZcashError.rustCreateToAddress` and stores nothing.
+    ///
+    /// If `prepare()` hasn't already been called since creation of the synchronizer instance
+    /// or since the last wipe then this method throws `SynchronizerErrors.notPrepared`.
+    ///
+    /// Unlike the overloads above, a conformer must implement this one: it has no default.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>
+
     /// Attempts to propose fulfilling a [ZIP-321](https://zips.z.cash/zip-0321) payment URI by spending from the ZIP 32 account with the given index.
+    ///
+    /// As `proposeTransfer(accountUUID:recipient:amount:memo:)` does, the proposal spends the account's Quantum Safe
+    /// funds after its shielded funds, and creating its transactions then needs the seed.
     ///  - Parameter uri: a valid ZIP-321 payment URI
     ///  - Parameter accountUUID: the account providing spend authority.
     ///
@@ -622,7 +694,8 @@ public protocol Synchronizer: AnyObject {
     /// `sizeBound`.
     ///
     /// `proposefulfillingPaymentURI(_:accountUUID:)` is this call with
-    /// ``TransactionSizeBound/consensus``. A proposal that exceeds `sizeBound` throws
+    /// ``TransactionSizeBound/consensus``. Like it, the proposal spends Quantum Safe funds after shielded funds. A
+    /// proposal that exceeds `sizeBound` throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`). A conformer that does not override
     /// this throws for any bound other than ``TransactionSizeBound/consensus`` rather than ignore it.
     func proposefulfillingPaymentURI(
@@ -2357,6 +2430,29 @@ public extension Synchronizer {
         return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy)
     }
 
+    /// Creates the transactions in the given proposal with ``OvkPolicy/sender`` and ``TransactionSizeBound/consensus``,
+    /// signing the proposal's Quantum Safe inputs with keys derived from `seed`. See
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: .sender, sizeBound: .consensus, seed: seed)
+    }
+
+    /// Creates the transactions in the given proposal with ``TransactionSizeBound/consensus``, signing the proposal's
+    /// Quantum Safe inputs with keys derived from `seed`. See
+    /// `createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: .consensus, seed: seed)
+    }
+
     func createPCZTFromProposal(
         accountUUID: AccountUUID,
         proposal: Proposal,
@@ -2872,6 +2968,16 @@ public extension ClosureSynchronizer {
         createProposedTransactions(proposal: proposal, spendingKey: spendingKey, completion: completion)
     }
 
+    /// Closure counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    ) {
+        createProposedTransactions(proposal: proposal, spendingKey: spendingKey, sizeBound: .consensus, seed: seed, completion: completion)
+    }
+
     func createPCZTFromProposal(
         accountUUID: AccountUUID,
         proposal: Proposal,
@@ -3077,6 +3183,15 @@ public extension CombineSynchronizer {
             return Fail(error: SizeBoundUnsupported(member: "CombineSynchronizer.createProposedTransactions(...sizeBound:)")).eraseToAnyPublisher()
         }
         return createProposedTransactions(proposal: proposal, spendingKey: spendingKey)
+    }
+
+    /// Combine counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:seed:)`.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        seed: WalletSeed
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> {
+        createProposedTransactions(proposal: proposal, spendingKey: spendingKey, sizeBound: .consensus, seed: seed)
     }
 
     func createPCZTFromProposal(

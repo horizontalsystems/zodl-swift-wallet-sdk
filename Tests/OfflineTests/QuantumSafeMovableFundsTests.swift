@@ -13,12 +13,11 @@ import libzcashlc
 final class QuantumSafeMovableFundsTests: ZcashTestCase {
     private let accountUUID = TestsData.mockedAccountUUID
 
-    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: true)
+    private let allHold = QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true)
 
     private let failingConditions = [
-        QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true, isNetworkSupported: true),
-        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false, isNetworkSupported: true),
-        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: true, isNetworkSupported: false)
+        QuantumSafeConditions(isSeedAccount: false, isUpgradeActive: true),
+        QuantumSafeConditions(isSeedAccount: true, isUpgradeActive: false)
     ]
 
     private func poolBalance(_ spendable: Int64, pending: Int64 = 0) -> PoolBalance {
@@ -96,7 +95,7 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
     }
 
     /// `AccountBalance.unshielded` counts transparent outputs at any confirmation depth, so the transparent
-    /// value is the one given, which the shielding confirmations policy lets the wallet spend.
+    /// value is the one given, which the transfer confirmations policy, the one a move spends under, lets the wallet spend.
     func testTheTransparentValueIsTheSpendableOneNotTheBalancesTotal() {
         XCTAssertEqual(
             QuantumSafeMovableFunds.spendable(in: balance, transparent: Zatoshi(verifiedTransparent)).transparent,
@@ -199,27 +198,27 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         }
     }
 
-    /// The transparent value is what the shielding confirmations policy lets the wallet spend, not
+    /// The transparent value is what the transfer confirmations policy lets the wallet spend, not
     /// `AccountBalance.unshielded`, which counts outputs at any confirmation depth.
     func testSDKSynchronizerReportsTheSpendableFundsWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance])
-        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
 
         XCTAssertEqual(funds, expectedFunds)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
-        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(backend.getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
     }
 
     func testSDKSynchronizerReportsNothingForAnAccountWithoutABalance() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([:])
-        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = 0
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = 0
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
@@ -231,7 +230,7 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance]).withSpendableMasked()
-        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
@@ -263,7 +262,7 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         let failure = ZcashError.rustGetVerifiedTransparentBalance(accountUUID, "database failure")
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
         backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance])
-        backend.getVerifiedTransparentBalanceAccountUUIDThrowableError = failure
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDThrowableError = failure
         let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
 
         await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
@@ -281,25 +280,25 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         }
     }
 
-    /// As on `SDKSynchronizer`, the transparent value is the one the shielding confirmations policy lets the
+    /// As on `SDKSynchronizer`, the transparent value is the one the transfer confirmations policy lets the
     /// wallet spend.
     func testSlipstreamSynchronizerReportsTheSpendableFundsWhenAllConditionsHold() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
-        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
 
         XCTAssertEqual(funds, expectedFunds)
         XCTAssertEqual(backend.quantumSafeConditionsAccountUUIDReceivedAccountUUID, accountUUID)
-        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(backend.getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID, accountUUID)
     }
 
     func testSlipstreamSynchronizerListsNothingWhileTheTipIsStale() async throws {
         let backend = ZcashRustBackendWeldingMock()
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
-        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
         let synchronizer = try await makeSlipstreamSynchronizer(backend: backend, tipFresh: 0)
 
         let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
@@ -311,7 +310,7 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         let backend = ZcashRustBackendWeldingMock()
         let failure = ZcashError.rustGetVerifiedTransparentBalance(accountUUID, "database failure")
         backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
-        backend.getVerifiedTransparentBalanceAccountUUIDThrowableError = failure
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDThrowableError = failure
         let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
 
         await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
@@ -324,6 +323,38 @@ final class QuantumSafeMovableFundsTests: ZcashTestCase {
         let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
 
         await assertThrows(failure) { _ = try await synchronizer.quantumSafeMovableFunds(accountUUID: self.accountUUID) }
+    }
+
+    // MARK: - One confirmations policy
+
+    /// A transparent coin that meets the shielding confirmations policy but not the transfer policy is not
+    /// movable: the move spends under the transfer policy, so listing it would offer an amount the move
+    /// cannot take. The shielding-policy read reports the coin, the transfer-policy read does not.
+    func testSDKSynchronizerDoesNotListACoinThatOnlyMeetsTheShieldingPolicy() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getWalletSummaryReturnValue = walletSummary([accountUUID: balance])
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = 0
+        let synchronizer = SDKSynchronizer(initializer: try makeInitializer(backend: backend))
+
+        let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+
+        XCTAssertNil(funds.transparent)
+        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDCallsCount, 0)
+    }
+
+    func testSlipstreamSynchronizerDoesNotListACoinThatOnlyMeetsTheShieldingPolicy() async throws {
+        let backend = ZcashRustBackendWeldingMock()
+        backend.quantumSafeConditionsAccountUUIDReturnValue = allHold
+        backend.getVerifiedTransparentBalanceAccountUUIDReturnValue = verifiedTransparent
+        backend.getTransferVerifiedTransparentBalanceAccountUUIDReturnValue = 0
+        let synchronizer = try await makeSlipstreamSynchronizer(backend: backend)
+
+        let funds = try await synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+
+        XCTAssertNil(funds.transparent)
+        XCTAssertEqual(backend.getVerifiedTransparentBalanceAccountUUIDCallsCount, 0)
     }
 
     // MARK: - Helpers

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::convert::TryInto;
 use std::ffi::CString;
 use std::os::raw::c_char;
@@ -7,17 +6,18 @@ use std::ptr;
 use anyhow::{Context, anyhow};
 use bytes::Bytes;
 use transparent::address::TransparentAddress;
-use zcash_client_backend::{address::UnifiedAddress, data_api, encoding::AddressCodec as _};
-use zcash_client_sqlite::AccountUuid;
-use zcash_protocol::{
-    consensus::Parameters,
-    value::{ZatBalance, Zatoshis},
+use zcash_client_backend::{
+    address::{TransparentReceiver, UnifiedAddress},
+    data_api,
+    encoding::AddressCodec as _,
 };
+use zcash_client_sqlite::AccountUuid;
+use zcash_protocol::{consensus::Parameters, value::ZatBalance};
 use zip32::DiversifierIndex;
 
 use crate::{
     free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec,
-    quantum_safe::{PqBalanceError, without_pq},
+    wallet_summary::{PqBalanceMissing, SummaryWithPq},
     zcashlc_string_free,
 };
 
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn zcashlc_free_account(ptr: *mut Account) {
     }
 }
 
-/// The conditions for Move to Quantum Safe to be available for an account: all three must hold.
+/// The conditions for Move to Quantum Safe to be available for an account: both must hold.
 #[repr(C)]
 pub struct QuantumSafeConditions {
     /// The account is derived from the wallet's seed, not imported from a viewing key.
@@ -144,17 +144,14 @@ pub struct QuantumSafeConditions {
     /// NU8 is active at the block after the wallet's chain tip. False for a wallet that has not
     /// scanned.
     pub(crate) is_upgrade_active: bool,
-    /// The network is not mainnet.
-    pub(crate) is_network_supported: bool,
 }
 
 impl From<crate::quantum_safe::QuantumSafeConditions> for QuantumSafeConditions {
     fn from(conditions: crate::quantum_safe::QuantumSafeConditions) -> Self {
-        use crate::quantum_safe::{AccountOrigin, NetworkSupport, UpgradeStatus};
+        use crate::quantum_safe::{AccountOrigin, UpgradeStatus};
         QuantumSafeConditions {
             is_seed_account: conditions.account_origin() == AccountOrigin::Seed,
             is_upgrade_active: conditions.upgrade() == UpgradeStatus::Active,
-            is_network_supported: conditions.network() == NetworkSupport::Supported,
         }
     }
 }
@@ -171,6 +168,41 @@ pub unsafe extern "C" fn zcashlc_free_quantum_safe_conditions(ptr: *mut QuantumS
     if !ptr.is_null() {
         drop(unsafe { Box::from_raw(ptr) });
     }
+}
+
+/// The kind of a shielded source pool that takes nothing from it in the move to Quantum Safe: the
+/// pool is left untouched, and its value field is ignored.
+pub const QUANTUM_SAFE_SOURCE_NONE: u32 = 0;
+
+/// The kind of a shielded source pool that gives exactly the value field, in zatoshis, before the
+/// fee is deducted. Any excess value of the notes selected for it returns as change.
+pub const QUANTUM_SAFE_SOURCE_EXACT: u32 = 1;
+
+/// The kind of a shielded source pool that gives every note that is spendable now, and ignores its
+/// value field.
+pub const QUANTUM_SAFE_SOURCE_MAX: u32 = 2;
+
+/// Where the move to Quantum Safe takes its funds from. Each shielded pool has a kind, one of
+/// [`QUANTUM_SAFE_SOURCE_NONE`], [`QUANTUM_SAFE_SOURCE_EXACT`] and [`QUANTUM_SAFE_SOURCE_MAX`], and
+/// a value that only [`QUANTUM_SAFE_SOURCE_EXACT`] reads. Any other kind, and an exact value above
+/// the maximum amount of money, is refused.
+#[repr(C)]
+pub struct QuantumSafeMoveSources {
+    /// The kind of the Sapling source.
+    pub(crate) sapling_kind: u32,
+    /// The value in zatoshis of an exact Sapling source.
+    pub(crate) sapling_value: u64,
+    /// The kind of the Orchard source.
+    pub(crate) orchard_kind: u32,
+    /// The value in zatoshis of an exact Orchard source.
+    pub(crate) orchard_value: u64,
+    /// The kind of the Ironwood source.
+    pub(crate) ironwood_kind: u32,
+    /// The value in zatoshis of an exact Ironwood source.
+    pub(crate) ironwood_value: u64,
+    /// Whether the move takes every legacy transparent output of the account as well. A legacy
+    /// transparent source is never partial: it fails if any output of it would be left behind.
+    pub(crate) transparent: bool,
 }
 
 /// What importing a unified full viewing key would do, given the account in the wallet that
@@ -504,16 +536,6 @@ impl Balance {
             locked_value: 0,
         }
     }
-
-    /// A pool balance whose whole `value` is pending spendability.
-    fn from_pending_spendability(value: Zatoshis) -> Self {
-        Self {
-            spendable_value: 0,
-            change_pending_confirmation: 0,
-            value_pending_spendability: ZatBalance::from(value).into(),
-            locked_value: 0,
-        }
-    }
 }
 
 /// Balance information for a single account.
@@ -533,18 +555,12 @@ pub struct AccountBalance {
     ironwood_balance: Balance,
 
     /// The value of the account's unspent post-quantum transparent coins, which `unshielded`
-    /// leaves out. The wallet cannot spend them yet, so all of it is `value_pending_spendability`.
-    /// A post-quantum coin worth no more than the ZIP 317 marginal fee at the target height (5,000
-    /// zatoshis today) is not counted here. It is counted in `unshielded` instead when the coins
-    /// it is grouped with (same account, lock expiry, coinbase flag and maturity) together exceed
-    /// that fee, until librustzcash reports post-quantum balances itself.
+    /// leaves out, counted the way a payment selects them: a coin is spendable from the
+    /// confirmation policy's untrusted confirmations and pending before that.
     quantum_safe_balance: Balance,
 
     /// The value of all unspent legacy transparent outputs belonging to the account,
-    /// irrespective of confirmation depth. Post-quantum coins are in `quantum_safe_balance`,
-    /// except that one worth no more than the ZIP 317 marginal fee can still be counted here
-    /// when the coins it is grouped with together exceed that fee, until librustzcash reports
-    /// post-quantum balances itself.
+    /// irrespective of confirmation depth. Post-quantum coins are in `quantum_safe_balance`.
     ///
     /// Unshielded balances are not subject to confirmation-depth constraints, because the
     /// only possible operation on a transparent balance is to shield it, it is possible
@@ -554,32 +570,24 @@ pub struct AccountBalance {
 }
 
 impl AccountBalance {
-    /// The FFI view of `balance`, with `pq`, the value of the account's post-quantum coins that
-    /// librustzcash counts in its unshielded balance, moved out of `unshielded` into
-    /// `quantum_safe_balance`.
+    /// The FFI view of `balance`.
     ///
-    /// Fails when `pq` exceeds the unshielded balance that should include it.
+    /// `pq_balance` is the account's post-quantum balance as a payment can spend it, which is not
+    /// the one in `balance` (see [`crate::wallet_summary`]).
     pub(crate) fn new(
-        (account_uuid, balance): (&AccountUuid, &data_api::AccountBalance),
-        pq: Zatoshis,
-    ) -> Result<Self, PqBalanceError> {
-        // UPSTREAM(lrz): read AccountBalance::pq_balance once librustzcash reports it (#3541)
-        // That also closes the dust gap: `pq` leaves out each post-quantum coin at or below the
-        // dust threshold, the ZIP 317 marginal fee, because librustzcash compares the threshold
-        // with each coin on its own when it lists balances. The unshielded balance compares it
-        // with the sum of each group of coins (same account, lock expiry, coinbase flag and
-        // maturity), so a dust post-quantum coin stays in `unshielded` whenever its group
-        // exceeds the threshold. Two 3,000-zatoshi post-quantum coins alone give `unshielded`
-        // 6,000 and a post-quantum total of 0.
-        let unshielded = without_pq(balance.unshielded_balance().total(), pq)?;
-        Ok(Self {
+        account_uuid: &AccountUuid,
+        balance: &data_api::AccountBalance,
+        pq_balance: &data_api::Balance,
+    ) -> Self {
+        Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),
             sapling_balance: Balance::new(balance.sapling_balance()),
             orchard_balance: Balance::new(balance.orchard_balance()),
             ironwood_balance: Balance::new(balance.ironwood_balance()),
-            quantum_safe_balance: Balance::from_pending_spendability(pq),
-            unshielded: ZatBalance::from(unshielded).into(),
-        })
+            // UPSTREAM(lrz): pq_balance follows the zero-conf shielding flag while payments need the untrusted confirmations (librustzcash #3717, closed upstream and to be replaced), so the Quantum Safe part is read under the payment policy
+            quantum_safe_balance: Balance::new(pq_balance),
+            unshielded: ZatBalance::from(balance.unshielded_balance().total()).into(),
+        }
     }
 
     /// [Slipstream API v2 §0-5] The account's UUID bytes, for matching against
@@ -690,21 +698,21 @@ pub struct WalletSummary {
 }
 
 impl WalletSummary {
-    /// The FFI view of `summary`, with each account's post-quantum value, its entry in `pq` (zero
-    /// when it has none), reported in `quantum_safe_balance` instead of `unshielded`.
-    pub(crate) fn some(
-        summary: data_api::WalletSummary<AccountUuid>,
-        pq: &BTreeMap<AccountUuid, Zatoshis>,
-    ) -> anyhow::Result<*mut Self> {
+    /// The FFI view of `summary`.
+    pub(crate) fn some(summary_with_pq: SummaryWithPq<AccountUuid>) -> anyhow::Result<*mut Self> {
+        let summary = summary_with_pq.summary();
         let (account_balances, account_balances_len) = {
-            let account_balances: Vec<AccountBalance> = summary
+            let account_balances = summary
                 .account_balances()
                 .iter()
-                .map(|(account_uuid, balance)| {
-                    let account_pq = pq.get(account_uuid).copied().unwrap_or(Zatoshis::ZERO);
-                    AccountBalance::new((account_uuid, balance), account_pq)
+                .map(|(uuid, balance)| {
+                    Ok(AccountBalance::new(
+                        uuid,
+                        balance,
+                        summary_with_pq.pq_balance(uuid)?,
+                    ))
                 })
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<AccountBalance>, PqBalanceMissing>>()?;
 
             ptr_from_vec(account_balances)
         };
@@ -1127,6 +1135,7 @@ pub enum TransactionStatus {
 ///
 /// cbindgen:prefix-with-name
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionStatusFilter {
     /// Only mined transactions should be returned.
     Mined,
@@ -1144,6 +1153,14 @@ impl TransactionStatusFilter {
             data_api::TransactionStatusFilter::All => Self::All,
         }
     }
+
+    pub(crate) fn into_rust(self) -> data_api::TransactionStatusFilter {
+        match self {
+            Self::Mined => data_api::TransactionStatusFilter::Mined,
+            Self::Mempool => data_api::TransactionStatusFilter::Mempool,
+            Self::All => data_api::TransactionStatusFilter::All,
+        }
+    }
 }
 
 /// A type used to filter transactions to be returned in response to a [`TransactionDataRequest`],
@@ -1151,6 +1168,7 @@ impl TransactionStatusFilter {
 ///
 /// cbindgen:prefix-with-name
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputStatusFilter {
     /// Only transactions that have currently-unspent transparent outputs should be returned.
     Unspent,
@@ -1166,6 +1184,55 @@ impl OutputStatusFilter {
             data_api::OutputStatusFilter::All => Self::All,
         }
     }
+
+    pub(crate) fn into_rust(self) -> data_api::OutputStatusFilter {
+        match self {
+            Self::Unspent => data_api::OutputStatusFilter::Unspent,
+            Self::All => data_api::OutputStatusFilter::All,
+        }
+    }
+}
+
+/// The kind of transparent receiver a [`TransactionDataRequest::TransactionsInvolvingAddress`]
+/// request asks about.
+///
+/// cbindgen:prefix-with-name
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransparentReceiverKind {
+    /// A P2PKH or P2SH receiver. The request names its transparent address, and the caller
+    /// answers it as it always has.
+    Legacy,
+    /// A post-quantum P2SH receiver. The request names its lookup address, a Unified Address
+    /// whose only receiver is that receiver. Only a server that advertises
+    /// `LightdInfo.pqTransparentSupport` may be asked about it, the reply is stored with
+    /// `zcashlc_store_pq_history`, and the request is then recorded as checked with
+    /// `zcashlc_notify_address_checked`.
+    PostQuantum,
+}
+
+impl TransparentReceiverKind {
+    pub(crate) fn of(receiver: &TransparentReceiver) -> Self {
+        match receiver {
+            TransparentReceiver::Legacy(_) => Self::Legacy,
+            TransparentReceiver::PqP2sh(_) => Self::PostQuantum,
+        }
+    }
+}
+
+/// One transaction of the reply to a post-quantum history request, as passed to
+/// `zcashlc_store_pq_history`.
+///
+/// The encodings of the reply's transactions sit one after the other in one buffer; this entry
+/// gives the length of one of them and where the transaction was mined.
+#[repr(C)]
+pub struct PqHistoryTransaction {
+    /// The length in bytes of the transaction's encoding.
+    pub(crate) tx_len: usize,
+    /// The height at which the transaction was mined. Following the conventions of
+    /// `zcashlc_decrypt_and_store_transaction`, zero or a negative value means that the mined
+    /// height is unknown: the transaction is in the mempool, or was mined in a fork of the chain.
+    pub(crate) mined_height: i64,
 }
 
 /// A request for transaction data enhancement, spentness check, or discovery
@@ -1210,10 +1277,18 @@ pub enum TransactionDataRequest {
     /// [`GetTaddressTxids`] RPC method. It should then call [`wallet::decrypt_and_store_transaction`]
     /// for each transaction so detected.
     ///
+    /// A request for a post-quantum receiver ([`TransparentReceiverKind::PostQuantum`]) asks for
+    /// the receiver's complete mined history in the range, and is answered differently: see
+    /// [`TransparentReceiverKind::PostQuantum`].
+    ///
     /// [`GetTaddressTxids`]: crate::proto::service::compact_tx_streamer_client::CompactTxStreamerClient::get_taddress_txids
     TransactionsInvolvingAddress {
-        /// The address to request transactions and/or UTXOs for.
+        /// The lookup address of the receiver to request transactions and/or UTXOs for: the
+        /// transparent address of a legacy receiver, or the Unified Address whose only receiver is
+        /// a post-quantum receiver.
         address: *mut c_char,
+        /// The kind of receiver `address` names.
+        receiver_kind: TransparentReceiverKind,
         /// Only transactions mined at heights greater than or equal to this height should be
         /// returned.
         block_range_start: u32,
@@ -1267,6 +1342,16 @@ impl TransactionDataRequests {
     pub fn ptr_from_vec(v: Vec<TransactionDataRequest>) -> *mut Self {
         let (ptr, len) = ptr_from_vec(v);
         Box::into_raw(Box::new(TransactionDataRequests { ptr, len }))
+    }
+
+    /// The requests.
+    ///
+    /// # Safety
+    ///
+    /// `self` must have been built by [`TransactionDataRequests::ptr_from_vec`] and not freed.
+    #[cfg(test)]
+    pub(crate) unsafe fn as_slice(&self) -> &[TransactionDataRequest] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
 
@@ -1726,7 +1811,7 @@ pub unsafe extern "C" fn zcashlc_free_address_check_result(ptr: *mut AddressChec
 }
 
 #[cfg(test)]
-mod quantum_safe_balance_tests;
+pub(crate) mod quantum_safe_balance_tests;
 
 #[cfg(test)]
 mod recovery_hold_tests {
