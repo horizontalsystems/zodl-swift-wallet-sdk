@@ -1532,4 +1532,17 @@ enum ZcashErrorDefinition {
     /// reconnecting would only displace whichever connection replaced this one in turn.
     // sourcery: code="ZLEDG0024"
     case ledgerTransportReplaced
+    /// An output's recorded user address does not contain the receiver it pays.
+    /// The output records an address as the one the user entered, and that address is not a Zcash address on the
+    /// transaction's network or does not contain the receiver the output pays. Nothing was sent to the device.
+    /// Not restartable: the transaction itself must be rebuilt.
+    /// - `reason` names the output and the rule; it carries no address.
+    // sourcery: code="ZLEDG0025"
+    case ledgerUserAddressRefused(_ reason: String)
+    /// The transaction pays more other accounts of the device than the Zcash app accepts in one transaction (4).
+    /// Nothing was sent to the device. Updating the Zcash app does not help. Not restartable: split the payment into
+    /// transactions that each pay at most 4 other accounts of the device.
+    /// - `reason` explains which limit was hit; it carries no address, key or amount.
+    // sourcery: code="ZLEDG0026"
+    case ledgerOutputNotReviewable(_ reason: String)
 }

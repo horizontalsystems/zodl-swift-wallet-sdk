@@ -810,10 +810,12 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
@@ -821,6 +823,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             pczt: pczt,
             accountUUID: accountUUID,
             binding: binding,
+            siblingAccounts: siblingAccounts,
             transport: transport,
             progress: progress
         )

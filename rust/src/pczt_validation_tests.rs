@@ -255,7 +255,8 @@ fn ledger_session_refusal(pczt: &[u8]) -> (u32, String) {
         .expect("a uuid")
         .into_bytes();
     // A `GET_FIRMWARE_VERSION` reply from a current device: payload, then status word 0x9000.
-    let firmware_reply = [0x38, 0x30, 3, 9, 3, 2, 3, 22, 0x90, 0x00];
+    // 3.12.0, the oldest app a session starts on.
+    let firmware_reply = [0x38, 0x30, 3, 12, 0, 2, 3, 22, 0x90, 0x00];
     let identity = c"tpk0-0664357ce23cfc75503e4b9f963dd88756bb0708657298d038a90fa757f01c5d";
 
     zcashlc_clear_last_error();
@@ -271,6 +272,8 @@ fn ledger_session_refusal(pczt: &[u8]) -> (u32, String) {
             0,
             firmware_reply.as_ptr(),
             firmware_reply.len(),
+            std::ptr::null(),
+            0,
         )
     };
     assert!(session.is_null());

@@ -45,15 +45,15 @@ use pczt_ledger::{
     apdu::{Deadline, StatusWord},
     apply::ApplyError,
     framing::{self, BleFrameSize, Deframer, FramingError},
-    limits::{DeviceCaps, LimitViolation},
+    limits::{DeviceBounds, DeviceCaps, LimitViolation, MIN_VERSION_NU8},
     pairing::{self, DeviceIdentity, InvalidDeviceIdentity, PairingError, VkExchange, VkStep},
     plan::PlanError,
     session::{
         LedgerSignSession, LedgerViolation, PumpStep, SessionError, SessionParams, SessionStatus,
-        Stage,
+        Stage, UserAction,
     },
     shape::{self, BIP44_PURPOSE, ChangeInfo, HARDENED, ShapeError, TRANSPARENT_INTERNAL_SCOPE},
-    viewing::{AccountViewingKeys, TransparentAccountKey},
+    viewing::{AccountViewingKeys, OtherAccount, TransparentAccountKey},
 };
 use tracing::debug;
 use transparent::address::TransparentAddress;
@@ -62,6 +62,7 @@ use zcash_client_backend::{
     address::TransparentReceiver,
     data_api::{Account as _, WalletRead, wallet::SignerView},
 };
+use zcash_client_sqlite::AccountUuid;
 use zcash_keys::keys::{
     UnifiedFullViewingKey,
     transparent::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
@@ -93,8 +94,9 @@ pub enum LedgerErrorKind {
     /// The device is not running the Zcash app, or runs a version that does not know the
     /// instruction (`0x6E00`, `0x6D00`).
     WrongApp = 2,
-    /// The Zcash app on the device is too old for what was asked: it predates the PCZT
-    /// instructions, or the Ironwood pool a V6 transaction needs.
+    /// The Zcash app on the device is too old for what was asked: it predates
+    /// [`MIN_LEDGER_APP_VERSION`], the oldest app this SDK pairs and signs with, it lacks the Ironwood
+    /// pool a V6 transaction needs, or it does not read an output extension the transaction carries.
     AppTooOld = 3,
     /// The connected device is not the Ledger the account was paired with, or the exported viewing
     /// key of account 0 does not derive the identity of the device that exported it.
@@ -118,6 +120,15 @@ pub enum LedgerErrorKind {
     /// The device SDK refused the frame before the app saw it (`0x6901`). Not a failure: resend the
     /// identical command after the backoff.
     CmdNotAccepted = 11,
+    /// An output records an address as the one the user entered (its ZIP 374 `user_address`), and
+    /// that address is not a Zcash address on the transaction's network or does not contain the
+    /// receiver the output pays. Refused before anything is sent.
+    UserAddressRefused = 12,
+    /// The transaction pays more other accounts of the device than the app accepts in one
+    /// transaction ([`MAX_DECLARED_ACCOUNTS`](pczt_ledger::limits::MAX_DECLARED_ACCOUNTS)). Every
+    /// app this SDK accepts has that limit, so no update clears it: split the transaction.
+    /// Refused before anything is sent.
+    OutputNotReviewable = 13,
 }
 
 /// A classified Ledger failure whose `reason` carries no secret.
@@ -224,6 +235,75 @@ fn pairing_error(e: &PairingError) -> LedgerError {
     }
 }
 
+/// What a pre-flight refusal asks of the user, which decides the kind it is reported as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefusalClass {
+    /// Only a newer app clears it: the PCZT instructions, the Ironwood pool, or an output
+    /// extension the app does not read. A memo the app would have to hash is not one: every app
+    /// from the v3.12.0 floor reviews a hashed memo, so that refusal is not signable.
+    AppAge,
+    /// More other accounts of the device than the app accepts in one transaction
+    /// ([`MAX_DECLARED_ACCOUNTS`](pczt_ledger::limits::MAX_DECLARED_ACCOUNTS)). Every app this SDK
+    /// accepts has that limit, so no update clears it.
+    TooManyOtherAccounts,
+    /// The address the user entered is refused.
+    UserAddressRefused,
+    /// A zero-valued output to an address the account's keys open: no app version shows one.
+    ZeroValuedOutput,
+    /// The spent account was passed as one of its own siblings.
+    SpentAccountDeclared,
+    /// A transaction no app can sign.
+    NotSignable,
+}
+
+/// The class of one pre-flight violation.
+fn refusal_class(violation: &LedgerViolation) -> RefusalClass {
+    match violation {
+        LedgerViolation::Limit(
+            LimitViolation::PcztUnsupported { .. }
+            | LimitViolation::IronwoodUnsupported { .. }
+            | LimitViolation::OutputExtensionUnsupported { .. }
+            | LimitViolation::DeclaredOutputUnreadable { .. },
+        ) => RefusalClass::AppAge,
+        LedgerViolation::Limit(LimitViolation::TooManyDeclaredAccounts { .. }) => {
+            RefusalClass::TooManyOtherAccounts
+        }
+        LedgerViolation::Plan(PlanError::UserAddressRefused { .. }) => {
+            RefusalClass::UserAddressRefused
+        }
+        LedgerViolation::Limit(LimitViolation::ZeroValuedOutputNotReviewed { .. }) => {
+            RefusalClass::ZeroValuedOutput
+        }
+        LedgerViolation::Plan(PlanError::DeclaredAccountIsSpent { .. }) => {
+            RefusalClass::SpentAccountDeclared
+        }
+        _ => RefusalClass::NotSignable,
+    }
+}
+
+/// The kind of a pre-flight refusal. An app too old to sign only when updating the app would clear
+/// every violation (all are app-age violations); otherwise the first present of a refused user
+/// address, a zero-valued output (not signable on any app, so nothing beside it turns it into an
+/// update), too many other accounts, and the spent account declared as its own sibling, and
+/// finally a transaction no app can sign.
+fn validation_kind(violations: &[LedgerViolation]) -> LedgerErrorKind {
+    let classes: Vec<RefusalClass> = violations.iter().map(refusal_class).collect();
+    let has = |class: RefusalClass| classes.contains(&class);
+    if !classes.is_empty() && classes.iter().all(|class| *class == RefusalClass::AppAge) {
+        LedgerErrorKind::AppTooOld
+    } else if has(RefusalClass::UserAddressRefused) {
+        LedgerErrorKind::UserAddressRefused
+    } else if has(RefusalClass::ZeroValuedOutput) {
+        LedgerErrorKind::TransactionNotSignable
+    } else if has(RefusalClass::TooManyOtherAccounts) {
+        LedgerErrorKind::OutputNotReviewable
+    } else if has(RefusalClass::SpentAccountDeclared) {
+        LedgerErrorKind::InvalidInput
+    } else {
+        LedgerErrorKind::TransactionNotSignable
+    }
+}
+
 /// The message for a PCZT that librustzcash's validation refuses.
 const INVALID_PCZT: &str = "the PCZT is invalid";
 
@@ -249,23 +329,7 @@ fn session_error(e: &SessionError, is_restartable: bool) -> LedgerError {
             LedgerError::invalid_input(INVALID_PCZT)
         }
         SessionError::Validation(violations) => {
-            let too_old = violations.iter().any(|v| {
-                matches!(
-                    v,
-                    LedgerViolation::Limit(
-                        LimitViolation::PcztUnsupported { .. }
-                            | LimitViolation::IronwoodUnsupported { .. }
-                    )
-                )
-            });
-            LedgerError::new(
-                if too_old {
-                    AppTooOld
-                } else {
-                    TransactionNotSignable
-                },
-                e.to_string(),
-            )
+            LedgerError::new(validation_kind(violations), e.to_string())
         }
         SessionError::Shape(_)
         | SessionError::AccountMismatch { .. }
@@ -465,14 +529,50 @@ pub extern "C" fn zcashlc_ledger_default_timeout_ms() -> u32 {
 // App version
 // ---------------------------------------------------------------------------
 
+/// The oldest Zcash app version this SDK pairs and signs with, as `(major, minor, patch)`: v3.12.0,
+/// the first that accepts the NU8 consensus branch id (`0x42E13092`). Once NU8 activates every
+/// transaction carries that branch id, and an older app refuses it.
+pub(crate) const MIN_LEDGER_APP_VERSION: (u8, u8, u8) = MIN_VERSION_NU8;
+
+/// The limits an app newer than the engine's firmware pin is held to. Apps newer than the pinned
+/// firmware are held to the pinned version's limits, v3.12.0's, rather than to the strictest set
+/// every known app honours: that set hashes no memo, so it would refuse a memo with a line break or
+/// a non-ASCII character that every app from the [`MIN_LEDGER_APP_VERSION`] floor reviews. The
+/// consensus branches the app accepts are still decided from its version.
+pub(crate) const UNKNOWN_VERSION_BOUNDS: DeviceBounds = DeviceBounds::V3_12_0;
+
+/// Whether an app meets [`MIN_LEDGER_APP_VERSION`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AppVersionSupport {
+    /// The app is at least [`MIN_LEDGER_APP_VERSION`] and signs PCZTs.
+    Supported,
+    /// The app predates [`MIN_LEDGER_APP_VERSION`] or does not sign PCZTs.
+    BelowMinimum,
+}
+
+/// Whether an app with `caps` meets [`MIN_LEDGER_APP_VERSION`]. The one version gate: pairing reads
+/// it through [`FfiLedgerAppVersion::supports_pczt`], and a signing session through
+/// [`build_session`].
+pub(crate) fn app_version_support(caps: &DeviceCaps) -> AppVersionSupport {
+    if caps.pczt() && caps.version() >= MIN_LEDGER_APP_VERSION {
+        AppVersionSupport::Supported
+    } else {
+        AppVersionSupport::BelowMinimum
+    }
+}
+
 /// The Zcash app version a `GET_FIRMWARE_VERSION` reply reports.
 #[repr(C)]
 pub struct FfiLedgerAppVersion {
     pub major: u8,
     pub minor: u8,
     pub patch: u8,
-    /// Whether this version has the PCZT instructions, and so can sign.
+    /// Whether this version meets [`MIN_LEDGER_APP_VERSION`], and so can pair and sign with this SDK.
     pub supports_pczt: bool,
+    /// Whether this version reads the user address output extension, and so can show the whole
+    /// unified address a payment was sent to. It is true for every app this SDK pairs and signs
+    /// with, and false only for an app older than 3.11.0, for which `supports_pczt` is false too.
+    pub supports_user_address_extension: bool,
 }
 
 /// Returns the `GET_FIRMWARE_VERSION` command.
@@ -506,7 +606,8 @@ pub unsafe extern "C" fn zcashlc_ledger_parse_app_version(
             major: version.major(),
             minor: version.minor(),
             patch: version.patch(),
-            supports_pczt: caps.pczt(),
+            supports_pczt: app_version_support(&caps) == AppVersionSupport::Supported,
+            supports_user_address_extension: caps.user_address_extension(),
         })))
     });
     crate::unwrap_exc_or_null(res)
@@ -1212,6 +1313,218 @@ pub(crate) struct SessionInputs {
     pub(crate) orchard_fvk: Option<orchard::keys::FullViewingKey>,
     pub(crate) transparent_key: Option<AccountPubKey>,
     pub(crate) caps: DeviceCaps,
+    /// The device's other accounts an output may pay, declared to an app that reads the
+    /// destination-account extension so that it shows such an output as the account.
+    pub(crate) other_accounts: Vec<OtherAccount>,
+}
+
+/// Another account of the signing account's Ledger, which an output of the transaction may pay.
+#[repr(C)]
+pub struct FfiLedgerSiblingAccount {
+    /// The 16-byte uuid of the account in the wallet.
+    pub account_uuid: [u8; 16],
+    /// The ZIP 32 account index stored when the account was paired.
+    pub zip32_account_index: u32,
+}
+
+/// What the wallet holds for a sibling account.
+pub(crate) struct SiblingKeys {
+    pub(crate) ufvk: Option<UnifiedFullViewingKey>,
+    /// The account's ZIP 32 index, when the wallet knows its derivation. A Ledger account imported
+    /// by viewing key has none.
+    pub(crate) derivation_index: Option<AccountId>,
+}
+
+/// The wallet's knowledge of an account by its uuid: `None` when the wallet has no such account.
+pub(crate) type SiblingLookup<'a, E> = dyn Fn(AccountUuid) -> Result<Option<SiblingKeys>, E> + 'a;
+
+/// Why a sibling account array passed across the FFI cannot be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub(crate) enum SiblingArrayError {
+    /// The array pointer was null although its length was not zero.
+    NullArray,
+    /// The entry at `position` has a ZIP 32 account index that is not below 2^31.
+    IndexTooLarge { position: usize },
+}
+
+impl fmt::Display for SiblingArrayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NullArray => {
+                f.write_str("a null sibling account array was passed with a nonzero length")
+            }
+            Self::IndexTooLarge { position } => write!(
+                f,
+                "sibling account {position} has a ZIP 32 account index that is not below 2^31"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SiblingArrayError {}
+
+impl From<SiblingArrayError> for LedgerError {
+    fn from(e: SiblingArrayError) -> Self {
+        match e {
+            SiblingArrayError::NullArray => LedgerError::internal(e.to_string()),
+            SiblingArrayError::IndexTooLarge { .. } => LedgerError::invalid_input(e.to_string()),
+        }
+    }
+}
+
+/// Why a sibling account cannot be declared to the device. An entry is named by its position in
+/// the list given to [`other_accounts`]; no case repeats a key or a uuid.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum SiblingAccountError<E> {
+    /// The entry has the ZIP 32 account index of the account being spent.
+    SigningAccountIndex { position: usize },
+    /// The entry is not an account of the wallet.
+    NotInWallet { position: usize },
+    /// The entry was paired at another ZIP 32 index than the one the wallet derived it at.
+    PairedAtAnotherIndex { position: usize },
+    /// The entry's account has no unified full viewing key.
+    NoViewingKey { position: usize },
+    /// The entry's viewing key has no Orchard component.
+    NoOrchardKey { position: usize },
+    /// The device cannot be told about the entry.
+    NotDeclarable {
+        position: usize,
+        source: pczt_ledger::viewing::OtherAccountError,
+    },
+    /// The wallet could not be asked about the entry.
+    Lookup(E),
+}
+
+impl<E: fmt::Display> fmt::Display for SiblingAccountError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SigningAccountIndex { position } => write!(
+                f,
+                "sibling account {position} has the ZIP 32 account index of the account being spent"
+            ),
+            Self::NotInWallet { position } => {
+                write!(f, "sibling account {position} is not in this wallet")
+            }
+            Self::PairedAtAnotherIndex { position } => write!(
+                f,
+                "sibling account {position} was paired at another ZIP 32 index than the account's own"
+            ),
+            Self::NoViewingKey { position } => write!(
+                f,
+                "sibling account {position} has no unified full viewing key"
+            ),
+            Self::NoOrchardKey { position } => write!(
+                f,
+                "sibling account {position} has a viewing key with no Orchard component"
+            ),
+            Self::NotDeclarable { position, source } => write!(
+                f,
+                "sibling account {position} cannot be declared to the device: {source}"
+            ),
+            Self::Lookup(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for SiblingAccountError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotDeclarable { source, .. } => Some(source),
+            Self::Lookup(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<SiblingAccountError<LedgerError>> for LedgerError {
+    fn from(e: SiblingAccountError<LedgerError>) -> Self {
+        match e {
+            SiblingAccountError::Lookup(e) => e,
+            e @ (SiblingAccountError::SigningAccountIndex { .. }
+            | SiblingAccountError::NotInWallet { .. }
+            | SiblingAccountError::PairedAtAnotherIndex { .. }
+            | SiblingAccountError::NoViewingKey { .. }
+            | SiblingAccountError::NoOrchardKey { .. }
+            | SiblingAccountError::NotDeclarable { .. }) => {
+                LedgerError::invalid_input(e.to_string())
+            }
+        }
+    }
+}
+
+/// The other accounts of the signing account's device, as the session declares them.
+///
+/// `siblings` lists `(uuid, paired ZIP 32 index)` pairs. The signing account itself is skipped when
+/// listed. Every other entry must be an account of the wallet, at an index other than the signing
+/// account's, whose viewing key has an Orchard item, at an index the device accepts as a
+/// destination; anything else is refused rather than left out, so that the caller learns its list
+/// is wrong. No error repeats a key or a uuid; an entry is named by its position in `siblings`.
+pub(crate) fn other_accounts<E>(
+    signing_account: AccountUuid,
+    signing_index: AccountId,
+    siblings: &[(AccountUuid, AccountId)],
+    lookup: &SiblingLookup<'_, E>,
+) -> Result<Vec<OtherAccount>, SiblingAccountError<E>> {
+    let mut accounts = Vec::with_capacity(siblings.len());
+    for (position, &(uuid, index)) in siblings.iter().enumerate() {
+        if uuid == signing_account {
+            continue;
+        }
+        if index == signing_index {
+            return Err(SiblingAccountError::SigningAccountIndex { position });
+        }
+        let keys = lookup(uuid)
+            .map_err(SiblingAccountError::Lookup)?
+            .ok_or(SiblingAccountError::NotInWallet { position })?;
+        if let Some(derivation_index) = keys.derivation_index
+            && derivation_index != index
+        {
+            return Err(SiblingAccountError::PairedAtAnotherIndex { position });
+        }
+        let ufvk = keys
+            .ufvk
+            .ok_or(SiblingAccountError::NoViewingKey { position })?;
+        let fvk = ufvk
+            .orchard()
+            .cloned()
+            .ok_or(SiblingAccountError::NoOrchardKey { position })?;
+        let account = OtherAccount::new(index, fvk)
+            .map_err(|source| SiblingAccountError::NotDeclarable { position, source })?;
+        accounts.push(account);
+    }
+    Ok(accounts)
+}
+
+/// The `(uuid, index)` pairs a sibling array passed across the FFI names.
+///
+/// # Safety
+///
+/// When `len > 0`, `ptr` must be non-null and valid for reads of `len` consecutive
+/// [`FfiLedgerSiblingAccount`] values for the duration of the call.
+unsafe fn sibling_pairs(
+    ptr: *const FfiLedgerSiblingAccount,
+    len: usize,
+) -> Result<Vec<(AccountUuid, AccountId)>, SiblingArrayError> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    if ptr.is_null() {
+        return Err(SiblingArrayError::NullArray);
+    }
+    unsafe { slice::from_raw_parts(ptr, len) }
+        .iter()
+        .enumerate()
+        .map(|(position, sibling)| {
+            let index = AccountId::try_from(sibling.zip32_account_index)
+                .map_err(|_| SiblingArrayError::IndexTooLarge { position })?;
+            Ok((
+                AccountUuid::from_uuid(uuid::Uuid::from_bytes(sibling.account_uuid)),
+                index,
+            ))
+        })
+        .collect()
 }
 
 /// The wallet's knowledge of one transparent address of the account: `Some((scope, index))` when
@@ -1378,13 +1691,14 @@ pub(crate) fn build_session(
     inputs: SessionInputs,
     lookup: &AddressLookup<'_>,
 ) -> Result<SessionState, LedgerError> {
-    if !inputs.caps.pczt() {
+    if app_version_support(&inputs.caps) == AppVersionSupport::BelowMinimum {
         let (major, minor, patch) = inputs.caps.version();
+        let (min_major, min_minor, min_patch) = MIN_LEDGER_APP_VERSION;
         return Err(LedgerError::new(
             LedgerErrorKind::AppTooOld,
             format!(
-                "the Zcash app on the device is v{major}.{minor}.{patch}, which predates PCZT \
-                 signing"
+                "the Zcash app on the device is v{major}.{minor}.{patch}, which predates \
+                 v{min_major}.{min_minor}.{min_patch}, the oldest this SDK signs with"
             ),
         ));
     }
@@ -1399,10 +1713,16 @@ pub(crate) fn build_session(
         zcash_client_backend::data_api::wallet::redact_pczt_for_signer(&pczt, SignerView::Full);
     let change = transparent_change(&pczt, &inputs, lookup)?;
 
+    // Apps newer than the pinned firmware are held to the pinned version's limits: the newest set
+    // the engine has been checked against, and the one every app from the v3.12.0 floor honours.
     let params = SessionParams::new(inputs.network, inputs.device, inputs.zip32_account)
+        .with_unknown_version_bounds(Some(UNKNOWN_VERSION_BOUNDS))
         .with_seed_fingerprint(inputs.seed_fingerprint)
         .with_change(change)
-        .with_viewing_keys(Some(AccountViewingKeys::from_orchard_fvk(orchard_fvk)))
+        .with_viewing_keys(Some(
+            AccountViewingKeys::from_orchard_fvk(orchard_fvk)
+                .with_other_accounts(inputs.other_accounts.clone()),
+        ))
         .with_transparent_account_key(
             inputs
                 .transparent_key
@@ -1439,6 +1759,13 @@ pub(crate) fn build_session(
 /// - `firmware_reply`/`firmware_reply_len`: the connected device's `GET_FIRMWARE_VERSION` reply.
 ///   The session re-reads the version before streaming and refuses a device that answers
 ///   differently.
+/// - `siblings`/`siblings_len`: the wallet's other accounts of the same device, each by uuid and
+///   the ZIP 32 index stored when it was paired. An output paying one of them is shown on an app
+///   from v3.10.0 as that account rather than as an address. An entry for the signing account is
+///   skipped once its index is valid (below 2^31); an index of 2^31 or more is refused for any entry.
+///   An entry that is not an account of the wallet, has the signing account's index, has
+///   no Orchard viewing key, or has an index above 100 is refused with
+///   [`LedgerErrorKind::InvalidInput`].
 ///
 /// Returns null with the last error set when the account cannot be used or the transaction cannot
 /// be signed by the device; nothing is sent in that case.
@@ -1451,6 +1778,8 @@ pub(crate) fn build_session(
 /// - `device_identity` must be a non-null pointer to a null-terminated string.
 /// - `firmware_reply` must be valid for reads for `firmware_reply_len` bytes (or
 ///   `firmware_reply_len` must be zero).
+/// - `siblings` must be valid for reads of `siblings_len` consecutive [`FfiLedgerSiblingAccount`]
+///   values (or `siblings_len` must be zero).
 /// - None of the memory may be mutated for the duration of the call.
 /// - Call [`zcashlc_ledger_free_sign_session`] to free the returned handle.
 #[unsafe(no_mangle)]
@@ -1466,6 +1795,8 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
     zip32_account_index: u32,
     firmware_reply: *const u8,
     firmware_reply_len: usize,
+    siblings: *const FfiLedgerSiblingAccount,
+    siblings_len: usize,
 ) -> *mut FfiLedgerSignSession {
     let res = catch_panic(|| {
         let network_params = parse_network(network_id)?;
@@ -1494,6 +1825,21 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             .into());
         }
 
+        let siblings =
+            unsafe { sibling_pairs(siblings, siblings_len) }.map_err(LedgerError::from)?;
+        let sibling_lookup = |uuid: AccountUuid| {
+            let account = db_data.get_account(uuid).map_err(|_| {
+                LedgerError::internal("the wallet database could not load a sibling account")
+            })?;
+            Ok(account.map(|account| SiblingKeys {
+                ufvk: account.ufvk().cloned(),
+                derivation_index: account.source().key_derivation().map(|d| d.account_index()),
+            }))
+        };
+        let other_accounts =
+            other_accounts(account_uuid, zip32_account, &siblings, &sibling_lookup)
+                .map_err(LedgerError::from)?;
+
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
         // A PCZT that decodes but fails librustzcash's validation is invalid; any other failure
         // means the bytes are not a PCZT this build can read. Neither message renders the error,
@@ -1511,6 +1857,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             orchard_fvk: ufvk.orchard().cloned(),
             transparent_key: ufvk.p2pkh().cloned(),
             caps,
+            other_accounts,
         };
         let lookup = |address: &TransparentAddress| {
             db_data
@@ -1592,12 +1939,56 @@ fn stage_code(stage: Stage) -> u32 {
     }
 }
 
+/// Whether the session has gone past the on-device transaction review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewPhase {
+    /// The review packet has not been sent yet.
+    BeforeReview,
+    /// The review packet was sent, so a resend of it is the same review.
+    PastReview,
+}
+
+impl ReviewPhase {
+    /// The phase `session` is in, read from whether its review packet has been sent.
+    pub(crate) fn of(session: &LedgerSignSession) -> Self {
+        if session.is_past_review() {
+            Self::PastReview
+        } else {
+            Self::BeforeReview
+        }
+    }
+}
+
+/// Whether the command handed out next starts the on-device transaction review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewStart {
+    /// The next command starts the review.
+    StartsReview,
+    /// The next command does not start the review.
+    DoesNotStartReview,
+}
+
 impl SessionState {
+    /// Whether the command handed out next starts the on-device transaction review.
+    pub(crate) fn starts_review(pending: Option<UserAction>, phase: ReviewPhase) -> ReviewStart {
+        match (pending, phase) {
+            (Some(UserAction::ReviewTransaction), ReviewPhase::BeforeReview) => {
+                ReviewStart::StartsReview
+            }
+            _ => ReviewStart::DoesNotStartReview,
+        }
+    }
+
     fn next_step(&mut self) -> FfiLedgerSignStep {
         // Announced before the review packet goes out, and only once: a `0x6901` resend of that
-        // packet is the same review, which `is_past_review` already reports.
-        let starts_review =
-            self.session.pending_user_action().is_some() && !self.session.is_past_review();
+        // packet is the same review, which `is_past_review` already reports. Only the review
+        // itself counts: a stream packet that declares another account of the device also stops
+        // for the user, who is asked to check that account (`UserAction::CheckAccount`), mid-stream
+        // and before the review.
+        let starts_review = Self::starts_review(
+            self.session.pending_user_action(),
+            ReviewPhase::of(&self.session),
+        );
         let step = self.session.next_step();
         let waits_for_user = self.session.next_deadline() == Deadline::UserReview;
         let (kind, apdu, apdu_len) = match step {
@@ -1615,7 +2006,8 @@ impl SessionState {
             apdu,
             apdu_len,
             waits_for_user,
-            starts_review: starts_review && kind == ZCASHLC_LEDGER_SIGN_STEP_SEND,
+            starts_review: starts_review == ReviewStart::StartsReview
+                && kind == ZCASHLC_LEDGER_SIGN_STEP_SEND,
             stage: stage_code(self.session.stage()),
             stream_acknowledged: self.stream_acknowledged,
             stream_total: self.stream_total,

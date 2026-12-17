@@ -30,14 +30,21 @@ struct LedgerSigner {
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount] = [],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
-        try await LedgerCeremony.run(on: transport) {
+        // A sibling is declared to the device as one of its own accounts, so it must have been paired
+        // with the same device. Refused before the transport is touched.
+        guard siblingAccounts.allSatisfy({ $0.binding.deviceIdentity == binding.deviceIdentity }) else {
+            throw ZcashError.ledgerInvalidInput("a sibling account was paired with another Ledger device")
+        }
+        return try await LedgerCeremony.run(on: transport) {
             try await signHoldingTransport(
                 pczt: pczt,
                 accountUUID: accountUUID,
                 binding: binding,
+                siblingAccounts: siblingAccounts,
                 transport: transport,
                 progress: progress
             )
@@ -45,10 +52,12 @@ struct LedgerSigner {
     }
 
     /// The ceremony itself, run while `sign` holds `transport` for it.
+    // swiftlint:disable:next function_parameter_count
     private func signHoldingTransport(
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
@@ -73,6 +82,7 @@ struct LedgerSigner {
                 accountUUID: accountUUID,
                 pczt: pczt,
                 binding: binding,
+                siblingAccounts: siblingAccounts,
                 firmwareReply: firmwareReply
             )
 

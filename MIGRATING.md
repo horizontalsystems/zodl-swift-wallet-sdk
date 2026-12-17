@@ -623,6 +623,78 @@ A run with a transaction still unmined when NU8 activates is stranded by NU8:
 No code edit is needed. An app that shows these heights must show the returned height, or say "the
 network upgrade", and not name NU7.
 
+## Ledger signing with sibling accounts
+
+`Synchronizer`'s Ledger signing requirement gained a `siblingAccounts` parameter. Callers need no
+change. A type conforming to `Synchronizer` (a mock, a wrapper) implements the new signature:
+
+```swift
+// Before
+func signPCZTWithLedger(
+    pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding,
+    transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?
+) async throws -> Pczt
+
+// After
+func signPCZTWithLedger(
+    pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding,
+    siblingAccounts: [LedgerSiblingAccount],
+    transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?
+) async throws -> Pczt
+```
+
+To have the device show payments between accounts of one Ledger as accounts, pass the wallet's other
+accounts paired with the same device:
+
+```swift
+let siblings = ledgerAccounts
+    .filter { $0.binding.deviceIdentity == binding.deviceIdentity }
+    .map { LedgerSiblingAccount(accountUUID: $0.uuid, binding: $0.binding) }
+let signed = try await synchronizer.signPCZTWithLedger(
+    pczt: pczt, accountUUID: account, binding: binding,
+    siblingAccounts: siblings, transport: transport, progress: nil
+)
+```
+
+## Ledger pairing and signing need Zcash app 3.12.0
+
+`LedgerDevice.pairAccount(zip32AccountIndex:)` and `Synchronizer.signPCZTWithLedger` throw
+`ZcashError.ledgerAppTooOld` for a Zcash app before 3.12.0, which they used to accept from 3.6.0.
+Nothing is exported or sent. Show the user how to update the app, and let them retry:
+
+```swift
+do {
+    let pairing = try await ledger.pairAccount(zip32AccountIndex: index)
+    // ...
+} catch ZcashError.ledgerAppTooOld {
+    // "Update the Zcash app on your Ledger in Ledger Live", then retry.
+}
+```
+
+To warn before pairing, read `LedgerDevice.appVersion()` and check `supportsPczt`. A stored
+`LedgerAppVersion` keeps the answer of the SDK that encoded it; read the version from the device
+again.
+
+## Ledger signing refusals
+
+`Synchronizer.signPCZTWithLedger` reports two refusals that were `ledgerTransactionNotSignable` or
+unknown before. Handle them where you switch over `ZcashError`:
+
+```swift
+switch error {
+case .ledgerUserAddressRefused:
+    // The address recorded for a payment does not contain the receiver it pays: rebuild the
+    // transaction. Retrying the same PCZT fails the same way.
+case .ledgerOutputNotReviewable:
+    // The transaction pays more other accounts of the device than the Zcash app accepts in one
+    // transaction (4). Nothing was sent, and retrying the same transaction fails the same way, so it
+    // is not restartable. Updating the app does not help: split it into transactions that each pay
+    // at most 4 other accounts of the device.
+default:
+    ...
+}
+```
+
 ## Custom network heights activate in order
 
 Network upgrades activate in order on a network from `ZcashNetworkBuilder.regtest(activationHeights:)`

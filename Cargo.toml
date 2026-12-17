@@ -71,7 +71,8 @@ ur-registry = { git = "https://github.com/KeystoneHQ/keystone-sdk-rust", rev = "
 # The sans-I/O APDU engine for the Ledger Zcash app: pairing commands, BLE framing and the PCZT
 # signing session. Default features only (`std`); the USB HID and speculos transports stay off,
 # since the platform layer moves the bytes. Published from the public zodl-inc/pczt-ledger
-# repository.
+# repository; `[patch.crates-io]` below replaces the release with a revision that knows Zcash app
+# 3.12.0.
 pczt_ledger = "=0.1.0-pre.0"
 
 # Payment URI parsing (Bitcoin/Litecoin, EIP-681, Solana Pay).
@@ -323,7 +324,9 @@ zip321 = { git = "https://github.com/zcash/librustzcash", rev = "794d6269c812870
 # Slipstream and the Ledger engine name the librustzcash types in their APIs, so they have to be
 # built against the same librustzcash revision as everything above; the crates.io releases
 # (zodl-slipstream 0.8.0, pczt_ledger 0.1.0-pre.0) are not. The pczt-ledger revision is the head
-# of pczt-ledger's feature/nu8, which builds on librustzcash 794d6269 (the `nu8-optimistic` branch). The Slipstream revision is
+# of pczt-ledger's feature/nu8, which builds on librustzcash 794d6269 (the `nu8-optimistic` branch)
+# and includes zodl-inc/pczt-ledger#34: Zcash app 3.12.0 support and the refusal of a zero-valued
+# output the app does not show. The Slipstream revision is
 # the head of slipstream-internal pull request #124 at this revision, which moves Slipstream to
 # librustzcash 794d6269 and also splits busy post-quantum history windows; take the merged
 # revision once that pull request lands. The Slipstream revision also carries the

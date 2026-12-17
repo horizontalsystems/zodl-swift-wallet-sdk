@@ -112,7 +112,7 @@ final class LedgerSerialGateTests: XCTestCase {
     func testATransportIsNotClosedByACallerCancelledWhileWaitingForTheGate() async throws {
         let gate = LedgerSerialGate()
         let transport = ScriptedLedgerTransport(delayNanoseconds: 500_000_000) { _, _ in
-            LedgerReplies.firmwareVersion(3, 9, 3)
+            LedgerReplies.firmwareVersion(3, 12, 0)
         }
 
         func exchangeUnderGate() async throws -> Data {
@@ -146,7 +146,7 @@ final class LedgerSerialGateTests: XCTestCase {
         }
 
         let reply = try await first.value
-        XCTAssertEqual(reply, LedgerReplies.firmwareVersion(3, 9, 3), "the holder's own call must still complete normally")
+        XCTAssertEqual(reply, LedgerReplies.firmwareVersion(3, 12, 0), "the holder's own call must still complete normally")
 
         let closeCount = await transport.closeCount
         XCTAssertEqual(closeCount, 0, "a caller cancelled while only queued for the gate must not close the transport")
@@ -159,7 +159,7 @@ final class LedgerSerialGateTests: XCTestCase {
     /// ``LedgerExchangeNotStarted``, not as a plain `CancellationError`.
     func testLedgerCommandsExchangeDoesNotCloseATransportForAnExchangeThatNeverStarted() async throws {
         let transport = GatedScriptedLedgerTransport(delayNanoseconds: 500_000_000) { _ in
-            LedgerReplies.firmwareVersion(3, 9, 3)
+            LedgerReplies.firmwareVersion(3, 12, 0)
         }
 
         let first = Task { try await LedgerCommands.exchange(Data([0xC4]), on: transport, timeout: nil) }
@@ -181,7 +181,7 @@ final class LedgerSerialGateTests: XCTestCase {
         }
 
         let reply = try await first.value
-        XCTAssertEqual(reply, LedgerReplies.firmwareVersion(3, 9, 3), "the holder's own exchange must still complete normally")
+        XCTAssertEqual(reply, LedgerReplies.firmwareVersion(3, 12, 0), "the holder's own exchange must still complete normally")
 
         let closeCount = await transport.closeCount
         XCTAssertEqual(closeCount, 0, "a cancellation that never reached the wire must not close the transport")
