@@ -21,7 +21,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reveals each post-quantum receiver's lookup address to the server: an account's query names all of its
   post-quantum lookup addresses together, and a later query in the same pass names those it came to watch since.
   The queries are sent the same way the transparent refresh sends its own, each on its own Tor circuit when Tor is
-  on. Through a light wallet server reached directly over Tor, which refuses UTXO queries, it asks nothing.
+  on. With Tor mode on and no OHTTP gateway, it sends none, because the SDK does not send the refresh's UTXO queries
+  over its direct Tor connection.
 - The sync finds payments to the wallet's post-quantum transparent receivers. It asks the light wallet server
   for each receiver's history from NU8 on: the wallet asks for none before NU8, as no such payment can exist. A pass
   answers up to 500 of the history requests per address, about 60,500 blocks, and a wallet further behind
