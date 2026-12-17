@@ -1,13 +1,13 @@
 //! The history of the wallet's post-quantum transparent receivers, which librustzcash leaves to
 //! the caller to fetch.
 //!
-//! librustzcash asks for a post-quantum receiver's history one window at a time, from the
-//! account's birthday on, through `TransactionsInvolvingAddress` requests. No post-quantum
-//! transparent output can exist before NU8, so [`complete_pre_upgrade_history`] records every
-//! window before NU8 as checked without asking a server (through the chain tip while the tip is
-//! before NU8, and through the block before NU8 from NU8 on). A window a server answers is stored with
-//! [`store_history`], in the order librustzcash requires, and then recorded as checked through
-//! the request [`address_request`] rebuilds from the fields the caller was given.
+//! librustzcash asks for a post-quantum receiver's history through `TransactionsInvolvingAddress`
+//! requests, one per receiver, each from the first height not yet checked through the chain tip,
+//! inclusive. No post-quantum transparent output can exist before NU8, so librustzcash itself
+//! asks for no history before NU8 (a request starts no earlier than NU8's height) and none on a
+//! network where NU8 does not activate. A reply a server sends is stored with [`store_history`], in
+//! the order librustzcash requires, and then recorded as checked through the request
+//! [`address_request`] rebuilds from the fields the caller was given.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,11 +23,13 @@ use zcash_client_backend::{
 };
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::{
-    consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters},
+    consensus::{BlockHeight, BranchId, Parameters},
     constants::MAX_BLOCK_BYTES,
 };
 
 use crate::error_report::{ClassifiedError, ErrorKind};
+
+pub(crate) mod tor_reply;
 
 #[cfg(test)]
 mod tests;
@@ -38,130 +40,6 @@ const STORE_CONTEXT: &str = "store_pq_history";
 /// The FFI value of an absent `block_range_end` or `request_at`, as
 /// `zcashlc_transaction_data_requests` returns it.
 const ABSENT: i64 = -1;
-
-/// When NU8 activates on the wallet's network, as far as the SDK knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Nu8Height {
-    /// NU8 activates at this height.
-    Known(BlockHeight),
-    /// The network's parameters give no NU8 height. Only a custom network registered without one
-    /// gives none, and there the missing height is a placeholder rather than a statement that the
-    /// chain never activates NU8.
-    Unknown,
-}
-
-impl Nu8Height {
-    /// NU8's activation height on `network`.
-    pub(crate) fn of(network: &impl Parameters) -> Self {
-        network
-            .activation_height(NetworkUpgrade::Nu8)
-            .map_or(Self::Unknown, Self::Known)
-    }
-}
-
-/// The height through which the history of a post-quantum receiver from `range_start` on is
-/// empty without asking a server, if any: the block before NU8, when `range_start` is before it.
-///
-/// No post-quantum transparent output can exist before NU8. Where NU8's height is unknown
-/// ([`Nu8Height::Unknown`]), nothing is: recording history as checked is permanent, and the chain
-/// may activate NU8 at a height the SDK is not told.
-pub(crate) fn empty_through(range_start: BlockHeight, nu8: Nu8Height) -> Option<BlockHeight> {
-    match nu8 {
-        // `range_start < nu8`, so `nu8` is at least 1 and `nu8 - 1` does not saturate.
-        Nu8Height::Known(nu8) if range_start < nu8 => Some(nu8 - 1),
-        Nu8Height::Known(_) | Nu8Height::Unknown => None,
-    }
-}
-
-/// What [`complete_pre_upgrade_history`] did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PreUpgradeHistory {
-    /// Every post-quantum history request that started before NU8, if there was any, was recorded
-    /// as checked through the block before NU8, or through the chain tip while the tip is before
-    /// NU8. The wallet's next request then starts after that height.
-    Completed,
-    /// NU8's height on the network is unknown ([`Nu8Height::Unknown`]), so nothing was recorded.
-    /// No server may be asked for the history either: it could not be recorded as checked.
-    Nu8HeightUnknown,
-}
-
-/// Why [`complete_pre_upgrade_history`] failed.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub(crate) enum CompletionError<DbE> {
-    /// Reading the wallet's transaction data requests failed.
-    #[error("reading the wallet's transaction data requests failed: {0}")]
-    Read(DbE),
-    /// The request that records a window as checked could not be built.
-    #[error("the request completing post-quantum history could not be built: {0}")]
-    Rebuild(RebuildError),
-    /// Recording a window as checked failed.
-    #[error("recording post-quantum history as checked failed: {0}")]
-    Notify(DbE),
-}
-
-/// Records, with no server call, the history of every post-quantum receiver that the wallet asks
-/// about from a height before NU8 as checked through the block before NU8, in one step per
-/// receiver.
-///
-/// The wallet accepts a notification only for the last height of the request it names, so each
-/// request is rebuilt to end right after the block before NU8: the same receiver, start, request
-/// time and filters. The request time does not matter here, as no server is asked. While the
-/// chain tip is before NU8 the wallet records the history through the tip instead, so the next
-/// request starts after the tip; from NU8 on it records through the block before NU8, and the
-/// next request starts at NU8.
-pub(crate) fn complete_pre_upgrade_history<W>(
-    db: &mut W,
-    nu8: Nu8Height,
-) -> Result<PreUpgradeHistory, CompletionError<<W as WalletRead>::Error>>
-where
-    W: WalletRead + WalletWrite,
-{
-    if nu8 == Nu8Height::Unknown {
-        return Ok(PreUpgradeHistory::Nu8HeightUnknown);
-    }
-    let requests = db
-        .transaction_data_requests()
-        .map_err(CompletionError::Read)?;
-    let mut completed: usize = 0;
-    for request in requests {
-        let TransactionDataRequest::TransactionsInvolvingAddress(request) = request else {
-            continue;
-        };
-        if request.address().pq_p2sh().is_none() {
-            continue;
-        }
-        let Some(through) = empty_through(request.block_range_start(), nu8) else {
-            continue;
-        };
-        let completion = completion_request(&request, through).map_err(CompletionError::Rebuild)?;
-        db.notify_address_checked(completion, through)
-            .map_err(CompletionError::Notify)?;
-        completed += 1;
-    }
-    debug!("post-quantum history before NU8 completed locally for {completed} requests");
-    Ok(PreUpgradeHistory::Completed)
-}
-
-/// `request` rebuilt to end right after `through`: the same receiver, start, request time and
-/// filters.
-fn completion_request(
-    request: &TransactionsInvolvingAddress,
-    through: BlockHeight,
-) -> Result<TransactionsInvolvingAddress, RebuildError> {
-    let end = u32::from(through)
-        .checked_add(1)
-        .map(BlockHeight::from_u32)
-        .ok_or(RebuildError::NoHeightAfter(through))?;
-    address_request_of(TransactionDataRequest::transactions_involving_address(
-        request.address(),
-        request.block_range_start(),
-        Some(end),
-        request.request_at(),
-        request.tx_status_filter().clone(),
-        request.output_status_filter().clone(),
-    ))
-}
 
 /// The payload of `request`, which `TransactionDataRequest::transactions_involving_address` built.
 fn address_request_of(
@@ -180,9 +58,6 @@ fn address_request_of(
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub(crate) enum RebuildError {
-    /// The request would end right after this height, the last one a block can have.
-    #[error("no block height follows {0}")]
-    NoHeightAfter(BlockHeight),
     /// The address is not the lookup address of a transparent receiver on the wallet's network.
     #[error("the address is not the lookup address of a transparent receiver")]
     NotALookupAddress,

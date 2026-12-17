@@ -223,7 +223,7 @@ public enum ZcashErrorCode: String {
     case rustProposalScanRequired = "ZRUST0153"
     /// The spendable balance does not cover this payment and its fee.
     case rustProposalInsufficientFunds = "ZRUST0154"
-    /// The transaction would spend too many notes to fit in a block.
+    /// The transaction would be too large for the network to relay or for the size bound it was proposed under.
     case rustProposalTransactionTooLarge = "ZRUST0174"
     /// The recipient cannot receive a memo.
     case rustProposalTransparentMemo = "ZRUST0175"
@@ -461,8 +461,6 @@ public enum ZcashErrorCode: String {
     case rustQuantumSafeMove = "ZRUST0201"
     /// The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass.
     case rustCreateToAddressQuantumSafeSeedRequired = "ZRUST0202"
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    case rustCompletePreUpgradePostQuantumHistory = "ZRUST0203"
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     case rustNotifyAddressChecked = "ZRUST0204"
     /// Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory

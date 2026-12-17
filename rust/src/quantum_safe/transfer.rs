@@ -5,7 +5,8 @@
 //! now, an exact value from a shielded pool, or every legacy transparent output. The fee is
 //! deducted from the payment, and change returns as one internal Ironwood note. librustzcash does
 //! the selection and the pricing, see [`quote_move_to_pq_receiver`]; this module converts the
-//! caller's sources, runs both calls with ZIP 317 fees, and classifies their refusals.
+//! caller's sources, runs both calls with ZIP 317 fees and the relay limit of ZIP 273
+//! ([`MaxTransactionSize::ZIP_273_DEFAULT`]), and classifies their refusals.
 
 use std::fmt;
 
@@ -22,7 +23,7 @@ use zcash_client_backend::{
         },
     },
     fees::StandardFeeRule,
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
 };
 use zcash_protocol::{consensus::Parameters, value::Zatoshis};
 
@@ -151,7 +152,15 @@ where
     <DbT as InputSource>::NoteRef: fmt::Display,
     P: Parameters,
 {
-    quote_move_to_pq_receiver(db, params, account, sources, confirmations_policy).map_err(|e| {
+    quote_move_to_pq_receiver(
+        db,
+        params,
+        account,
+        sources,
+        confirmations_policy,
+        MaxTransactionSize::ZIP_273_DEFAULT,
+    )
+    .map_err(|e| {
         debug!("{QUOTE_CONTEXT} failed: {e}");
         ClassifiedError::classify_quantum_safe_move(QUOTE_CONTEXT, &e)
     })
@@ -174,7 +183,15 @@ where
     <DbT as InputSource>::NoteRef: fmt::Display,
     P: Parameters,
 {
-    propose_move_to_pq_receiver(db, params, account, sources, confirmations_policy).map_err(|e| {
+    propose_move_to_pq_receiver(
+        db,
+        params,
+        account,
+        sources,
+        confirmations_policy,
+        MaxTransactionSize::ZIP_273_DEFAULT,
+    )
+    .map_err(|e| {
         debug!("{PROPOSE_CONTEXT} failed: {e}");
         ClassifiedError::classify_quantum_safe_move(PROPOSE_CONTEXT, &e)
     })

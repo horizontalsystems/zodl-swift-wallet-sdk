@@ -58,7 +58,7 @@ pub(crate) fn too_large() -> ProposalError {
     }
 }
 
-/// A transaction too large for a block is its own kind when proposing: as a wallet error from
+/// A transaction too large to propose is its own kind when proposing: as a wallet error from
 /// proposing, and as the bare proposal error a size check returns.
 #[test]
 fn an_oversized_transaction_is_classified_as_too_large() {
@@ -127,8 +127,8 @@ fn every_form_of_a_transparent_memo_is_classified_alike() {
     );
 }
 
-/// Building transactions, and the migration lanes, classify as they always have: none of the
-/// proposing categories is lifted, so each keeps the kind and message it had.
+/// Building transactions and the turnstile classify as they always have: none of the proposing
+/// categories is lifted, so each keeps the kind and message it had.
 #[test]
 fn classify_keeps_the_kinds_it_always_had() {
     let cases: [(TestError, ErrorKind, &str); 4] = [

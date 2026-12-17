@@ -102,18 +102,6 @@ enum TransactionDataRequest: Equatable {
     case transactionsInvolvingAddress(TransactionsInvolvingAddress)
 }
 
-/// What `ZcashRustBackendWelding.completePreUpgradePostQuantumHistory()` did.
-enum PreUpgradePostQuantumHistory: Equatable {
-    /// Every post-quantum history request that started before NU8, if there was any, is recorded
-    /// as checked: through the chain tip while the tip is before NU8, so the next request starts after it, and through
-    /// the block before NU8 from NU8 on, so the next request starts at NU8.
-    case completed
-    /// NU8's activation height on the wallet's network is unknown, as on a custom network
-    /// registered without one, so nothing was recorded. No post-quantum history request may be
-    /// answered on this network: it could not be recorded as checked.
-    case upgradeHeightUnknown
-}
-
 /// One transaction of a server's reply to a post-quantum history request.
 struct PostQuantumHistoryTransaction: Equatable {
     /// The transaction's encoding, as the server sent it.
@@ -121,6 +109,21 @@ struct PostQuantumHistoryTransaction: Equatable {
     /// The height at which the transaction was mined, or `nil` when it is in the mempool or the
     /// height is unknown.
     let minedHeight: UInt32?
+}
+
+/// The limits the SDK's sync applies to a server's reply to a post-quantum history request as it reads it: it stops at
+/// the first transaction that passes one. A transport that reads a reply in one call, as the direct Tor connection does,
+/// reads it no further than that transaction, which it keeps, so that the sync meets it and decides on it as it does on
+/// a stream.
+struct PostQuantumHistoryLimits: Equatable {
+    /// The most transactions a reply holds, when their number is limited: for a request over more than one block.
+    let maxTransactions: Int?
+    /// The most bytes charged for a reply's transactions in all.
+    let byteBudget: Int
+    /// The longest transaction of a reply, in bytes.
+    let maxTransactionBytes: Int
+    /// The fewest bytes charged for each transaction of a reply, whatever its length.
+    let minTransactionBytes: Int
 }
 
 /// Metadata about the status of a transaction obtained by inspecting the chain state.

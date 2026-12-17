@@ -41,8 +41,9 @@ pub(crate) enum PcztCreationError<E> {
     /// The proposal pays a post-quantum receiver, which a PCZT cannot carry yet. It is
     /// classified, because a wallet can act on it: pay without a PCZT, or not at all.
     PqReceiverNotSupported(ClassifiedError),
-    /// The PCZT would exceed a ZIP 218 shielded action limit, which upstream checks only when it
-    /// builds the PCZT. It is classified, because a wallet can act on it: split the payment.
+    /// The PCZT would exceed a ZIP 218 shielded action limit, which upstream checks again when it
+    /// builds the PCZT, though the proposal was checked. It is classified, because a wallet can
+    /// act on it: split the payment.
     ShieldedActionLimitExceeded(ClassifiedError),
     /// Any other failure of `create_pczt_from_proposal`.
     Wallet(E),

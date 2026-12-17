@@ -15,11 +15,8 @@ use zcash_client_sqlite::AccountUuid;
 use zcash_protocol::{consensus::Parameters, value::ZatBalance};
 use zip32::DiversifierIndex;
 
-use crate::{
-    free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec,
-    wallet_summary::{PqBalanceMissing, SummaryWithPq},
-    zcashlc_string_free,
-};
+use crate::pq_history::tor_reply::ServerTransaction;
+use crate::{free_ptr_from_vec, free_ptr_from_vec_with, ptr_from_vec, zcashlc_string_free};
 
 pub(crate) mod sys;
 
@@ -555,8 +552,12 @@ pub struct AccountBalance {
     ironwood_balance: Balance,
 
     /// The value of the account's unspent post-quantum transparent coins, which `unshielded`
-    /// leaves out, counted the way a payment selects them: a coin is spendable from the
-    /// confirmation policy's untrusted confirmations and pending before that.
+    /// leaves out, as librustzcash's `AccountBalance::pq_balance` reports it.
+    ///
+    /// A coin is spendable when a payment may spend it under the confirmation policy's per-coin
+    /// confirmations: the policy's zero-confirmation shielding allowance does not make a coin
+    /// spendable here. A change coin without those confirmations is pending change, and any other
+    /// coin that is not spendable yet is pending spendability.
     quantum_safe_balance: Balance,
 
     /// The value of all unspent legacy transparent outputs belonging to the account,
@@ -571,21 +572,13 @@ pub struct AccountBalance {
 
 impl AccountBalance {
     /// The FFI view of `balance`.
-    ///
-    /// `pq_balance` is the account's post-quantum balance as a payment can spend it, which is not
-    /// the one in `balance` (see [`crate::wallet_summary`]).
-    pub(crate) fn new(
-        account_uuid: &AccountUuid,
-        balance: &data_api::AccountBalance,
-        pq_balance: &data_api::Balance,
-    ) -> Self {
+    pub(crate) fn new(account_uuid: &AccountUuid, balance: &data_api::AccountBalance) -> Self {
         Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),
             sapling_balance: Balance::new(balance.sapling_balance()),
             orchard_balance: Balance::new(balance.orchard_balance()),
             ironwood_balance: Balance::new(balance.ironwood_balance()),
-            // UPSTREAM(lrz): pq_balance follows the zero-conf shielding flag while payments need the untrusted confirmations (librustzcash #3717, closed upstream and to be replaced), so the Quantum Safe part is read under the payment policy
-            quantum_safe_balance: Balance::new(pq_balance),
+            quantum_safe_balance: Balance::new(balance.pq_balance()),
             unshielded: ZatBalance::from(balance.unshielded_balance().total()).into(),
         }
     }
@@ -699,20 +692,13 @@ pub struct WalletSummary {
 
 impl WalletSummary {
     /// The FFI view of `summary`.
-    pub(crate) fn some(summary_with_pq: SummaryWithPq<AccountUuid>) -> anyhow::Result<*mut Self> {
-        let summary = summary_with_pq.summary();
+    pub(crate) fn some(summary: data_api::WalletSummary<AccountUuid>) -> anyhow::Result<*mut Self> {
         let (account_balances, account_balances_len) = {
             let account_balances = summary
                 .account_balances()
                 .iter()
-                .map(|(uuid, balance)| {
-                    Ok(AccountBalance::new(
-                        uuid,
-                        balance,
-                        summary_with_pq.pq_balance(uuid)?,
-                    ))
-                })
-                .collect::<Result<Vec<AccountBalance>, PqBalanceMissing>>()?;
+                .map(|(uuid, balance)| AccountBalance::new(uuid, balance))
+                .collect::<Vec<AccountBalance>>();
 
             ptr_from_vec(account_balances)
         };
@@ -1233,6 +1219,117 @@ pub struct PqHistoryTransaction {
     /// `zcashlc_decrypt_and_store_transaction`, zero or a negative value means that the mined
     /// height is unknown: the transaction is in the mempool, or was mined in a fork of the chain.
     pub(crate) mined_height: i64,
+}
+
+/// One transaction of a server's reply to a post-quantum history request, as the server sent it,
+/// which `zcashlc_tor_lwd_conn_fetch_pq_history` returns.
+///
+/// # Safety
+///
+/// - `data` must be non-null and valid for reads for `data_len` bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `data` must not be mutated for the lifetime of the struct (up until
+///   [`zcashlc_free_pq_history_raw_transactions`] is called with the array that holds it).
+/// - The total size `data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of `pointer::offset`.
+#[repr(C)]
+pub struct PqHistoryRawTransaction {
+    /// The transaction's encoding.
+    data: *mut u8,
+    /// The length in bytes of `data`.
+    data_len: usize,
+    /// The height the server reports for the transaction, as the server reports it: lightwalletd
+    /// reports 0 for a transaction in the mempool and `u64::MAX` for one mined in a fork of the
+    /// chain.
+    height: u64,
+}
+
+impl PqHistoryRawTransaction {
+    /// `transaction`, its encoding handed to the caller, who frees it with the array that holds it.
+    fn from_rust(transaction: ServerTransaction) -> Self {
+        let (encoding, height) = transaction.into_parts();
+        let (data, data_len) = ptr_from_vec(encoding);
+        Self {
+            data,
+            data_len,
+            height: height.to_server(),
+        }
+    }
+
+    /// The transaction's encoding and reported height, for tests that read what the FFI returned.
+    ///
+    /// # Safety
+    ///
+    /// `self` must have been built by [`PqHistoryRawTransactions::ptr_from_vec`] and not freed.
+    #[cfg(test)]
+    pub(crate) unsafe fn to_parts(&self) -> (Vec<u8>, u64) {
+        let data = unsafe { std::slice::from_raw_parts(self.data, self.data_len) };
+        (data.to_vec(), self.height)
+    }
+}
+
+/// The transactions of a server's reply to a post-quantum history request, in the order the server
+/// sent them, which `zcashlc_tor_lwd_conn_fetch_pq_history` returns.
+///
+/// # Safety
+///
+/// - `ptr` must be non-null and must be valid for reads for
+///   `len * mem::size_of::<PqHistoryRawTransaction>()` many bytes, and it must be properly aligned.
+///   This means in particular:
+///   - The entire memory range pointed to by `ptr` must be contained within a single allocated
+///     object. Slices can never span across multiple allocated objects.
+///   - `ptr` must be non-null and aligned even for zero-length slices.
+///   - `ptr` must point to `len` consecutive properly initialized values of type
+///     [`PqHistoryRawTransaction`].
+/// - The total size `len * mem::size_of::<PqHistoryRawTransaction>()` of the slice pointed to by
+///   `ptr` must be no larger than `isize::MAX`. See the safety documentation of `pointer::offset`.
+#[repr(C)]
+pub struct PqHistoryRawTransactions {
+    ptr: *mut PqHistoryRawTransaction,
+    len: usize, // number of elems
+}
+
+impl PqHistoryRawTransactions {
+    /// `transactions`, in order, handed to the caller, who frees them with
+    /// [`zcashlc_free_pq_history_raw_transactions`].
+    pub(crate) fn ptr_from_vec(transactions: Vec<ServerTransaction>) -> *mut Self {
+        let transactions = transactions
+            .into_iter()
+            .map(PqHistoryRawTransaction::from_rust)
+            .collect();
+        let (ptr, len) = ptr_from_vec(transactions);
+        Box::into_raw(Box::new(Self { ptr, len }))
+    }
+
+    /// The transactions.
+    ///
+    /// # Safety
+    ///
+    /// `self` must have been built by [`PqHistoryRawTransactions::ptr_from_vec`] and not freed.
+    #[cfg(test)]
+    pub(crate) unsafe fn as_slice(&self) -> &[PqHistoryRawTransaction] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+/// Frees the transactions `zcashlc_tor_lwd_conn_fetch_pq_history` returned, and their encodings.
+///
+/// # Safety
+///
+/// - If `ptr` is non-null, it must point to a struct having the layout of
+///   [`PqHistoryRawTransactions`] that `zcashlc_tor_lwd_conn_fetch_pq_history` returned and that has
+///   not been freed. See the safety documentation of [`PqHistoryRawTransactions`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_free_pq_history_raw_transactions(
+    ptr: *mut PqHistoryRawTransactions,
+) {
+    if !ptr.is_null() {
+        let s: Box<PqHistoryRawTransactions> = unsafe { Box::from_raw(ptr) };
+        free_ptr_from_vec_with(s.ptr, s.len, |transaction| {
+            free_ptr_from_vec(transaction.data, transaction.data_len)
+        });
+        drop(s);
+    }
 }
 
 /// A request for transaction data enhancement, spentness check, or discovery

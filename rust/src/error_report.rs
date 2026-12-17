@@ -97,9 +97,9 @@ pub enum ErrorKind {
     /// The wallet has not scanned to a height it can anchor the transaction on: scan further,
     /// then retry.
     AnchorNotFound = 21,
-    /// The transaction would exceed the maximum size of a block, or the size bound the caller
-    /// passed, because it spends too many notes. Raised when a proposal is made and again when
-    /// its transactions are built.
+    /// The transaction would exceed the relay limit of ZIP 273 or the size bound the caller
+    /// passed. Raised when a proposal is made, and when its transactions are built under a size
+    /// bound.
     TransactionTooLarge = 22,
     /// A memo was given for a recipient that cannot receive one, such as a transparent or
     /// ZIP 320 (TEX) address.
@@ -249,7 +249,7 @@ impl ClassifiedError {
             ProposalError::TransactionTooLarge { .. } => Self::new(
                 context,
                 ErrorKind::TransactionTooLarge,
-                "the transaction would spend too many notes to fit in a block",
+                "the transaction would exceed the size limit it was proposed under",
             ),
             ProposalError::Zip321(e) => Self::from_zip321_error(
                 context,
@@ -428,12 +428,14 @@ impl ClassifiedError {
     /// Classifies a failure from proposing a payment (`propose_transfer`, a payment URI, or the
     /// user's send-max), where the wallet explains the send-max categories to the user.
     ///
-    /// On top of [`Self::classify`], it reports a transaction too large for a block as
+    /// On top of [`Self::classify`], it reports a transaction too large to propose as
     /// [`ErrorKind::TransactionTooLarge`], a memo for a recipient that cannot receive one as
     /// [`ErrorKind::TransparentMemo`], a zero payment to a recipient paid only through a
     /// transparent output as [`ErrorKind::InvalidAmount`], and a shortfall found during change selection as
-    /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions,
-    /// and the migration lanes, use [`Self::classify`] alone, so they report as they always have.
+    /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions and
+    /// the turnstile use [`Self::classify`] alone, so they report as they always have. The
+    /// immediate migration lane adds only the oversized sweep to it; see
+    /// [`crate::propose_orchard_only_send_max`].
     pub fn classify_proposing<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
         context: &'static str,
         e: &WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,
@@ -524,9 +526,9 @@ impl ClassifiedError {
                 ErrorKind::AnchorNotFound,
                 "the wallet has not scanned far enough to anchor this payment; retry once scanning catches up",
             ),
-            // Upstream checks the ZIP 218 limits again when it builds a transaction or a PCZT, and
-            // a send-max or a Quantum Safe move is checked only then, so the refusal is the same
-            // kind here as when proposing.
+            // Upstream checks the ZIP 218 limits when it proposes a transaction and again when it
+            // builds a transaction or a PCZT, so the refusal is the same kind here as when
+            // proposing.
             WalletError::Proposal(e @ ProposalError::ShieldedActionLimitExceeded(_)) => {
                 return Self::classify_proposal(context, e);
             }

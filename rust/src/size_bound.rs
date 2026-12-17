@@ -1,23 +1,24 @@
-//! Holding a proposal to a size below what consensus allows.
+//! Holding a proposal to a size below what the network relays.
 //!
-//! Consensus caps a transaction at the size of a block, and `zcash_client_backend` already
-//! enforces that. A wallet often needs a tighter bound: relays refuse transactions well below a
-//! block, proving a transaction takes memory in proportion to its actions, and an external signer
-//! can only sign so many inputs or outputs at once. [`TransactionSizeBound`] states such a bound
-//! and [`enforce`] holds a proposal to it.
+//! Consensus caps a transaction at the size of a block, and nodes relay one only up to the default
+//! relay limit of ZIP 273, which `zcash_client_backend` holds every proposal the wallet makes to
+//! (`MaxTransactionSize::ZIP_273_DEFAULT`). A wallet often needs a tighter bound: proving a
+//! transaction takes memory in proportion to its actions, and an external signer can only sign so
+//! many inputs or outputs at once. [`TransactionSizeBound`] states such a bound and [`enforce`]
+//! holds a proposal to it.
 //!
 //! Every count here is `zcash_client_backend`'s own: the proposal's estimated serialized size
 //! (`Proposal::estimated_serialized_size`), the action counts the builder produces
 //! (`Step::orchard_action_count`, `Step::ironwood_action_count`, the Sapling builder's padding),
 //! and the step's input and output counts. Nothing is re-estimated here.
 //!
-//! The pinned `zcash_client_backend` has no bound of its own yet. When it gains one
-//! (`Proposal::check_transaction_size_within`), this module collapses to a conversion from
+//! The bound `zcash_client_backend` takes, `MaxTransactionSize`, caps the serialized size alone.
+//! When it gains caps on actions, inputs and outputs, this module collapses to a conversion from
 //! [`TransactionSizeBound`] into it, and [`enforce`] to a call of that check.
 //!
 //! A bound is applied only where a caller passes one: the user's send-max, proposing a transfer
 //! (to an address or from a payment URI), and creating transactions or a PCZT from a proposal.
-//! The migration lanes and shielding never take one, so they propose as they always have.
+//! The migration lanes and shielding never take one, so only the relay limit holds them.
 
 use std::fmt;
 

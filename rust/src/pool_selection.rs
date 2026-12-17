@@ -21,7 +21,7 @@ use zcash_client_backend::{
         },
     },
     fees::{SplitPolicy, StandardFeeRule},
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
     zip321::{Payment, TransactionRequest},
 };
 use zcash_protocol::{consensus::Parameters, memo::MemoBytes, value::Zatoshis};
@@ -143,7 +143,9 @@ pub(crate) struct TransferRequest {
 ///
 /// Always ZIP 317 fees, with change returned to Orchard. Locked outputs, which belong to another
 /// in-flight proposal, are never selected, and the selected inputs are not locked: the proposal
-/// is built to be signed and broadcast, not held open for a later commitment.
+/// is built to be signed and broadcast, not held open for a later commitment. A transaction of the
+/// proposal is held to the relay limit of ZIP 273 ([`MaxTransactionSize::ZIP_273_DEFAULT`]), above
+/// which nodes do not relay it, as well as to `request`'s size bound.
 ///
 /// `context` names the FFI entry point, as [`ClassifiedError::new`] describes. A failure is
 /// returned classified by [`ClassifiedError::classify_greedy_proposing`], as a send-max failure
@@ -180,6 +182,7 @@ where
         request.payments,
         request.confirmations_policy,
         &request.spend_policy,
+        MaxTransactionSize::ZIP_273_DEFAULT,
         lock_inputs,
         proposed_version,
     )

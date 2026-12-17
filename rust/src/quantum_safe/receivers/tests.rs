@@ -256,12 +256,12 @@ fn provisioning_reports_an_account_left_without_its_receiver() {
     assert_eq!(first_receiver_set_up(&[key_at(0), key_at(1)]), Ok(()));
 }
 
-/// An account whose receiver is stored without its key, which librustzcash does not register
-/// again, is reported as not set up rather than as set up.
+/// An account whose receiver is stored without its key is set up by provisioning: librustzcash
+/// registers the key the seed derives for a stored receiver that lacks one.
 #[test]
-fn an_account_whose_receiver_has_no_key_is_not_set_up() {
-    let (_dir, path, account) =
-        temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &wallet_seed());
+fn an_account_whose_receiver_has_no_key_gets_its_key_registered() {
+    let seed = wallet_seed();
+    let (_dir, path, account) = temp_wallet_db_with_seed_account(NETWORK_ID_TESTNET, &seed);
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute(
@@ -271,12 +271,13 @@ fn an_account_whose_receiver_has_no_key_is_not_set_up() {
         )
         .unwrap();
     let mut db = open(&path, NETWORK_ID_TESTNET);
+    assert!(origins(&db, account).is_empty(), "the key is removed");
 
-    let refused = provision_pq_receivers(&mut db, account, wallet_seed());
+    provision_pq_receivers(&mut db, account, wallet_seed()).expect("the account is set up");
 
-    assert!(
-        matches!(refused, Err(ProvisionReceiversError::NotSetUp)),
-        "{refused:?}"
+    assert_eq!(
+        origins(&db, account),
+        vec![expected_first_key(&seed, NetworkType::Test)]
     );
 }
 

@@ -42,6 +42,15 @@ class DarksideWalletService: LightWalletService {
         try service.getTaddressTransactions(request, mode: mode)
     }
 
+    func getPostQuantumHistory(
+        _ request: ZODLSwiftWalletSDK.TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<ZODLSwiftWalletSDK.RawTransaction, any Error> {
+        try service.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
+    }
+
     var connectionStateChange: ((ZODLSwiftWalletSDK.ConnectionState, ZODLSwiftWalletSDK.ConnectionState) -> Void)? {
         get { service.connectionStateChange }
         set { service.connectionStateChange = newValue }
@@ -83,6 +92,10 @@ class DarksideWalletService: LightWalletService {
 
     func fetchUTXOs(for tAddresses: [String], height: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<UnspentTransactionOutputEntity, Error> {
         try service.fetchUTXOs(for: tAddresses, height: height, mode: mode)
+    }
+
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try service.getAddressUtxos(request, mode: mode)
     }
 
     func latestBlockHeight(mode: ServiceMode) async throws -> BlockHeight {

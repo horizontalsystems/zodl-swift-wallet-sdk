@@ -59,7 +59,7 @@ struct GiftCardRoundTiming {
 /// Redeems a gift card in one or more rounds, each one claim transaction held to a size bound.
 ///
 /// A card funded with many small notes can need more inputs than one transaction may spend within
-/// the bound (or a block). Redeeming it then takes rounds: each sends the most that fits, waits
+/// the bound (or the relay limit). Redeeming it then takes rounds: each sends the most that fits, waits
 /// for that round's transactions to be mined, and proposes again over the notes left. The notes a
 /// round leaves behind are never touched by it, so waiting is for detecting a rejection and
 /// keeping the mempool clean, not for availability; and because librustzcash never selects the

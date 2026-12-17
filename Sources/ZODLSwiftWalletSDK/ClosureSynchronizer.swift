@@ -68,7 +68,7 @@ public protocol ClosureSynchronizer {
     /// When the account has no spendable balance, or its balance cannot cover the fee, this method throws
     /// `ZcashError.rustProposalInsufficientFunds(available:required:)` (`ZRUST0154`), carrying both amounts;
     /// a wallet still catching up throws `ZcashError.rustProposalScanRequired` (`ZRUST0153`). A balance spread
-    /// over more notes than one transaction can spend within the block size limit throws
+    /// over more notes than one transaction can spend within the relay limit of ZIP 273 (320,000 bytes) throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) here rather than when the transaction is
     /// created; a memo for a transparent or TEX recipient throws `ZcashError.rustProposalTransparentMemo`
     /// (`ZRUST0175`); and a recipient with no receiver this wallet can pay throws

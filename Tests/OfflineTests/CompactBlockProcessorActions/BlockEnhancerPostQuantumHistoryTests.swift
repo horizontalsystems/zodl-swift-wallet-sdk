@@ -1,8 +1,8 @@
 //
 //  BlockEnhancerPostQuantumHistoryTests.swift
 //
-//  Verifies how `BlockEnhancerImpl.enhance` answers the wallet's post-quantum history requests: the part before NU8
-//  locally, the rest only from a server that supports it, and each request recorded as checked only after the server's
+//  Verifies how `BlockEnhancerImpl.enhance` answers the wallet's post-quantum history requests: only from a server
+//  that supports it, and each request recorded as checked only after the server's
 //  whole reply to it is stored.
 //
 
@@ -17,12 +17,23 @@ private let nu8: UInt32 = 4_726_000
 /// The widest range the wallet asks about at once, as it issues post-quantum history requests after NU8.
 private let window: UInt32 = 121
 
+/// How the server was asked for one reply, beside the range `Recorded.fetched` holds.
+private struct Asked: Sendable, Equatable {
+    let limits: PostQuantumHistoryLimits
+    let networkType: NetworkType
+    let mode: ServiceMode
+}
+
 /// What a wallet was asked to store and record. The generated mock closures are not isolated.
 private struct Recorded: Sendable {
     /// The start of the next request for each receiver, by lookup address.
     var starts: [String: UInt32]
     /// The ranges the server was asked about, in order.
     var fetched: [BlockRange] = []
+    /// How the server was asked for each reply, in the order of `fetched`.
+    var asked: [Asked] = []
+    /// How many transactions of each reply the direct Tor connection returned, in the order of `fetched`.
+    var returnedOverTor: [Int] = []
     /// The replies stored, in order.
     var stored: [[PostQuantumHistoryTransaction]] = []
     /// The heights each receiver was recorded as checked through, in order.
@@ -34,14 +45,18 @@ private struct Recorded: Sendable {
 private final class PostQuantumHistoryWallet: Sendable {
     let tip: UInt32
     let requestAt: Date?
+    /// Whether a request runs from its start through the chain tip, as librustzcash issues it since 0.26.0, instead of
+    /// being limited to the widest range the wallet asks about at once.
+    let throughTheTip: Bool
     private let state: OSAllocatedUnfairLock<Recorded>
 
-    init(addresses: [String], tip: UInt32, requestAt: Date? = nil) {
+    init(addresses: [String], tip: UInt32, requestAt: Date? = nil, throughTheTip: Bool = false, firstStart: UInt32 = nu8) {
         self.tip = tip
         self.requestAt = requestAt
+        self.throughTheTip = throughTheTip
         var starts: [String: UInt32] = [:]
         for address in addresses {
-            starts[address] = nu8
+            starts[address] = firstStart
         }
         state = OSAllocatedUnfairLock(initialState: Recorded(starts: starts))
     }
@@ -55,7 +70,7 @@ private final class PostQuantumHistoryWallet: Sendable {
             address: address,
             isPostQuantum: true,
             blockRangeStart: start,
-            blockRangeEnd: min(tip, start + window - 1) + 1,
+            blockRangeEnd: (throughTheTip ? tip : min(tip, start + window - 1)) + 1,
             requestAt: requestAt,
             txStatusFilter: .mined,
             outputStatusFilter: .all
@@ -73,6 +88,17 @@ private final class PostQuantumHistoryWallet: Sendable {
 
     func fetched(_ filter: TransparentAddressBlockFilter) {
         state.withLock { $0.fetched.append(filter.range) }
+    }
+
+    func fetched(_ filter: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode) {
+        state.withLock { recorded in
+            recorded.fetched.append(filter.range)
+            recorded.asked.append(Asked(limits: limits, networkType: networkType, mode: mode))
+        }
+    }
+
+    func returnedOverTor(_ count: Int) {
+        state.withLock { $0.returnedOverTor.append(count) }
     }
 
     func store(_ transactions: [PostQuantumHistoryTransaction]) {
@@ -118,7 +144,8 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
             metrics: SDKMetricsImpl(),
             service: service,
             logger: OSLogger(logLevel: .debug),
-            sdkFlags: SDKFlags(torEnabled: torEnabled, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: torEnabled, exchangeRateEnabled: false),
+            networkType: .testnet
         )
     }
 
@@ -128,14 +155,10 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         return repository
     }
 
-    /// A Rust backend serving `wallet`'s requests, whose history before NU8 completes with `completion`.
-    private func rustBackend(
-        for wallet: PostQuantumHistoryWallet,
-        completion: PreUpgradePostQuantumHistory = PreUpgradePostQuantumHistory.completed
-    ) -> ZcashRustBackendWeldingMock {
+    /// A Rust backend serving `wallet`'s requests.
+    private func rustBackend(for wallet: PostQuantumHistoryWallet) -> ZcashRustBackendWeldingMock {
         let rustBackend = ZcashRustBackendWeldingMock()
         rustBackend.transactionDataRequestsClosure = { wallet.requests() }
-        rustBackend.completePreUpgradePostQuantumHistoryReturnValue = completion
         rustBackend.storePostQuantumHistoryClosure = { wallet.store($0) }
         rustBackend.notifyAddressCheckedAsOfClosure = { wallet.notify($0, asOf: $1) }
         return rustBackend
@@ -163,13 +186,69 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         let info = LightWalletdInfoMock()
         info.underlyingPqTransparentSupport = supported
         service.getInfoModeReturnValue = info
-        service.getTaddressTransactionsModeClosure = { filter, _ in
-            wallet.fetched(filter)
+        service.getPostQuantumHistoryLimitsNetworkTypeModeClosure = { filter, limits, networkType, mode in
+            wallet.fetched(filter, limits: limits, networkType: networkType, mode: mode)
             return AsyncThrowingStream { continuation in
                 reply(continuation, filter.range)
             }
         }
         return service
+    }
+
+    /// A server reached over the direct Tor connection, whose info is the one `TorLwdConn` decodes from `infoBytes`, the
+    /// bytes `zcashlc_tor_lwd_conn_get_info` returns, and which answers each request with what the Tor call returns for
+    /// `serverReply`: the reply read no further than its first transaction past one of the limits it is given, which is
+    /// kept, as `zcashlc_tor_lwd_conn_fetch_pq_history` reads it.
+    private func torService(
+        for wallet: PostQuantumHistoryWallet,
+        infoBytes: Data,
+        serverReply: @escaping @Sendable (BlockRange) -> [RawTransaction]
+    ) throws -> LightWalletServiceMock {
+        let service = LightWalletServiceMock()
+        service.getInfoModeReturnValue = try TorLwdConn.lightdInfo(from: infoBytes)
+        service.getPostQuantumHistoryLimitsNetworkTypeModeClosure = { filter, limits, networkType, mode in
+            wallet.fetched(filter, limits: limits, networkType: networkType, mode: mode)
+            let returned = Self.readAsTheTorCallReads(serverReply(filter.range), within: limits)
+            wallet.returnedOverTor(returned.count)
+            var remaining = returned.makeIterator()
+            return AsyncThrowingStream { remaining.next() }
+        }
+        return service
+    }
+
+    /// The transactions of `reply` the Tor call returns: all of them, or those through the first that passes one of
+    /// `limits`, in the order the Rust layer checks them.
+    private static func readAsTheTorCallReads(_ reply: [RawTransaction], within limits: PostQuantumHistoryLimits) -> [RawTransaction] {
+        var returned: [RawTransaction] = []
+        var charged = 0
+        for transaction in reply {
+            returned.append(transaction)
+            charged += max(transaction.data.count, limits.minTransactionBytes)
+            let pastCount = limits.maxTransactions.map { returned.count > $0 } ?? false
+            if pastCount || transaction.data.count > limits.maxTransactionBytes || charged > limits.byteBudget {
+                break
+            }
+        }
+        return returned
+    }
+
+    /// The info of a v0.7.0 server that supports post-quantum history, encoded as `zcashlc_tor_lwd_conn_get_info` returns
+    /// it: field 19, `pq_transparent_support`, set to true, and nothing else. `lightd_info_tests.rs` checks that the Rust
+    /// layer encodes the flag so.
+    private static let torInfoWithSupport = Data([0x98, 0x01, 0x01])
+
+    /// The info of a server that does not support post-quantum history, as `zcashlc_tor_lwd_conn_get_info` returns it:
+    /// field 19 is false, so it is not encoded.
+    private static let torInfoWithoutSupport = Data()
+
+    /// The limits the sync reads a reply over `blocks` blocks within.
+    private static func limits(blocks: UInt32) -> PostQuantumHistoryLimits {
+        PostQuantumHistoryLimits(
+            maxTransactions: blocks > 1 ? 12_100 : nil,
+            byteBudget: Int(blocks) * 2_000_000,
+            maxTransactionBytes: 2_000_000,
+            minTransactionBytes: 20
+        )
     }
 
     private static func minedTransaction(at height: UInt64) -> RawTransaction {
@@ -219,7 +298,6 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(recorded.fetched.first?.start.height, UInt64(nu8))
         XCTAssertEqual(recorded.fetched.first?.end.height, UInt64(nu8 + 120))
         XCTAssertEqual(service.getInfoModeCallsCount, 1)
-        XCTAssertEqual(rustBackend.completePreUpgradePostQuantumHistoryCallsCount, 1)
         XCTAssertFalse(rustBackend.decryptAndStoreTransactionTxBytesMinedHeightCalled)
     }
 
@@ -232,28 +310,143 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
         XCTAssertEqual(service.getInfoModeCallsCount, 1)
+        XCTAssertFalse(service.getPostQuantumHistoryLimitsNetworkTypeModeCalled)
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// Over Tor, a server that supports post-quantum history says so in the info the direct Tor connection decodes, and is
+    /// asked for it through that connection: the first 121-block window of the request, on a circuit of its own, within the
+    /// limits the sync reads a reply within, naming the wallet's network. The reply is stored, and the request is recorded
+    /// as checked through the window's last height.
+    func testOverTorASupportingServerAnswersPostQuantumHistory() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithSupport) { _ in
+            [Self.minedTransaction(at: UInt64(nu8 + 5))]
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(service.getInfoModeReceivedMode, ServiceMode.defaultTor)
+        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
+        XCTAssertEqual(recorded.fetched.first?.start.height, UInt64(nu8))
+        XCTAssertEqual(recorded.fetched.first?.end.height, UInt64(nu8 + 120))
+        XCTAssertEqual(
+            recorded.asked.first,
+            Asked(limits: Self.limits(blocks: window), networkType: .testnet, mode: .uniqueTor)
+        )
+        XCTAssertEqual(recorded.asked.map(\.mode), Array(repeating: ServiceMode.uniqueTor, count: recorded.fetched.count))
+        XCTAssertEqual(
+            recorded.stored.first,
+            [PostQuantumHistoryTransaction(rawTransaction: [0x07, 0x00, 0x00, 0x80], minedHeight: nu8 + 5)]
+        )
+        XCTAssertEqual(recorded.notified[first]?.first, BlockHeight(nu8 + 120))
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8 + 120), BlockHeight(nu8 + 241), BlockHeight(nu8 + 300)])
+    }
+
+    /// Over Tor, a server whose info says it does not support post-quantum history is not asked for it, and nothing is
+    /// recorded.
+    func testOverTorAServerWithoutSupportIsNotAsked() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithoutSupport) { _ in
+            [Self.minedTransaction(at: UInt64(nu8 + 5))]
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(service.getInfoModeReceivedMode, ServiceMode.defaultTor)
+        XCTAssertFalse(service.getPostQuantumHistoryLimitsNetworkTypeModeCalled)
         XCTAssertFalse(service.getTaddressTransactionsModeCalled)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 
-    /// Over Tor, the server's info reaches the SDK through librustzcash's copy of the lightwalletd protocol, which has no
-    /// post-quantum flag, so even a v0.7.0 server that supports post-quantum history reads as unsupported. No post-quantum
-    /// history is asked for and nothing is recorded, although the history before NU8 is still completed locally.
-    func testOverTorASupportingServerReadsAsUnsupportedAndNothingIsAsked() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+    /// Over Tor, a window whose reply passes the count limit is read no further than its 12,101st transaction, and is asked
+    /// again in halves as over gRPC: each piece that fits is stored and recorded through its own last height, and each ask
+    /// names the limits of its own range.
+    func testOverTorABusyWindowIsAskedAgainInHalves() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 120)
         let rustBackend = rustBackend(for: wallet)
-        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
-        // A v0.7.0 server's info as the Tor connection decodes it: the flag is unset, whatever the server sent.
-        var torInfo = LightdInfo()
-        torInfo.lightwalletProtocolVersion = "v0.7.0"
-        service.getInfoModeReturnValue = torInfo
+        let busy = 20_000
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithSupport) { range in
+            let count = range.start.height == UInt64(nu8) && range.end.height - range.start.height + 1 > 60 ? busy : 1
+            return Array(repeating: Self.minedTransaction(at: UInt64(nu8 + 5)), count: count)
+        }
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
 
-        XCTAssertTrue(rustBackend.completePreUpgradePostQuantumHistoryCalled)
-        XCTAssertEqual(service.getInfoModeReceivedMode, ServiceMode.defaultTor)
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.map { $0.start.height }, [UInt64(nu8), UInt64(nu8), UInt64(nu8 + 60)])
+        XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 120)])
+        XCTAssertEqual(recorded.asked.map(\.limits), [Self.limits(blocks: 121), Self.limits(blocks: 60), Self.limits(blocks: 61)])
+        XCTAssertEqual(recorded.asked.map(\.mode), [.uniqueTor, .uniqueTor, .uniqueTor])
+        // The busy window's reply ends at the transaction that passes the count limit, which the sync reads and stops at.
+        XCTAssertEqual(recorded.returnedOverTor, [BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1, 1, 1])
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8 + 59), BlockHeight(nu8 + 120)])
+        XCTAssertEqual(recorded.stored.map(\.count), [1, 1])
+    }
+
+    /// Over Tor, a window busy in every piece is read one block at a time, as over gRPC. A request over one block is asked
+    /// with no count limit, and its reply is stored whatever its count.
+    func testOverTorAWindowBusyInEveryPieceIsReadOneBlockAtATime() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 3)
+        let rustBackend = rustBackend(for: wallet)
+        let busy = BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithSupport) { _ in
+            Array(repeating: Self.minedTransaction(at: UInt64(nu8 + 1)), count: busy + 5)
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8), BlockHeight(nu8 + 1), BlockHeight(nu8 + 2), BlockHeight(nu8 + 3)])
+        XCTAssertEqual(recorded.stored.map(\.count), [busy + 5, busy + 5, busy + 5, busy + 5])
+        XCTAssertEqual(recorded.fetched.count, 8)
+        let oneBlockAsks = recorded.asked.filter { $0.limits.maxTransactions == nil }
+        XCTAssertEqual(oneBlockAsks.count, 4)
+        XCTAssertEqual(oneBlockAsks.map(\.limits), Array(repeating: Self.limits(blocks: 1), count: 4))
+    }
+
+    /// Over Tor, a reply whose transactions together pass the byte budget is read no further than the transaction that
+    /// passes it, and fails the request as over gRPC: nothing of it is stored, nothing is recorded, and the request is not
+    /// asked again in the pass.
+    func testOverTorAReplyOverTheByteBudgetIsNeitherStoredNorRecorded() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let longest = Data(count: BlockEnhancerImpl.maxTransactionBytes)
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithSupport) { _ in
+            Array(repeating: Self.minedTransaction(at: UInt64(nu8 + 5), data: longest), count: Self.longestTransactionsWithinTheBudget)
+                + Array(repeating: Self.minedTransaction(at: UInt64(nu8 + 6)), count: 50)
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        // The 121 longest transactions fill the budget; the next one passes it and is the last the Tor call returns.
+        XCTAssertEqual(wallet.recorded.returnedOverTor, [Self.longestTransactionsWithinTheBudget + 1])
+        XCTAssertEqual(wallet.recorded.fetched.count, 1)
+        XCTAssertEqual(wallet.recorded.asked.first?.limits, Self.limits(blocks: window))
+        XCTAssertTrue(wallet.recorded.stored.isEmpty)
+        XCTAssertTrue(wallet.recorded.notified.isEmpty)
+    }
+
+    /// Over Tor, a transaction longer than the largest block is the last the Tor call returns, and fails the request as over
+    /// gRPC: nothing of the reply is stored, and nothing is recorded.
+    func testOverTorATransactionLongerThanABlockFailsTheRequest() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
+        let rustBackend = rustBackend(for: wallet)
+        let oversized = Data(count: BlockEnhancerImpl.maxTransactionBytes + 1)
+        let service = try torService(for: wallet, infoBytes: Self.torInfoWithSupport) { _ in
+            [Self.minedTransaction(at: UInt64(nu8 + 5)), Self.minedTransaction(at: UInt64(nu8 + 6), data: oversized)]
+                + Array(repeating: Self.minedTransaction(at: UInt64(nu8 + 7)), count: 50)
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service, torEnabled: true).enhance(at: 0...1) { _ in }
+
+        XCTAssertEqual(wallet.recorded.returnedOverTor, [2])
+        XCTAssertEqual(wallet.recorded.fetched.count, 1)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
@@ -267,7 +460,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
+        XCTAssertFalse(service.getPostQuantumHistoryLimitsNetworkTypeModeCalled)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 
@@ -282,7 +475,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
-        XCTAssertEqual(service.getTaddressTransactionsModeCallsCount, 1)
+        XCTAssertEqual(service.getPostQuantumHistoryLimitsNetworkTypeModeCallsCount, 1)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
@@ -294,7 +487,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
         let failing = first
         let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
-        service.getTaddressTransactionsModeClosure = { filter, _ in
+        service.getPostQuantumHistoryLimitsNetworkTypeModeClosure = { filter, _, _, _ in
             asked.withLock { $0.append(filter.address) }
             return AsyncThrowingStream { continuation in
                 if filter.address == failing {
@@ -360,7 +553,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
             // Expected.
         }
 
-        XCTAssertEqual(service.getTaddressTransactionsModeCallsCount, 1)
+        XCTAssertEqual(service.getPostQuantumHistoryLimitsNetworkTypeModeCallsCount, 1)
         XCTAssertTrue(wallet.recorded.stored.isEmpty)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
@@ -387,6 +580,79 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 120)])
         XCTAssertEqual(recorded.notified[first], [BlockHeight(nu8 + 59), BlockHeight(nu8 + 120)])
         XCTAssertEqual(recorded.stored.map(\.count), [1, 1])
+    }
+
+    /// A request librustzcash issues over thousands of blocks is asked of the server over its first 121 blocks only, and is
+    /// recorded as checked through the last height asked. The rest is the wallet's next request.
+    func testARequestWiderThanTheWindowAsksOnlyItsFirst121Blocks() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.first?.start.height, UInt64(nu8))
+        XCTAssertEqual(recorded.fetched.first?.end.height, UInt64(nu8 + 120))
+        XCTAssertEqual(recorded.notified[first]?.first, BlockHeight(nu8 + 120))
+        for range in recorded.fetched {
+            XCTAssertLessThanOrEqual(range.end.height - range.start.height + 1, UInt64(window))
+        }
+    }
+
+    /// The next request starts after the height the last one was recorded through, and is asked over the next 121 blocks.
+    func testTheNextRoundAsksTheNextWindow() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.dropFirst().first?.start.height, UInt64(nu8 + 121))
+        XCTAssertEqual(recorded.fetched.dropFirst().first?.end.height, UInt64(nu8 + 241))
+        XCTAssertEqual(Array(recorded.notified[first]?.prefix(2) ?? []), [BlockHeight(nu8 + 120), BlockHeight(nu8 + 241)])
+    }
+
+    /// A reply over the count limit inside the first 121 blocks is asked again over the first half of that window, not of
+    /// the whole request.
+    func testHalvingStillWorksInsideTheWindow() async throws {
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 1_999, throughTheTip: true)
+        let rustBackend = rustBackend(for: wallet)
+        let busy = BlockEnhancerImpl.maxPostQuantumHistoryTransactions + 1
+        let service = service(for: wallet, supported: true) { continuation, range in
+            let count = range.start.height == UInt64(nu8) && range.end.height - range.start.height + 1 > 60 ? busy : 1
+            for _ in 0 ..< count {
+                continuation.yield(Self.minedTransaction(at: UInt64(nu8 + 5)))
+            }
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.start.height }), [UInt64(nu8), UInt64(nu8), UInt64(nu8 + 60)])
+        XCTAssertEqual(Array(recorded.fetched.prefix(3).map { $0.end.height }), [UInt64(nu8 + 120), UInt64(nu8 + 59), UInt64(nu8 + 180)])
+        XCTAssertEqual(Array(recorded.notified[first]?.prefix(2) ?? []), [BlockHeight(nu8 + 59), BlockHeight(nu8 + 180)])
+    }
+
+    /// A request that starts within 121 blocks of the top of the height range is asked through its own end, without the
+    /// window's end overflowing, and is recorded as checked through the last height asked.
+    func testARequestNearTheTopOfTheHeightRangeIsAskedThroughItsEnd() async throws {
+        let start = UInt32.max - 100
+        let tip = UInt32.max - 1
+        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: tip, throughTheTip: true, firstStart: start)
+        let rustBackend = rustBackend(for: wallet)
+        let service = service(for: wallet, supported: true) { continuation in
+            continuation.finish()
+        }
+
+        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
+
+        let recorded = wallet.recorded
+        XCTAssertEqual(recorded.fetched.map { $0.start.height }, [UInt64(start)])
+        XCTAssertEqual(recorded.fetched.map { $0.end.height }, [UInt64(tip)])
+        XCTAssertEqual(recorded.notified[first], [BlockHeight(tip)])
     }
 
     /// A window that is busy in every piece is read one block at a time, and a reply of one block is stored whatever its
@@ -528,9 +794,9 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         let reply = PacedTaddressReply(transactions: [oversized] + rest, ending: .afterTheLastFrame)
         let ohttp = reply.service()
         let service = service(for: wallet, supported: true) { _ in }
-        service.getTaddressTransactionsModeClosure = { filter, mode in
+        service.getPostQuantumHistoryLimitsNetworkTypeModeClosure = { filter, limits, networkType, mode in
             wallet.fetched(filter)
-            return try ohttp.getTaddressTransactions(filter, mode: mode)
+            return try ohttp.getPostQuantumHistory(filter, limits: limits, networkType: networkType, mode: mode)
         }
 
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
@@ -583,33 +849,6 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         XCTAssertEqual(wallet.recorded.notified[first], [BlockHeight(nu8 + 120)])
     }
 
-    /// Where NU8's height is unknown, no post-quantum history request is answered: the server is not asked, and nothing is
-    /// recorded.
-    func testUnknownUpgradeHeightSkipsPostQuantumHistory() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
-        let rustBackend = rustBackend(for: wallet, completion: PreUpgradePostQuantumHistory.upgradeHeightUnknown)
-        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
-
-        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
-
-        XCTAssertFalse(service.getInfoModeCalled)
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
-        XCTAssertTrue(wallet.recorded.notified.isEmpty)
-    }
-
-    /// When the history before NU8 cannot be completed, no post-quantum history request is answered in this pass.
-    func testFailedLocalCompletionSkipsPostQuantumHistory() async throws {
-        let wallet = PostQuantumHistoryWallet(addresses: [first], tip: nu8 + 300)
-        let rustBackend = rustBackend(for: wallet)
-        rustBackend.completePreUpgradePostQuantumHistoryThrowableError = ZcashError.rustCompletePreUpgradePostQuantumHistory("failed")
-        let service = service(for: wallet, supported: true, reply: Self.oneMinedTransaction)
-
-        _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
-
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
-        XCTAssertTrue(wallet.recorded.notified.isEmpty)
-    }
-
     /// A request the wallet asks to be answered later is left for a later pass: the server is not asked, and nothing is
     /// recorded.
     func testRequestDueLaterIsDeferred() async throws {
@@ -620,7 +859,7 @@ final class BlockEnhancerPostQuantumHistoryTests: XCTestCase {
         _ = try await makeEnhancer(rustBackend: rustBackend, service: service).enhance(at: 0...1) { _ in }
 
         XCTAssertFalse(service.getInfoModeCalled)
-        XCTAssertFalse(service.getTaddressTransactionsModeCalled)
+        XCTAssertFalse(service.getPostQuantumHistoryLimitsNetworkTypeModeCalled)
         XCTAssertTrue(wallet.recorded.notified.isEmpty)
     }
 

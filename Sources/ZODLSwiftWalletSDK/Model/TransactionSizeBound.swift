@@ -6,25 +6,27 @@
 import Foundation
 import libzcashlc
 
-/// Caps that hold a proposal's transactions below what consensus allows.
+/// Caps that hold a proposal's transactions below what the network relays.
 ///
-/// Consensus limits a transaction to the size of a block, and the SDK always enforces that. A
-/// wallet often needs a tighter bound: relays refuse transactions well below a block, proving a
-/// transaction takes memory in proportion to its shielded actions, and an external signer can
-/// only sign so many inputs or outputs in one transaction. Pass a bound to
-/// `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:sizeBound:)` and the other
-/// proposal and creation calls that take one; a proposal that exceeds it throws
-/// ``ZcashError/rustProposalTransactionTooLarge``, the same error a transaction too large for a
-/// block throws. A send-max is never cut down to fit: it sends everything spendable or fails.
+/// Consensus limits a transaction to the size of a block, and nodes relay one only up to the
+/// default relay limit of ZIP 273, 320,000 bytes. The SDK holds every proposal to the relay limit.
+/// A wallet often needs a tighter bound: proving a transaction takes memory in proportion to its
+/// shielded actions, and an external signer can only sign so many inputs or outputs in one
+/// transaction. Pass a bound to `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:sizeBound:)`
+/// and the other proposal and creation calls that take one; a proposal that exceeds it throws
+/// ``ZcashError/rustProposalTransactionTooLarge``, the same error a proposal too large to relay
+/// throws. A send-max is never cut down to fit: it sends everything spendable or fails.
 ///
-/// Every cap is optional; `nil` leaves that dimension to consensus. ``consensus`` caps nothing.
+/// Every cap is optional; `nil` leaves that dimension uncapped beyond the relay limit and
+/// consensus. ``consensus`` caps nothing.
 /// Combine bounds from different sources with ``intersect(_:)``.
 ///
 /// The counts are librustzcash's: actions are those the transaction builder produces, padding
 /// included (the ZIP 218 measure), and the byte size is its conservative estimate of the
 /// serialized transactions.
 public struct TransactionSizeBound: Equatable, Hashable {
-    /// The estimated serialized size of each transaction, in bytes. A cap above a block is a block.
+    /// The estimated serialized size of each transaction, in bytes. Every proposal the SDK makes is
+    /// held to the relay limit, so a cap above it adds nothing there; a cap above a block is a block.
     public var maxBytes: Int?
     /// Sapling, Orchard and Ironwood actions together, in each transaction.
     public var maxShieldedActions: Int?
@@ -41,12 +43,12 @@ public struct TransactionSizeBound: Equatable, Hashable {
     /// Shielded outputs in each transaction that pay a recipient, as opposed to change.
     public var maxShieldedPaymentOutputs: Int?
 
-    /// No cap beyond consensus. This is what every call taking a bound uses by default, and what
-    /// those calls did before they took one.
+    /// No cap beyond the relay limit every proposal is held to, and consensus. This is what every
+    /// call taking a bound uses by default, and what those calls did before they took one.
     public static let consensus = TransactionSizeBound()
 
-    /// A bound with the given caps; each omitted cap is left to consensus. A negative cap is
-    /// treated as `0`.
+    /// A bound with the given caps; each omitted cap is left uncapped. A negative cap is treated as
+    /// `0`.
     public init(
         maxBytes: Int? = nil,
         maxShieldedActions: Int? = nil,

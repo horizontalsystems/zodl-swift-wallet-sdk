@@ -32,12 +32,12 @@ final class PreviewSynchronizer: Synchronizer {
 
 Nothing else changes: the conformer keeps the defaults unless it implements the members.
 Callers of the SDK that do not conform to these protocols need no change, unless they `switch`
-exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-three cases, listed in the next section,
+exhaustively over `ZcashError` or `ZcashErrorCode`: both gain thirty-two cases, listed in the next section,
 and stop compiling until those cases are handled.
 
 ## `ZcashError` gained cases — custom network heights, ZIP 317 fees, single-use addresses and the draft Quantum Safe API
 
-`ZcashError` and `ZcashErrorCode` have thirty-three new cases. An exhaustive `switch` over either type stops
+`ZcashError` and `ZcashErrorCode` have thirty-two new cases. An exhaustive `switch` over either type stops
 compiling until they are handled.
 
 Public API throws four of them:
@@ -63,9 +63,9 @@ Public API throws four of them:
   Create the transactions with the `seed:` overload instead. See
   [Sends may spend Quantum Safe funds, and creating them takes the seed](#sends-may-spend-quantum-safe-funds-and-creating-them-takes-the-seed).
 
-The sync logs six of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
-`rustCompletePreUpgradePostQuantumHistory` (`ZRUST0203`), `rustNotifyAddressChecked` (`ZRUST0204`),
-`rustStorePostQuantumHistory` (`ZRUST0205`), `rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
+The sync logs five of them when it fetches the history of the wallet's post-quantum receivers, and throws none:
+`rustNotifyAddressChecked` (`ZRUST0204`), `rustStorePostQuantumHistory` (`ZRUST0205`),
+`rustPostQuantumHistoryTransactionInvalid` (`ZRUST0206`),
 `compactBlockProcessorPostQuantumHistoryReplyTooLarge` (`ZCBPEO0026`) and
 `compactBlockProcessorPostQuantumHistoryTransactionTooLarge` (`ZCBPEO0027`).
 
@@ -99,8 +99,9 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
     stores none of them.
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
   once it is issued, whether or not it has been paid. The sync finds payments to this address only from a light
-  wallet server that supports post-quantum transparent addresses, and not through a server reached directly over
-  Tor yet; until then they do not appear in balances or history. The address is issued on
+  wallet server that supports post-quantum transparent addresses. Through one reached directly over Tor it finds
+  them through their history; only its UTXO refresh asks nothing there. Payments it has not found do not appear
+  in balances or history. The address is issued on
   mainnet too, and `quantumSafeAvailability(accountUUID:)` reports `.available` there once NU8 is active:
   gate its display on that. It throws the next five, none of which carries the address or the account:
   - `rustQuantumSafeAddressAccountNotFound` (`ZRUST0187`) for an account the wallet does not know.
@@ -340,11 +341,11 @@ reach the wallet as the call site's own case (`rustProposeTransfer`, `rustCreate
 `ZcashError.rustProposalShieldedActionLimitExceeded` (`ZRUST0207`, no payload), and the redacted report of those failures
 now carries kind `shieldedActionLimitExceeded` (39).
 
-It is thrown when a transfer is proposed, when a proposal is turned into transactions or into a PCZT, and for
-a send-max or a Quantum Safe move whose transaction is created over the limits. A send-max proposal or a
-Quantum Safe move proposal over the limits is not refused when it is proposed, so `proposeSendMax`
-and `proposeQuantumSafeMove` still return it, and the failure comes when its transaction is created.
-The shielding proposals keep throwing their own case for it.
+It is thrown when a transfer, a send-max or a Quantum Safe move is proposed, so `proposeTransfer`,
+`proposeSendMax` and `proposeQuantumSafeMove` (and the fee quote of the move) refuse a transaction over the limits
+instead of returning a proposal. The limits apply where NU7 is active at the height the transaction targets; before
+NU7 a proposal is not refused for them. It is thrown again when a proposal is turned into transactions or into a
+PCZT. The shielding proposals keep throwing their own case for it.
 
 Before:
 
@@ -368,6 +369,53 @@ do {
 
 An exhaustive `switch` over `ZcashError`, `ZcashErrorCode` or `RustErrorKind` stops compiling until the new case
 is handled.
+
+## Proposals are held to the relay limit of ZIP 273
+
+Every proposal is refused when its transaction would exceed 320,000 bytes, the default relay limit of ZIP 273
+and the largest transaction nodes relay; only the size of a block, 2,000,000 bytes, held it before. A
+transaction that spends more than about 100 Orchard notes is over the limit. `proposeTransfer`,
+`proposefulfillingPaymentURI`, `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)`,
+`quantumSafeMoveFee(accountUUID:sources:)` and `proposeImmediateMigration(accountUUID:)` throw
+`ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) for it. The first five threw that case for a
+transaction too large for a block; `proposeImmediateMigration(accountUUID:)` threw `rustProposeSendMaxTransfer`
+(`ZRUST0129`) for a sweep too large for a block, and now throws `rustProposalTransactionTooLarge` for any sweep
+over the relay limit. `proposeOrchardToIronwoodMigration(accountUUID:)` throws
+`rustProposeOrchardToIronwoodMigration`. `proposeShielding` is effectively unaffected: it spends transparent
+inputs only up to a tenth of a block, which stays under the relay limit, so only a shielding of many unusually
+large P2SH inputs can exceed it, and then it throws `rustShieldFunds` as before.
+
+No call changes. A wallet that handles `rustProposalTransactionTooLarge` already handles the new refusals of
+the first five calls. A wallet that offers `proposeMigrationTransfers(accountUUID:)` when
+`proposeImmediateMigration(accountUUID:)` throws `rustProposeSendMaxTransfer` for a sweep that is too large
+must catch `rustProposalTransactionTooLarge` instead.
+
+Before:
+
+```swift
+// A Send Max over 150 Orchard notes was proposed, and nodes would not relay its transaction.
+let proposal = try await synchronizer.proposeSendMax(
+    accountUUID: account,
+    recipient: recipient,
+    memo: nil,
+    mode: .maxSpendable
+)
+```
+
+After:
+
+```swift
+do {
+    _ = try await synchronizer.proposeSendMax(
+        accountUUID: account,
+        recipient: recipient,
+        memo: nil,
+        mode: .maxSpendable
+    )
+} catch ZcashError.rustProposalTransactionTooLarge {
+    // Send less, which spends fewer notes.
+}
+```
 
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 

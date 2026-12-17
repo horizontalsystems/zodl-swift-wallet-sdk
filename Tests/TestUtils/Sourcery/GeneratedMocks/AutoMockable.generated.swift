@@ -459,6 +459,54 @@ class BlockDownloaderServiceMock: BlockDownloaderService {
         }
     }
 
+    // MARK: - fetchUnspentTransactionOutputReplies
+
+    var fetchUnspentTransactionOutputRepliesModeThrowableError: Error?
+    var fetchUnspentTransactionOutputRepliesModeCallsCount = 0
+    var fetchUnspentTransactionOutputRepliesModeCalled: Bool {
+        return fetchUnspentTransactionOutputRepliesModeCallsCount > 0
+    }
+    var fetchUnspentTransactionOutputRepliesModeReceivedArguments: (request: GetAddressUtxosArg, mode: ServiceMode)?
+    var fetchUnspentTransactionOutputRepliesModeReturnValue: AsyncThrowingStream<GetAddressUtxosReply, Error>!
+    var fetchUnspentTransactionOutputRepliesModeClosure: ((GetAddressUtxosArg, ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>)?
+
+    func fetchUnspentTransactionOutputReplies(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        if let error = fetchUnspentTransactionOutputRepliesModeThrowableError {
+            throw error
+        }
+        fetchUnspentTransactionOutputRepliesModeCallsCount += 1
+        fetchUnspentTransactionOutputRepliesModeReceivedArguments = (request: request, mode: mode)
+        if let closure = fetchUnspentTransactionOutputRepliesModeClosure {
+            return try closure(request, mode)
+        } else {
+            return fetchUnspentTransactionOutputRepliesModeReturnValue
+        }
+    }
+
+    // MARK: - getInfo
+
+    var getInfoModeThrowableError: Error?
+    var getInfoModeCallsCount = 0
+    var getInfoModeCalled: Bool {
+        return getInfoModeCallsCount > 0
+    }
+    var getInfoModeReceivedMode: ServiceMode?
+    var getInfoModeReturnValue: LightWalletdInfo!
+    var getInfoModeClosure: ((ServiceMode) async throws -> LightWalletdInfo)?
+
+    func getInfo(mode: ServiceMode) async throws -> LightWalletdInfo {
+        if let error = getInfoModeThrowableError {
+            throw error
+        }
+        getInfoModeCallsCount += 1
+        getInfoModeReceivedMode = mode
+        if let closure = getInfoModeClosure {
+            return try await closure(mode)
+        } else {
+            return getInfoModeReturnValue
+        }
+    }
+
     // MARK: - closeConnections
 
     var closeConnectionsCallsCount = 0
@@ -1154,6 +1202,30 @@ class LightWalletServiceMock: LightWalletService {
         }
     }
 
+    // MARK: - getAddressUtxos
+
+    var getAddressUtxosModeThrowableError: Error?
+    var getAddressUtxosModeCallsCount = 0
+    var getAddressUtxosModeCalled: Bool {
+        return getAddressUtxosModeCallsCount > 0
+    }
+    var getAddressUtxosModeReceivedArguments: (request: GetAddressUtxosArg, mode: ServiceMode)?
+    var getAddressUtxosModeReturnValue: AsyncThrowingStream<GetAddressUtxosReply, Error>!
+    var getAddressUtxosModeClosure: ((GetAddressUtxosArg, ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>)?
+
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        if let error = getAddressUtxosModeThrowableError {
+            throw error
+        }
+        getAddressUtxosModeCallsCount += 1
+        getAddressUtxosModeReceivedArguments = (request: request, mode: mode)
+        if let closure = getAddressUtxosModeClosure {
+            return try closure(request, mode)
+        } else {
+            return getAddressUtxosModeReturnValue
+        }
+    }
+
     // MARK: - blockStream
 
     var blockStreamStartHeightEndHeightModeThrowableError: Error?
@@ -1260,6 +1332,30 @@ class LightWalletServiceMock: LightWalletService {
             return try closure(request, mode)
         } else {
             return getTaddressTransactionsModeReturnValue
+        }
+    }
+
+    // MARK: - getPostQuantumHistory
+
+    var getPostQuantumHistoryLimitsNetworkTypeModeThrowableError: Error?
+    var getPostQuantumHistoryLimitsNetworkTypeModeCallsCount = 0
+    var getPostQuantumHistoryLimitsNetworkTypeModeCalled: Bool {
+        return getPostQuantumHistoryLimitsNetworkTypeModeCallsCount > 0
+    }
+    var getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments: (request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode)?
+    var getPostQuantumHistoryLimitsNetworkTypeModeReturnValue: AsyncThrowingStream<RawTransaction, Error>!
+    var getPostQuantumHistoryLimitsNetworkTypeModeClosure: ((TransparentAddressBlockFilter, PostQuantumHistoryLimits, NetworkType, ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error>)?
+
+    func getPostQuantumHistory(_ request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        if let error = getPostQuantumHistoryLimitsNetworkTypeModeThrowableError {
+            throw error
+        }
+        getPostQuantumHistoryLimitsNetworkTypeModeCallsCount += 1
+        getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments = (request: request, limits: limits, networkType: networkType, mode: mode)
+        if let closure = getPostQuantumHistoryLimitsNetworkTypeModeClosure {
+            return try closure(request, limits, networkType, mode)
+        } else {
+            return getPostQuantumHistoryLimitsNetworkTypeModeReturnValue
         }
     }
 
@@ -5552,6 +5648,54 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         try await putUnspentTransparentOutputTxidIndexScriptValueHeightClosure!(txid, index, script, value, height)
     }
 
+    // MARK: - postQuantumUTXOQuery
+
+    var postQuantumUTXOQueryAccountUUIDThrowableError: Error?
+    var postQuantumUTXOQueryAccountUUIDCallsCount = 0
+    var postQuantumUTXOQueryAccountUUIDCalled: Bool {
+        return postQuantumUTXOQueryAccountUUIDCallsCount > 0
+    }
+    var postQuantumUTXOQueryAccountUUIDReceivedAccountUUID: AccountUUID?
+    var postQuantumUTXOQueryAccountUUIDReturnValue: GetAddressUtxosArg?
+    var postQuantumUTXOQueryAccountUUIDClosure: ((AccountUUID) async throws -> GetAddressUtxosArg?)?
+
+    func postQuantumUTXOQuery(accountUUID: AccountUUID) async throws -> GetAddressUtxosArg? {
+        if let error = postQuantumUTXOQueryAccountUUIDThrowableError {
+            throw error
+        }
+        postQuantumUTXOQueryAccountUUIDCallsCount += 1
+        postQuantumUTXOQueryAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = postQuantumUTXOQueryAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return postQuantumUTXOQueryAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - putPostQuantumUnspentTransparentOutput
+
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyThrowableError: Error?
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount = 0
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCalled: Bool {
+        return putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount > 0
+    }
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReceivedArguments: (accountUUID: AccountUUID, query: GetAddressUtxosArg, reply: GetAddressUtxosReply)?
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReturnValue: PostQuantumUTXOStorage!
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyClosure: ((AccountUUID, GetAddressUtxosArg, GetAddressUtxosReply) async throws -> PostQuantumUTXOStorage)?
+
+    func putPostQuantumUnspentTransparentOutput(accountUUID: AccountUUID, query: GetAddressUtxosArg, reply: GetAddressUtxosReply) async throws -> PostQuantumUTXOStorage {
+        if let error = putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyThrowableError {
+            throw error
+        }
+        putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount += 1
+        putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReceivedArguments = (accountUUID: accountUUID, query: query, reply: reply)
+        if let closure = putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyClosure {
+            return try await closure(accountUUID, query, reply)
+        } else {
+            return putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReturnValue
+        }
+    }
+
     // MARK: - proposeTransfer
 
     var proposeTransferAccountUUIDToValueMemoSizeBoundThrowableError: Error?
@@ -5981,28 +6125,6 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
             return try await closure()
         } else {
             return transactionDataRequestsReturnValue
-        }
-    }
-
-    // MARK: - completePreUpgradePostQuantumHistory
-
-    var completePreUpgradePostQuantumHistoryThrowableError: Error?
-    var completePreUpgradePostQuantumHistoryCallsCount = 0
-    var completePreUpgradePostQuantumHistoryCalled: Bool {
-        return completePreUpgradePostQuantumHistoryCallsCount > 0
-    }
-    var completePreUpgradePostQuantumHistoryReturnValue: PreUpgradePostQuantumHistory!
-    var completePreUpgradePostQuantumHistoryClosure: (() async throws -> PreUpgradePostQuantumHistory)?
-
-    func completePreUpgradePostQuantumHistory() async throws -> PreUpgradePostQuantumHistory {
-        if let error = completePreUpgradePostQuantumHistoryThrowableError {
-            throw error
-        }
-        completePreUpgradePostQuantumHistoryCallsCount += 1
-        if let closure = completePreUpgradePostQuantumHistoryClosure {
-            return try await closure()
-        } else {
-            return completePreUpgradePostQuantumHistoryReturnValue
         }
     }
 

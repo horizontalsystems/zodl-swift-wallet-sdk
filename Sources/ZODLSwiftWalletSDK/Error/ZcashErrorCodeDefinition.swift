@@ -443,9 +443,9 @@ enum ZcashErrorDefinition {
     case rustProposalInsufficientFunds(_ available: Zatoshi, _ required: Zatoshi)
     // ZRUST0156 retired: it was allocated during gift card development and removed before any
     // release shipped it. Do not reuse the code.
-    /// The transaction would spend too many notes to fit in a block.
-    /// Raised while building a send-max proposal or a transfer proposal. Sending a smaller amount,
-    /// which spends fewer notes, can succeed.
+    /// The transaction would be too large for the network to relay or for the size bound it was proposed under.
+    /// Raised when a transfer, a send-max, a Quantum Safe move or the immediate migration is proposed.
+    /// Sending a smaller amount, which spends fewer notes, can succeed.
     // sourcery: code="ZRUST0174"
     case rustProposalTransactionTooLarge
     /// The recipient cannot receive a memo.
@@ -966,10 +966,9 @@ enum ZcashErrorDefinition {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     // sourcery: code="ZRUST0202"
     case rustCreateToAddressQuantumSafeSeedRequired
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    /// - `rustError` is the redacted message of the failure from the rust layer.
-    // sourcery: code="ZRUST0203"
-    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
+    // ZRUST0203 (`rustCompletePreUpgradePostQuantumHistory`) retired: it was allocated for the
+    // pre-upgrade post-quantum history completion and removed before any release shipped it. Do
+    // not reuse the code.
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     /// - `rustError` is the redacted message of the failure from the rust layer.
     // sourcery: code="ZRUST0204"

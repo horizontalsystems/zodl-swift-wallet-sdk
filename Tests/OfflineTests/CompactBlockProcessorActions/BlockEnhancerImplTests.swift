@@ -82,7 +82,8 @@ final class BlockEnhancerImplTests: XCTestCase {
             metrics: SDKMetricsImpl(),
             service: service,
             logger: OSLogger(logLevel: .debug),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet
         )
     }
 

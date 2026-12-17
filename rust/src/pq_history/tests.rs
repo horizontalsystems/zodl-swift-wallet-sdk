@@ -27,16 +27,14 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
-use super::{Nu8Height, Placement, ReplyError, ReplyTransaction, empty_through, in_storage_order};
+use super::{Placement, ReplyError, ReplyTransaction, in_storage_order};
 use crate::{
     CUSTOM_NETWORK_REGISTERED, NETWORK_ID_REGTEST, NETWORK_ID_TESTNET,
-    PQ_HISTORY_NU8_HEIGHT_UNKNOWN, PQ_HISTORY_PRE_UPGRADE_COMPLETED,
     error_report::{ErrorKind, tests::take_report},
     ffi, lock_custom_network, parse_network, system_rng,
     test_support::{add_seed_account_born_after, provision_pq_receivers, temp_wallet_db},
-    zcashlc_complete_pre_upgrade_pq_history, zcashlc_notify_address_checked,
-    zcashlc_set_custom_network, zcashlc_store_pq_history, zcashlc_transaction_data_requests,
-    zcashlc_update_chain_tip,
+    zcashlc_notify_address_checked, zcashlc_set_custom_network, zcashlc_store_pq_history,
+    zcashlc_transaction_data_requests, zcashlc_update_chain_tip,
 };
 
 const SEED: [u8; 32] = [0xA5; 32];
@@ -67,16 +65,23 @@ impl Wallet {
         let account =
             add_seed_account_born_after(&path, network_id, &seed, u64::from(BIRTHDAY - 1));
         provision_pq_receivers(&path, network_id, account, &SEED);
-        let tip = i32::try_from(TIP).expect("a height the FFI can carry");
-        let updated =
-            unsafe { zcashlc_update_chain_tip(path.as_ptr(), path.len(), tip, network_id) };
-        assert!(updated, "the chain tip is updated");
-        Self {
+        let wallet = Self {
             _dir: dir,
             path,
             network_id,
             account,
-        }
+        };
+        wallet.set_chain_tip(TIP);
+        wallet
+    }
+
+    /// Moves the wallet's chain tip to `tip`, through `zcashlc_update_chain_tip`.
+    fn set_chain_tip(&self, tip: u32) {
+        let tip = i32::try_from(tip).expect("a height the FFI can carry");
+        let updated = unsafe {
+            zcashlc_update_chain_tip(self.path.as_ptr(), self.path.len(), tip, self.network_id)
+        };
+        assert!(updated, "the chain tip is updated");
     }
 
     /// The `TransactionsInvolvingAddress` requests, as `zcashlc_transaction_data_requests`
@@ -119,16 +124,6 @@ impl Wallet {
             .into_iter()
             .filter(|request| request.receiver_kind == ffi::TransparentReceiverKind::PostQuantum)
             .collect()
-    }
-
-    fn complete_pre_upgrade_history(&self) -> i32 {
-        unsafe {
-            zcashlc_complete_pre_upgrade_pq_history(
-                self.path.as_ptr(),
-                self.path.len(),
-                self.network_id,
-            )
-        }
     }
 
     fn notify_address_checked(&self, request: &ListedRequest, as_of_height: u32) -> bool {
@@ -274,56 +269,33 @@ fn payment_from(
     (tx.txid(), bytes)
 }
 
-// Local completion before NU8
+// Requests start at NU8
 
-/// The pre-NU8 part of a post-quantum receiver's history is completed in one step, with no
-/// server call: afterwards the wallet's next request for the receiver starts at NU8.
+const _: () = assert!(BIRTHDAY < TESTNET_NU8);
+
+/// librustzcash asks for no post-quantum history before NU8: an account born before NU8 gets
+/// requests that start at NU8's height, not at its birthday. The assertion on the start fails if
+/// the release stopped clamping the start, as the birthday is well before NU8.
 #[test]
-fn pre_upgrade_history_is_completed_in_one_step() {
+fn pq_history_request_starts_at_nu8_for_an_old_account() {
     let wallet = Wallet::new(NETWORK_ID_TESTNET);
-    let before = wallet.pq_requests();
+
+    let requests = wallet.pq_requests();
+
     assert!(
-        !before.is_empty(),
+        !requests.is_empty(),
         "the wallet asks for post-quantum history"
     );
-    for request in &before {
-        assert_eq!(request.block_range_start, BIRTHDAY);
-    }
-
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_PRE_UPGRADE_COMPLETED
-    );
-
-    let after = wallet.pq_requests();
-    assert_eq!(after.len(), before.len(), "every receiver is still watched");
-    for request in &after {
+    for request in &requests {
         assert_eq!(request.block_range_start, TESTNET_NU8);
     }
 }
 
-/// Completing again once the history before NU8 is recorded changes nothing.
+/// On a network where NU8 does not activate, librustzcash asks for no post-quantum history at
+/// all. The assertion that no post-quantum request is listed fails if the release asked for
+/// history from the birthday there, which could then be recorded as checked for good.
 #[test]
-fn completing_pre_upgrade_history_twice_changes_nothing() {
-    let wallet = Wallet::new(NETWORK_ID_TESTNET);
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_PRE_UPGRADE_COMPLETED
-    );
-    let once = wallet.pq_requests();
-
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_PRE_UPGRADE_COMPLETED
-    );
-
-    assert_eq!(wallet.pq_requests(), once);
-}
-
-/// Where NU8's height is unknown, as on a custom network registered without one, nothing is
-/// recorded as checked, and the caller learns that it must skip post-quantum history.
-#[test]
-fn nothing_is_completed_where_the_nu8_height_is_unknown() {
+fn pq_history_requests_are_empty_without_nu8() {
     let _custom_network = lock_custom_network();
     assert_eq!(
         zcashlc_set_custom_network(NETWORK_ID_TESTNET, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1),
@@ -332,36 +304,26 @@ fn nothing_is_completed_where_the_nu8_height_is_unknown() {
     let network = parse_network(NETWORK_ID_REGTEST).expect("network");
     assert_eq!(network.activation_height(NetworkUpgrade::Nu8), None);
     let wallet = Wallet::new(NETWORK_ID_REGTEST);
-    let before = wallet.pq_requests();
+
+    // Controls: the wallet is live and holds its post-quantum receiver, and still asks about its
+    // legacy transparent receivers, so the empty post-quantum list is the guard's doing.
+    let receivers = wallet
+        .db()
+        .get_transparent_receivers(wallet.account, true, false)
+        .expect("receivers");
     assert!(
-        !before.is_empty(),
-        "the wallet asks for post-quantum history"
+        receivers.contains_key(&wallet.first_pq_receiver()),
+        "the wallet holds its post-quantum receiver"
+    );
+    assert!(
+        wallet
+            .address_requests()
+            .iter()
+            .any(|request| request.receiver_kind == ffi::TransparentReceiverKind::Legacy),
+        "the wallet still asks about its legacy receivers"
     );
 
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_NU8_HEIGHT_UNKNOWN
-    );
-
-    assert_eq!(wallet.pq_requests(), before);
-}
-
-#[test]
-fn history_before_nu8_is_empty_through_the_block_before_it() {
-    let nu8 = BlockHeight::from_u32(TESTNET_NU8);
-    let known = Nu8Height::Known(nu8);
-
-    assert_eq!(
-        empty_through(BlockHeight::from_u32(BIRTHDAY), known),
-        Some(nu8 - 1)
-    );
-    assert_eq!(empty_through(nu8 - 1, known), Some(nu8 - 1));
-    assert_eq!(empty_through(nu8, known), None);
-    assert_eq!(empty_through(nu8 + 1, known), None);
-    assert_eq!(
-        empty_through(BlockHeight::from_u32(BIRTHDAY), Nu8Height::Unknown),
-        None
-    );
+    assert!(wallet.pq_requests().is_empty());
 }
 
 // Requests
@@ -417,32 +379,39 @@ fn pq_request_is_returned_with_its_lookup_address() {
 
 // Recording fetched history
 
-/// After a fetch, the request is recorded as checked through the last height of its range, exactly
-/// as issued, and the wallet's next request for the receiver starts after it. Any other height is
-/// refused.
+/// The wallet asks for a receiver's history through the chain tip, inclusive. After a fetch, the
+/// request is recorded as checked through the last height of its range, the tip, exactly as
+/// issued: nothing more is asked for the receiver until the tip moves, and then the next request
+/// starts after the recorded range. Any other height is refused.
 #[test]
 fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
     let wallet = Wallet::new(NETWORK_ID_TESTNET);
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_PRE_UPGRADE_COMPLETED
-    );
     let request = wallet.pq_requests().remove(0);
     let end = u32::try_from(request.block_range_end).expect("a bounded range");
     assert_eq!(request.block_range_start, TESTNET_NU8);
-    assert!(end <= TIP, "the window ends before the tip");
+    assert_eq!(end, TIP + 1, "the request runs through the chain tip");
 
-    assert!(
-        !wallet.notify_address_checked(&request, end - 2),
-        "a height other than the last of the range is refused"
-    );
+    for other in [end - 2, end] {
+        assert!(
+            !wallet.notify_address_checked(&request, other),
+            "a height other than the last of the range is refused"
+        );
+    }
     assert!(
         wallet.pq_requests().iter().any(|listed| listed == &request),
         "a refused notification records nothing"
     );
 
     assert!(wallet.notify_address_checked(&request, end - 1));
+    assert!(
+        wallet
+            .pq_requests()
+            .iter()
+            .all(|listed| listed.address != request.address),
+        "nothing more is asked for the receiver until the tip moves"
+    );
 
+    wallet.set_chain_tip(TIP + 1);
     let next = wallet
         .pq_requests()
         .into_iter()
@@ -458,10 +427,6 @@ fn fetched_history_is_recorded_through_the_end_of_the_issued_request() {
 #[test]
 fn a_narrowed_request_is_recorded_through_the_end_of_its_piece() {
     let wallet = Wallet::new(NETWORK_ID_TESTNET);
-    assert_eq!(
-        wallet.complete_pre_upgrade_history(),
-        PQ_HISTORY_PRE_UPGRADE_COMPLETED
-    );
     let listed = wallet.pq_requests().remove(0);
     let start = listed.block_range_start;
     let piece_end = start + 45;

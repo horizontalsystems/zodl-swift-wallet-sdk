@@ -348,6 +348,31 @@ class LightWalletGRPCService: LightWalletService {
         }
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        guard mode == .direct else {
+            throw ZcashError.grpcServiceCalledWithTorMode
+        }
+
+        guard !request.addresses.isEmpty else {
+            return AsyncThrowingStream { continuation in continuation.finish() }
+        }
+
+        let stream = compactTxStreamer.getAddressUtxosStream(
+            request,
+            callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+        )
+        var iterator = stream.makeAsyncIterator()
+
+        return AsyncThrowingStream() {
+            do {
+                return try await iterator.next()
+            } catch {
+                let serviceError = error.mapToServiceError()
+                throw ZcashError.serviceFetchUTXOsFailed(serviceError)
+            }
+        }
+    }
+
     func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,
@@ -453,6 +478,18 @@ class LightWalletGRPCService: LightWalletService {
                 throw Self.taddressTransactionsStreamError(error, readerCancelled: Task.isCancelled)
             }
         }
+    }
+
+    /// The reply is this service's `getTaddressTransactions` stream, as a subclass overrides it, so that the history comes
+    /// the way it came before the direct Tor connection could fetch it. It is read one transaction at a time, so a reader
+    /// that applies `limits` and stops reads no further, and `limits` and `networkType` have no use here.
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        try getTaddressTransactions(request, mode: mode)
     }
 
     /// The error a transparent-address history stream throws when its call fails. A reader whose task is cancelled gets

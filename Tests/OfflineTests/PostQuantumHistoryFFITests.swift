@@ -65,24 +65,19 @@ final class PostQuantumHistoryFFITests: XCTestCase {
         }
     }
 
-    /// The history before NU8 is completed locally, a request answered with an empty reply is recorded as checked
+    /// The wallet asks for no history before NU8, a request answered with an empty reply is recorded as checked
     /// through the last height of its range, and the wallet's next request for the receiver starts after it.
     func testPostQuantumHistoryCrossesTheBoundaryAndAdvances() async throws {
         try await prepareWallet()
         let before = try await postQuantumRequests()
         XCTAssertFalse(before.isEmpty, "the wallet asks for post-quantum history")
         for request in before {
-            XCTAssertLessThan(request.blockRangeStart, nu8)
+            XCTAssertEqual(request.blockRangeStart, nu8)
             XCTAssertEqual(request.txStatusFilter, .mined)
             XCTAssertEqual(request.outputStatusFilter, .all)
         }
 
-        let completion = try await rustBackend.completePreUpgradePostQuantumHistory()
-
-        XCTAssertEqual(completion, .completed)
-        let after = try await postQuantumRequests()
-        let request = try XCTUnwrap(after.first)
-        XCTAssertEqual(request.blockRangeStart, nu8)
+        let request = try XCTUnwrap(before.first)
         let end = try XCTUnwrap(request.blockRangeEnd)
 
         try await rustBackend.storePostQuantumHistory([])
@@ -96,6 +91,8 @@ final class PostQuantumHistoryFFITests: XCTestCase {
         }
         try await rustBackend.notifyAddressChecked(request, asOf: BlockHeight(end) - 1)
 
+        // The wallet asks for nothing more about the receiver until the chain tip moves past the recorded range.
+        try await rustBackend.updateChainTip(height: Int32(nu8 + 301))
         let advanced = try await postQuantumRequests()
         let next = try XCTUnwrap(advanced.first { $0.address == request.address })
         XCTAssertEqual(next.blockRangeStart, end)

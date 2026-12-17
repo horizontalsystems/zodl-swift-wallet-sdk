@@ -30,6 +30,7 @@ use zcash_client_backend::{
             propose_shielding,
         },
     },
+    proposal::MaxTransactionSize,
     wallet::{OvkPolicy, WalletTransparentOutput},
     zip321::{Payment, TransactionRequest},
 };
@@ -167,7 +168,7 @@ fn wallet(funds: Funds) -> TestWallet {
 }
 
 /// Stores a coin of [`PQ_COIN`], mined at `height`, that pays the account's post-quantum receiver
-/// at key index 0.
+/// at key index 0, in a transaction the wallet knows is not a coinbase transaction.
 fn store_pq_coin(st: &mut TestWallet, height: BlockHeight) {
     let receiver = st
         .wallet()
@@ -191,6 +192,16 @@ fn store_pq_coin(st: &mut TestWallet, height: BlockHeight) {
     .expect("the coin pays its receiver");
     st.wallet_mut()
         .put_received_transparent_utxo(&output)
+        .unwrap();
+    // A UTXO query does not say whether the coin's transaction is a coinbase transaction, and
+    // librustzcash spends a post-quantum coin that might be one only once it is mature. The
+    // transaction's position in its block, after the first, is what tells the wallet otherwise.
+    st.wallet_mut()
+        .conn_mut()
+        .execute(
+            "UPDATE transactions SET tx_index = 1 WHERE txid = ?",
+            [PQ_COIN_TXID.as_slice()],
+        )
         .unwrap();
 }
 
@@ -631,7 +642,13 @@ fn shielding_never_spends_a_post_quantum_coin() {
         .wallet()
         .get_transparent_balances(account, target, policy)
         .unwrap();
-    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
+    let shieldable = crate::shieldable_values(st.wallet(), &balances, target, policy).unwrap();
+    let sources = crate::legacy_receivers(&crate::shielding_sources(
+        balances,
+        &shieldable,
+        None,
+        threshold,
+    ));
     let (change_strategy, input_selector) =
         crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
 
@@ -645,6 +662,7 @@ fn shielding_never_spends_a_post_quantum_coin() {
         account,
         policy,
         CoinbaseFilter::AllTransparentOutputs,
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
     )
     .unwrap();
@@ -676,7 +694,13 @@ fn shielding_and_migration_never_spend_pq_coins() {
         .wallet()
         .get_transparent_balances(account, target, policy)
         .unwrap();
-    let sources = crate::legacy_receivers(&crate::shielding_sources(balances, None, threshold));
+    let shieldable = crate::shieldable_values(st.wallet(), &balances, target, policy).unwrap();
+    let sources = crate::legacy_receivers(&crate::shielding_sources(
+        balances,
+        &shieldable,
+        None,
+        threshold,
+    ));
     let (change_strategy, input_selector) =
         crate::zip317_helper(Some(MemoBytes::empty()), crate::change_split_policy(None));
     let shielding = propose_shielding::<_, _, _, _, Infallible>(
@@ -689,6 +713,7 @@ fn shielding_and_migration_never_spend_pq_coins() {
         account,
         policy,
         CoinbaseFilter::AllTransparentOutputs,
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
     )
     .unwrap();

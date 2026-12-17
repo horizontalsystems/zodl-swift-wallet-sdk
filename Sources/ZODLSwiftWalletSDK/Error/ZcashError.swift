@@ -414,9 +414,9 @@ public enum ZcashError: Equatable, Error {
     /// confirmations, so `available` may be below the balance the wallet is displaying.
     /// ZRUST0154
     case rustProposalInsufficientFunds(_ available: Zatoshi, _ required: Zatoshi)
-    /// The transaction would spend too many notes to fit in a block.
-    /// Raised while building a send-max proposal or a transfer proposal. Sending a smaller amount,
-    /// which spends fewer notes, can succeed.
+    /// The transaction would be too large for the network to relay or for the size bound it was proposed under.
+    /// Raised when a transfer, a send-max, a Quantum Safe move or the immediate migration is proposed.
+    /// Sending a smaller amount, which spends fewer notes, can succeed.
     /// ZRUST0174
     case rustProposalTransactionTooLarge
     /// The recipient cannot receive a memo.
@@ -909,10 +909,6 @@ public enum ZcashError: Equatable, Error {
     /// Raised by ZcashRustBackend.createProposedTransactions.
     /// ZRUST0202
     case rustCreateToAddressQuantumSafeSeedRequired
-    /// Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory
-    /// - `rustError` is the redacted message of the failure from the rust layer.
-    /// ZRUST0203
-    case rustCompletePreUpgradePostQuantumHistory(_ rustError: String)
     /// Error from rust layer when calling ZcashRustBackend.notifyAddressChecked
     /// - `rustError` is the redacted message of the failure from the rust layer.
     /// ZRUST0204
@@ -1535,7 +1531,7 @@ public enum ZcashError: Equatable, Error {
         case .rustProposeOrchardToIronwoodMigration: return "Error from rust layer when calling ZcashRustBackend.proposeOrchardToIronwoodMigration"
         case .rustProposalScanRequired: return "The wallet must finish scanning the blockchain before this payment can be prepared."
         case .rustProposalInsufficientFunds: return "The spendable balance does not cover this payment and its fee."
-        case .rustProposalTransactionTooLarge: return "The transaction would spend too many notes to fit in a block."
+        case .rustProposalTransactionTooLarge: return "The transaction would be too large for the network to relay or for the size bound it was proposed under."
         case .rustProposalTransparentMemo: return "The recipient cannot receive a memo."
         case .rustProposalUnsupportedAddress: return "The recipient address has no receiver this wallet can pay."
         case .rustProposalShieldedActionLimitExceeded: return "The transaction would exceed a shielded action limit of ZIP 218, so no block could include it."
@@ -1654,7 +1650,6 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return "NU8 is not active at the next block, and the move needs a version 7 transaction."
         case .rustQuantumSafeMove: return "Error from rust layer when calling ZcashRustBackend.quantumSafeMoveFee or ZcashRustBackend.proposeQuantumSafeMove"
         case .rustCreateToAddressQuantumSafeSeedRequired: return "The proposal spends Quantum Safe coins, and creating it needs the wallet's seed, which the call did not pass."
-        case .rustCompletePreUpgradePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.completePreUpgradePostQuantumHistory"
         case .rustNotifyAddressChecked: return "Error from rust layer when calling ZcashRustBackend.notifyAddressChecked"
         case .rustStorePostQuantumHistory: return "Error from rust layer when calling ZcashRustBackend.storePostQuantumHistory"
         case .rustPostQuantumHistoryTransactionInvalid: return "A transaction in the server's reply to a post-quantum history request is malformed."
@@ -2055,7 +2050,6 @@ public enum ZcashError: Equatable, Error {
         case .rustQuantumSafeMoveIncompatibleTxVersion: return .rustQuantumSafeMoveIncompatibleTxVersion
         case .rustQuantumSafeMove: return .rustQuantumSafeMove
         case .rustCreateToAddressQuantumSafeSeedRequired: return .rustCreateToAddressQuantumSafeSeedRequired
-        case .rustCompletePreUpgradePostQuantumHistory: return .rustCompletePreUpgradePostQuantumHistory
         case .rustNotifyAddressChecked: return .rustNotifyAddressChecked
         case .rustStorePostQuantumHistory: return .rustStorePostQuantumHistory
         case .rustPostQuantumHistoryTransactionInvalid: return .rustPostQuantumHistoryTransactionInvalid

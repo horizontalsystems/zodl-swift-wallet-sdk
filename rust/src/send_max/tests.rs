@@ -3,7 +3,7 @@
 //! The wallet tests run against `zcash_client_backend`'s synthetic test wallet, so every
 //! category a real wallet can reach is produced by a real proposal: insufficient funds, a memo
 //! for a transparent or TEX recipient, a wallet that has not scanned, and a send-max of more
-//! notes than fit in a block. A unified address whose only receiver is post-quantum is proposed
+//! notes than one transaction can relay. A unified address whose only receiver is post-quantum is proposed
 //! as a version 7 transaction on a network where NU8 is active, and refused as having no
 //! receiver this wallet can pay before it. Upstream's own refusal of a recipient with no payable
 //! receiver cannot be produced for any other unified address (with the `orchard` feature enabled
@@ -390,9 +390,9 @@ fn a_wallet_that_has_not_scanned_requires_sync() {
     assert_eq!(e.kind(), ErrorKind::ScanRequired);
 }
 
-/// More Orchard notes than one transaction can spend within the block size limit (an Orchard
-/// action with its signature and its share of the proof is a little over 3 kB, so a 2 MB block
-/// holds about 630 of them).
+/// Far more Orchard notes than one transaction can spend within the relay limit of ZIP 273 (an
+/// Orchard action with its signature and its share of the proof is a little over 3 kB, so the
+/// limit of 320,000 bytes holds about 100 of them), and more than a 2 MB block holds.
 const TOO_MANY_NOTES: usize = 700;
 
 /// Notes per block when receiving [`TOO_MANY_NOTES`], to keep the chain short.
@@ -434,8 +434,8 @@ fn wallet_with_too_many_notes() -> TestWallet {
     wallet_with_note_count(TOO_MANY_NOTES)
 }
 
-/// A send-max that would spend more notes than fit in a block is refused when it is proposed,
-/// not only once its transaction is built.
+/// A send-max that would spend more notes than one transaction can relay is refused when it is
+/// proposed.
 #[test]
 fn a_send_max_of_too_many_notes_is_too_large() {
     let mut st = wallet_with_too_many_notes();
@@ -446,6 +446,66 @@ fn a_send_max_of_too_many_notes_is_too_large() {
     assert_eq!(e.kind(), ErrorKind::TransactionTooLarge);
     assert_eq!(e.amounts(), None);
     assert_redacted(&e, &["700"]);
+}
+
+/// The Sapling notes it takes to exceed ZIP 218's limit on the spends and outputs of one
+/// transaction, with the payment's own output. Sapling is the pool whose limit a transaction
+/// reaches before the relay limit of ZIP 273: that many spends are about a third of the relay
+/// limit, where Orchard's actions reach it first.
+const SAPLING_NOTES_OVER_ZIP_218: usize = zcash_protocol::zip218::SAPLING_BLOCK_IO_LIMIT + 1;
+
+/// A wallet on `network` holding `count` spendable Sapling notes, at most [`NOTES_PER_BLOCK`] to
+/// a block.
+fn wallet_with_sapling_notes_on(network: LocalNetwork, count: usize) -> TestWallet {
+    let mut st = unscanned_wallet_on(network);
+    let output = FakeCompactOutput::new(
+        st.test_account_sapling().unwrap().clone(),
+        AddressType::DefaultExternal,
+        Zatoshis::const_from_u64(NOTE_VALUE),
+    );
+    let mut remaining = count;
+    let mut first = None;
+    while remaining > 0 {
+        let in_block = remaining.min(NOTES_PER_BLOCK);
+        let height = st
+            .generate_next_block_multi(&vec![output.clone(); in_block])
+            .0;
+        first.get_or_insert(height);
+        remaining -= in_block;
+    }
+    mine_empty_blocks(&mut st, CONFIRMATIONS);
+    scan_from(&mut st, first.expect("at least one note"));
+    st
+}
+
+/// A send-max that spends more Sapling notes than ZIP 218 lets one transaction hold is refused
+/// when it is proposed, where NU7 is active, though the transaction is within the relay limit.
+#[test]
+fn a_send_max_over_a_zip_218_limit_is_refused_when_proposed() {
+    let mut st = wallet_with_sapling_notes_on(nu8_network(), SAPLING_NOTES_OVER_ZIP_218);
+    let recipient = external_recipient(&st);
+
+    let e = refusal(&mut st, user_send_max(recipient, None));
+
+    assert_eq!(e.kind(), ErrorKind::ShieldedActionLimitExceeded);
+    assert_eq!(e.kind() as u32, 39);
+    assert_eq!(e.amounts(), None);
+    assert_redacted(&e, &[&SAPLING_NOTES_OVER_ZIP_218.to_string()]);
+}
+
+/// The same wallet on a network where NU7 is not active is not held to ZIP 218's limits.
+#[test]
+fn a_send_max_is_not_held_to_zip_218_before_nu7() {
+    let mut st = wallet_with_sapling_notes_on(
+        TestBuilder::<(), ()>::DEFAULT_NETWORK,
+        SAPLING_NOTES_OVER_ZIP_218,
+    );
+    let recipient = external_recipient(&st);
+
+    let proposal = propose_max(&mut st, user_send_max(recipient, None))
+        .expect("the limits of ZIP 218 do not apply before NU7");
+
+    assert_eq!(spent_note_count(&proposal), SAPLING_NOTES_OVER_ZIP_218);
 }
 
 // Error classification, of constructed `zcash_client_backend` errors, by the classifier every

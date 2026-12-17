@@ -4,24 +4,49 @@
 //! the scan has caught up to the policy depth. These functions never use the anchor, so a scan
 //! that trails the tip, or has not started, must not make them fail.
 
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
+use anyhow::anyhow;
 use transparent::address::TransparentAddress;
 use uuid::Uuid;
 use zcash_client_backend::{
-    address::TransparentReceiver, data_api::WalletRead, encoding::AddressCodec,
+    address::TransparentReceiver,
+    data_api::{Balance, TransparentBalances, TransparentKeyOrigin, WalletRead},
+    encoding::AddressCodec,
+    keys::transparent::TransparentKeyScope,
 };
-use zcash_client_sqlite::{WalletDb, util::SystemClock};
+use zcash_client_sqlite::{WalletDb, error::SqliteClientError, util::SystemClock};
+use zcash_protocol::value::Zatoshis;
 
 use crate::{
-    NETWORK_ID_MAINNET, ffi, parse_network, system_rng, zcashlc_get_total_transparent_balance,
-    zcashlc_get_total_transparent_balance_for_account, zcashlc_get_verified_transparent_balance,
-    zcashlc_get_verified_transparent_balance_for_account, zcashlc_propose_shielding,
-    zcashlc_put_utxo, zcashlc_update_chain_tip,
+    NETWORK_ID_MAINNET, ShieldableValueError, VerifiedBalanceError, ffi, parse_network, system_rng,
+    zcashlc_get_total_transparent_balance, zcashlc_get_total_transparent_balance_for_account,
+    zcashlc_get_verified_transparent_balance, zcashlc_get_verified_transparent_balance_for_account,
+    zcashlc_propose_shielding, zcashlc_put_utxo, zcashlc_update_chain_tip,
 };
 
-/// A height above the fixture account's birthday.
+/// A height above the birthday of [`Fixture::new`]'s account, and the birthday of
+/// [`Fixture::scanned_through_the_tip`]'s.
 const CHAIN_TIP: i32 = 4_200_100;
+
+/// The shielding threshold [`Fixture`] proposes a shielding with.
+const SHIELDING_THRESHOLD_MAINNET: u64 = 100_000;
+
+/// The SDK's `ConfirmationsPolicy.defaultShieldingPolicy()`.
+const SDK_SHIELDING_POLICY: ffi::ConfirmationsPolicy = ffi::ConfirmationsPolicy {
+    trusted: 1,
+    untrusted: 1,
+    allow_zero_conf_shielding: true,
+};
+
+/// The SDK's `ConfirmationsPolicy.defaultTransferPolicy()`, which it reads the verified balances
+/// under.
+const SDK_TRANSFER_POLICY: ffi::ConfirmationsPolicy = ffi::ConfirmationsPolicy {
+    trusted: 3,
+    untrusted: 10,
+    allow_zero_conf_shielding: true,
+};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -33,8 +58,24 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let (dir, path, account) =
-            crate::test_support::temp_wallet_db_with_account(NETWORK_ID_MAINNET);
+        Self::with_wallet(crate::test_support::temp_wallet_db_with_account(
+            NETWORK_ID_MAINNET,
+        ))
+    }
+
+    /// A fixture whose wallet has scanned the block at [`CHAIN_TIP`], its birthday, so a
+    /// shielding proposal has an anchor there.
+    fn scanned_through_the_tip() -> Self {
+        let before_tip = u64::try_from(CHAIN_TIP - 1).expect("the chain tip is positive");
+        let wallet = crate::test_support::temp_wallet_db_with_account_scanned_to(
+            NETWORK_ID_MAINNET,
+            before_tip,
+        );
+        crate::test_support::scan_empty_block_after(&wallet.1, NETWORK_ID_MAINNET, before_tip);
+        Self::with_wallet(wallet)
+    }
+
+    fn with_wallet((dir, path, account): (tempfile::TempDir, String, String)) -> Self {
         let account_uuid = Uuid::parse_str(&account).expect("uuid");
         let network = parse_network(NETWORK_ID_MAINNET).expect("network");
         let db = WalletDb::for_path(&path, network, SystemClock, system_rng()).expect("open");
@@ -84,20 +125,36 @@ impl Fixture {
     }
 
     fn propose_shielding(&self) -> *mut ffi::BoxedSlice {
+        self.propose_shielding_under(ffi::ConfirmationsPolicy {
+            trusted: 1,
+            untrusted: 2,
+            allow_zero_conf_shielding: true,
+        })
+    }
+
+    fn propose_shielding_under(&self, policy: ffi::ConfirmationsPolicy) -> *mut ffi::BoxedSlice {
         unsafe {
             zcashlc_propose_shielding(
                 self.path.as_ptr(),
                 self.path.len(),
                 self.account.as_ptr(),
                 std::ptr::null(),
-                100_000,
+                SHIELDING_THRESHOLD_MAINNET,
                 std::ptr::null(),
                 NETWORK_ID_MAINNET,
-                ffi::ConfirmationsPolicy {
-                    trusted: 1,
-                    untrusted: 2,
-                    allow_zero_conf_shielding: true,
-                },
+                policy,
+            )
+        }
+    }
+
+    fn verified_balance_for_account_under(&self, policy: ffi::ConfirmationsPolicy) -> i64 {
+        unsafe {
+            zcashlc_get_verified_transparent_balance_for_account(
+                self.path.as_ptr(),
+                self.path.len(),
+                NETWORK_ID_MAINNET,
+                self.account.as_ptr(),
+                policy,
             )
         }
     }
@@ -206,6 +263,30 @@ fn proposing_a_shielding_with_nothing_to_shield_returns_no_proposal_while_the_sc
     );
     assert!(unsafe { (*proposal).as_slice() }.is_empty());
     unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+}
+
+/// A UTXO mined in the chain tip's block has one confirmation, which is all the SDK's shielding
+/// policy asks for, so shielding spends it. The verified balance, read under the SDK's transfer
+/// policy, counts it only once a payment may spend it: from its tenth confirmation, as an output
+/// someone else paid the wallet.
+#[test]
+fn shielding_spends_a_utxo_at_the_tip_that_the_verified_balance_does_not_count() {
+    let fixture = Fixture::scanned_through_the_tip();
+    fixture.set_chain_tip();
+    fixture.put_utxo(150_000, CHAIN_TIP);
+
+    let proposal = fixture.propose_shielding_under(SDK_SHIELDING_POLICY);
+    assert!(!proposal.is_null(), "shielding the UTXO is not an error");
+    assert!(
+        !unsafe { (*proposal).as_slice() }.is_empty(),
+        "shielding spends the UTXO at the tip"
+    );
+    unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+
+    assert_eq!(
+        fixture.verified_balance_for_account_under(SDK_TRANSFER_POLICY),
+        0
+    );
 }
 
 #[test]
@@ -372,23 +453,24 @@ fn shielding_never_names_a_pq_receiver() {
     let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
     let db = WalletDb::for_path(&fixture.path, network, SystemClock, system_rng()).expect("open");
     let account = zcash_client_sqlite::AccountUuid::from_uuid(Uuid::from_bytes(fixture.account));
+    let target = crate::transparent_target_height(&db).expect("target height");
+    let policy = zcash_client_backend::data_api::wallet::ConfirmationsPolicy::new_symmetrical(
+        NonZeroU32::MIN,
+        true,
+    );
     let balances = db
-        .get_transparent_balances(
-            account,
-            crate::transparent_target_height(&db).expect("target height"),
-            zcash_client_backend::data_api::wallet::ConfirmationsPolicy::new_symmetrical(
-                NonZeroU32::MIN,
-                true,
-            ),
-        )
+        .get_transparent_balances(account, target, policy)
         .expect("balances");
     assert!(
         balances.keys().any(|receiver| !receiver.is_legacy()),
         "the wallet's balances include the post-quantum coin"
     );
+    let shieldable =
+        crate::shieldable_values(&db, &balances, target, policy).expect("shieldable values");
 
     let sources = crate::shielding_sources(
         balances.clone(),
+        &shieldable,
         None,
         zcash_protocol::value::Zatoshis::const_from_u64(SHIELDING_THRESHOLD),
     );
@@ -411,4 +493,108 @@ fn shielding_with_only_pq_coins_proposes_nothing() {
     assert!(!proposal.is_null(), "nothing to shield is not an error");
     assert!(unsafe { (*proposal).as_slice() }.is_empty());
     unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+}
+
+/// A receiver is a shielding source by the value a shielding transaction can spend there now, not
+/// by its balance: a receiver whose spendable balance reaches the threshold while its shieldable
+/// value does not, as with a coinbase output short of maturity, is not selected, whether it is
+/// requested or not.
+#[test]
+fn shielding_sources_follow_the_shieldable_value() {
+    let threshold = Zatoshis::const_from_u64(100_000);
+    let address = TransparentAddress::PublicKeyHash([1; 20]);
+    let receiver = TransparentReceiver::from(address);
+    let mut balance = Balance::ZERO;
+    balance
+        .add_spendable_value(Zatoshis::const_from_u64(200_000))
+        .expect("in range");
+    let balances: TransparentBalances = HashMap::from([(
+        receiver,
+        (
+            TransparentKeyOrigin::Derived {
+                scope: TransparentKeyScope::EXTERNAL,
+            },
+            balance,
+        ),
+    )]);
+    let below = HashMap::from([(receiver, Zatoshis::const_from_u64(50_000))]);
+    let reaching = HashMap::from([(receiver, threshold)]);
+
+    for requested in [None, Some(address)] {
+        assert!(
+            crate::shielding_sources(balances.clone(), &below, requested, threshold).is_empty()
+        );
+        assert!(
+            crate::shielding_sources(balances.clone(), &HashMap::new(), requested, threshold)
+                .is_empty()
+        );
+        assert_eq!(
+            crate::shielding_sources(balances.clone(), &reaching, requested, threshold),
+            [address]
+        );
+    }
+}
+
+/// The error a closure yields when it passes `error` on with `?`, as the FFI entry points do.
+fn through_question_mark<E>(error: E) -> anyhow::Error
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let closure = || -> anyhow::Result<()> {
+        Err(error)?;
+        Ok(())
+    };
+    closure().unwrap_err()
+}
+
+fn corrupted() -> SqliteClientError {
+    SqliteClientError::CorruptedData("test".to_string())
+}
+
+#[test]
+fn shieldable_value_error_keeps_its_message_and_type_through_question_mark() {
+    let message = |e: ShieldableValueError<SqliteClientError>| anyhow!("{}", e).to_string();
+
+    assert_eq!(
+        through_question_mark(ShieldableValueError::Source(corrupted())).to_string(),
+        message(ShieldableValueError::Source(corrupted()))
+    );
+    assert_eq!(
+        through_question_mark(ShieldableValueError::<SqliteClientError>::Overflow).to_string(),
+        message(ShieldableValueError::<SqliteClientError>::Overflow)
+    );
+    assert!(
+        through_question_mark(ShieldableValueError::Source(corrupted()))
+            .downcast_ref::<ShieldableValueError<SqliteClientError>>()
+            .is_some()
+    );
+    assert!(
+        through_question_mark(ShieldableValueError::<SqliteClientError>::Overflow)
+            .downcast_ref::<ShieldableValueError<SqliteClientError>>()
+            .is_some()
+    );
+}
+
+#[test]
+fn verified_balance_error_keeps_its_message_and_type_through_question_mark() {
+    let message = |e: VerifiedBalanceError<SqliteClientError>| anyhow!("{}", e).to_string();
+
+    assert_eq!(
+        through_question_mark(VerifiedBalanceError::Source(corrupted())).to_string(),
+        message(VerifiedBalanceError::Source(corrupted()))
+    );
+    assert_eq!(
+        through_question_mark(VerifiedBalanceError::<SqliteClientError>::Overflow).to_string(),
+        message(VerifiedBalanceError::<SqliteClientError>::Overflow)
+    );
+    assert!(
+        through_question_mark(VerifiedBalanceError::Source(corrupted()))
+            .downcast_ref::<VerifiedBalanceError<SqliteClientError>>()
+            .is_some()
+    );
+    assert!(
+        through_question_mark(VerifiedBalanceError::<SqliteClientError>::Overflow)
+            .downcast_ref::<VerifiedBalanceError<SqliteClientError>>()
+            .is_some()
+    );
 }
