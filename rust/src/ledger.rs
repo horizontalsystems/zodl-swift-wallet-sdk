@@ -541,11 +541,24 @@ pub(crate) const MIN_LEDGER_APP_VERSION: (u8, u8, u8) = MIN_VERSION_NU8;
 /// consensus branches the app accepts are still decided from its version.
 pub(crate) const UNKNOWN_VERSION_BOUNDS: DeviceBounds = DeviceBounds::V3_12_0;
 
+/// Whether an app meets [`MIN_LEDGER_APP_VERSION`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AppVersionSupport {
+    /// The app is at least [`MIN_LEDGER_APP_VERSION`] and signs PCZTs.
+    Supported,
+    /// The app predates [`MIN_LEDGER_APP_VERSION`] or does not sign PCZTs.
+    BelowMinimum,
+}
+
 /// Whether an app with `caps` meets [`MIN_LEDGER_APP_VERSION`]. The one version gate: pairing reads
 /// it through [`FfiLedgerAppVersion::supports_pczt`], and a signing session through
 /// [`build_session`].
-pub(crate) fn meets_minimum_app_version(caps: &DeviceCaps) -> bool {
-    caps.pczt() && caps.version() >= MIN_LEDGER_APP_VERSION
+pub(crate) fn app_version_support(caps: &DeviceCaps) -> AppVersionSupport {
+    if caps.pczt() && caps.version() >= MIN_LEDGER_APP_VERSION {
+        AppVersionSupport::Supported
+    } else {
+        AppVersionSupport::BelowMinimum
+    }
 }
 
 /// The Zcash app version a `GET_FIRMWARE_VERSION` reply reports.
@@ -593,7 +606,7 @@ pub unsafe extern "C" fn zcashlc_ledger_parse_app_version(
             major: version.major(),
             minor: version.minor(),
             patch: version.patch(),
-            supports_pczt: meets_minimum_app_version(&caps),
+            supports_pczt: app_version_support(&caps) == AppVersionSupport::Supported,
             supports_user_address_extension: caps.user_address_extension(),
         })))
     });
@@ -1568,7 +1581,7 @@ pub(crate) fn build_session(
     inputs: SessionInputs,
     lookup: &AddressLookup<'_>,
 ) -> Result<SessionState, LedgerError> {
-    if !meets_minimum_app_version(&inputs.caps) {
+    if app_version_support(&inputs.caps) == AppVersionSupport::BelowMinimum {
         let (major, minor, patch) = inputs.caps.version();
         let (min_major, min_minor, min_patch) = MIN_LEDGER_APP_VERSION;
         return Err(LedgerError::new(
@@ -1813,10 +1826,41 @@ fn stage_code(stage: Stage) -> u32 {
     }
 }
 
+/// Whether the session has gone past the on-device transaction review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewPhase {
+    /// The review packet has not been sent yet.
+    BeforeReview,
+    /// The review packet was sent, so a resend of it is the same review.
+    PastReview,
+}
+
+impl ReviewPhase {
+    pub(crate) fn of(session: &LedgerSignSession) -> Self {
+        if session.is_past_review() {
+            Self::PastReview
+        } else {
+            Self::BeforeReview
+        }
+    }
+}
+
+/// Whether the command handed out next starts the on-device transaction review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewStart {
+    StartsReview,
+    DoesNotStartReview,
+}
+
 impl SessionState {
     /// Whether the command handed out next starts the on-device transaction review.
-    pub(crate) fn starts_review(pending: Option<UserAction>, is_past_review: bool) -> bool {
-        matches!(pending, Some(UserAction::ReviewTransaction)) && !is_past_review
+    pub(crate) fn starts_review(pending: Option<UserAction>, phase: ReviewPhase) -> ReviewStart {
+        match (pending, phase) {
+            (Some(UserAction::ReviewTransaction), ReviewPhase::BeforeReview) => {
+                ReviewStart::StartsReview
+            }
+            _ => ReviewStart::DoesNotStartReview,
+        }
     }
 
     fn next_step(&mut self) -> FfiLedgerSignStep {
@@ -1827,7 +1871,7 @@ impl SessionState {
         // and before the review.
         let starts_review = Self::starts_review(
             self.session.pending_user_action(),
-            self.session.is_past_review(),
+            ReviewPhase::of(&self.session),
         );
         let step = self.session.next_step();
         let waits_for_user = self.session.next_deadline() == Deadline::UserReview;
@@ -1846,7 +1890,8 @@ impl SessionState {
             apdu,
             apdu_len,
             waits_for_user,
-            starts_review: starts_review && kind == ZCASHLC_LEDGER_SIGN_STEP_SEND,
+            starts_review: starts_review == ReviewStart::StartsReview
+                && kind == ZCASHLC_LEDGER_SIGN_STEP_SEND,
             stage: stage_code(self.session.stage()),
             stream_acknowledged: self.stream_acknowledged,
             stream_total: self.stream_total,

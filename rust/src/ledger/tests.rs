@@ -1113,22 +1113,47 @@ fn a_session_is_built_for_3_12_0_and_for_apps_newer_than_the_engines_firmware_pi
 /// packet declares another account of the device comes earlier, mid-stream, and is not it.
 #[test]
 fn an_account_check_does_not_start_the_review() {
-    assert!(!SessionState::starts_review(
-        Some(UserAction::CheckAccount {
-            account: AccountId::try_from(1).expect("account 1"),
-        }),
-        false
-    ));
-    assert!(!SessionState::starts_review(None, false));
-    assert!(SessionState::starts_review(
-        Some(UserAction::ReviewTransaction),
-        false
-    ));
+    assert_eq!(
+        SessionState::starts_review(
+            Some(UserAction::CheckAccount {
+                account: AccountId::try_from(1).expect("account 1"),
+            }),
+            ReviewPhase::BeforeReview
+        ),
+        ReviewStart::DoesNotStartReview
+    );
+    assert_eq!(
+        SessionState::starts_review(None, ReviewPhase::BeforeReview),
+        ReviewStart::DoesNotStartReview
+    );
+    assert_eq!(
+        SessionState::starts_review(
+            Some(UserAction::ReviewTransaction),
+            ReviewPhase::BeforeReview
+        ),
+        ReviewStart::StartsReview
+    );
     // A `0x6901` resend of the review packet is the same review.
-    assert!(!SessionState::starts_review(
-        Some(UserAction::ReviewTransaction),
-        true
-    ));
+    assert_eq!(
+        SessionState::starts_review(Some(UserAction::ReviewTransaction), ReviewPhase::PastReview),
+        ReviewStart::DoesNotStartReview
+    );
+}
+
+#[test]
+fn the_app_version_floor_is_3_12_0() {
+    for (version, expected) in [
+        ((3, 12, 0), AppVersionSupport::Supported),
+        ((3, 13, 0), AppVersionSupport::Supported),
+        ((3, 11, 3), AppVersionSupport::BelowMinimum),
+        ((3, 9, 2), AppVersionSupport::BelowMinimum),
+    ] {
+        assert_eq!(
+            app_version_support(&DeviceCaps::from_version(version.0, version.1, version.2)),
+            expected,
+            "version {version:?}"
+        );
+    }
 }
 
 #[test]
