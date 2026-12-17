@@ -1539,9 +1539,9 @@ enum ZcashErrorDefinition {
     /// - `reason` names the output and the rule; it carries no address.
     // sourcery: code="ZLEDG0025"
     case ledgerUserAddressRefused(_ reason: String)
-    /// An output of the transaction cannot be reviewed on the connected Zcash app version.
-    /// For example, an output that pays another account of the device in a way only a newer app can show. Nothing was
-    /// sent to the device. Updating the Zcash app on the device may let the transaction be signed.
+    /// The transaction pays more other accounts of the device than the Zcash app accepts in one transaction (4).
+    /// Nothing was sent to the device. Updating the Zcash app does not help. Not restartable: split the payment into
+    /// transactions that each pay at most 4 other accounts of the device.
     /// - `reason` names the output and the rule; it carries no address, key or amount.
     // sourcery: code="ZLEDG0026"
     case ledgerOutputNotReviewable(_ reason: String)

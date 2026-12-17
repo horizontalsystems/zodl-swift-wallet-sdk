@@ -75,9 +75,6 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
   and before `OutputNotReviewable`, so an unreviewable output beside it never turns it into
   `AppTooOld` or `OutputNotReviewable`.
-- The `pczt_ledger` engine is pinned to `e5b54b1`, the commit of pczt-ledger's `feature/nu8`
-  (librustzcash `46dd0a78`, orchard 0.17.0) that merges zodl-inc/pczt-ledger#34: Zcash app 3.12.0
-  support and the zero-valued output refusal.
 - A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
   is proposed as a version 7 transaction once NU8 is active, where it was refused, by
   `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and
@@ -275,9 +272,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LedgerErrorKind` (the `kind` of `FfiLedgerError`) has two new values. `12`
   (`UserAddressRefused`): an output's recorded user address is not a Zcash address on the
   transaction's network or does not contain the receiver the output pays. `13`
-  (`OutputNotReviewable`): the connected app version cannot review an output, such as one paying
-  another account of the device that only a newer app can show. `zcashlc_ledger_sign_session_new`
-  reports both before anything is sent.
+  (`OutputNotReviewable`): the transaction pays more other accounts of the device than the Zcash
+  app accepts in one transaction (4). Updating the app does not help: split the payment into
+  transactions that each pay at most 4 other accounts of the device.
+  `zcashlc_ledger_sign_session_new` reports both before anything is sent.
 
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
@@ -1002,7 +1000,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `FfiLedgerAppVersion` (from `zcashlc_ledger_parse_app_version`) has a new trailing field,
   `supports_user_address_extension`: whether the app shows the whole unified address a payment was
-  sent to (Zcash app 3.11.0 and later). A caller that reads the struct must be rebuilt against the
+  sent to. It is true for every app this SDK pairs and signs with, and false only for an app older
+  than 3.11.0, which the SDK refuses. A caller that reads the struct must be rebuilt against the
   new header.
 
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a

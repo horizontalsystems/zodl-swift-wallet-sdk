@@ -71,9 +71,8 @@ public struct LedgerAppVersion: Equatable, Hashable, Codable, Sendable, CustomSt
     public let supportsPczt: Bool
 
     /// Whether this version shows the whole unified address a payment was sent to when it reviews a
-    /// transaction (Zcash app 3.11.0 and later). A version that can sign but returns `false` here shows
-    /// only the receiver that is paid; updating the Zcash app on the device lets it show the address
-    /// the user entered.
+    /// transaction. It is `true` for every app this SDK pairs and signs with, and `false` only for an app
+    /// older than 3.11.0, for which ``supportsPczt`` is also `false`.
     public let supportsUserAddressExtension: Bool
 
     public var description: String {

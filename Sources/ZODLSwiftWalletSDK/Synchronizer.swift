@@ -797,8 +797,8 @@ public protocol Synchronizer: AnyObject {
     /// - Throws: A ``ZcashError`` from the `ledger` family, whose ``ZcashError/ledgerIsRestartable`` says
     ///   whether a fresh attempt could succeed, or `CancellationError`. Among them:
     ///   ``ZcashError/ledgerUserAddressRefused(_:)`` when an output's recorded user address does not
-    ///   contain the receiver it pays; ``ZcashError/ledgerOutputNotReviewable(_:)`` when the connected
-    ///   app version cannot review an output; ``ZcashError/ledgerInvalidInput(_:)`` when a sibling account
+    ///   contain the receiver it pays; ``ZcashError/ledgerOutputNotReviewable(_:)`` when the transaction
+    ///   pays more other accounts of the device than the Zcash app accepts in one transaction (4); ``ZcashError/ledgerInvalidInput(_:)`` when a sibling account
     ///   was paired with another device, is not in the wallet, has no Orchard viewing key, or has a ZIP 32
     ///   index above 100.
     // swiftlint:disable:next function_parameter_count

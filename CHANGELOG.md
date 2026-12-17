@@ -278,7 +278,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sibling accounts. `LedgerSiblingAccount` is `Sendable`.
 - `AccountUUID` conforms to `Sendable`.
 - `LedgerAppVersion.supportsUserAddressExtension` tells whether the connected Zcash app shows the whole
-  unified address a payment was sent to (3.11.0 and later), for example to suggest updating the app.
+  unified address a payment was sent to. It is `true` for every app this SDK pairs and signs with, and
+  `false` only for an app older than 3.11.0, for which `supportsPczt` is also `false`.
 - Several OHTTP relays in front of one gateway: `OHTTPNetworkConfiguration.relayURL` may list relay
   URLs separated by `,` (each entry after the first starting `https://`, at most 8, no relay twice,
   each under the relay URL rules). A value is a list only where a `,` is followed by `https://`, so
@@ -399,8 +400,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ZcashError` and `ZcashErrorCode` have two new cases, both thrown by `Synchronizer.signPCZTWithLedger`
   before anything is sent to the device and neither restartable: `ledgerUserAddressRefused(_:)`
   (`ZLEDG0025`) when an output's recorded user address does not contain the receiver it pays, and
-  `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the connected app version cannot review an
-  output; updating the Zcash app may let the transaction be signed. An exhaustive `switch` over either
+  `ledgerOutputNotReviewable(_:)` (`ZLEDG0026`) when the transaction pays more other accounts of the
+  device than the Zcash app accepts in one transaction (4); updating the app does not help, so split
+  the payment into transactions that each pay at most 4 other accounts of the device. An exhaustive `switch` over either
   type stops compiling until the new cases are handled. See MIGRATING.md.
 - `Synchronizer.signPCZTWithLedger` throws `ZcashError.ledgerAppTooOld` only when updating the Zcash
   app would clear every reason the transaction is refused. A transaction also

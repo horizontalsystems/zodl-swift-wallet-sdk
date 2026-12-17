@@ -570,8 +570,8 @@ pub struct FfiLedgerAppVersion {
     /// Whether this version meets [`MIN_LEDGER_APP_VERSION`], and so can pair and sign with this SDK.
     pub supports_pczt: bool,
     /// Whether this version reads the user address output extension, and so can show the whole
-    /// unified address a payment was sent to. A version that can sign but does not read it shows
-    /// only the receiver that is paid.
+    /// unified address a payment was sent to. It is true for every app this SDK pairs and signs
+    /// with, and false only for an app older than 3.11.0, for which `supports_pczt` is false too.
     pub supports_user_address_extension: bool,
 }
 

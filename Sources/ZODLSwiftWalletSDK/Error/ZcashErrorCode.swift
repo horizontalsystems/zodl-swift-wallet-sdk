@@ -759,6 +759,6 @@ public enum ZcashErrorCode: String {
     case ledgerTransportReplaced = "ZLEDG0024"
     /// An output's recorded user address does not contain the receiver it pays.
     case ledgerUserAddressRefused = "ZLEDG0025"
-    /// An output of the transaction cannot be reviewed on the connected Zcash app version.
+    /// The transaction pays more other accounts of the device than the Zcash app accepts in one transaction (4).
     case ledgerOutputNotReviewable = "ZLEDG0026"
 }
