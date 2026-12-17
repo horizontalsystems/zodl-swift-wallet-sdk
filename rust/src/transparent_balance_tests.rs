@@ -4,14 +4,19 @@
 //! the scan has caught up to the policy depth. These functions never use the anchor, so a scan
 //! that trails the tip, or has not started, must not make them fail.
 
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use transparent::address::TransparentAddress;
 use uuid::Uuid;
 use zcash_client_backend::{
-    address::TransparentReceiver, data_api::WalletRead, encoding::AddressCodec,
+    address::TransparentReceiver,
+    data_api::{Balance, TransparentBalances, TransparentKeyOrigin, WalletRead},
+    encoding::AddressCodec,
+    keys::transparent::TransparentKeyScope,
 };
 use zcash_client_sqlite::{WalletDb, util::SystemClock};
+use zcash_protocol::value::Zatoshis;
 
 use crate::{
     NETWORK_ID_MAINNET, ffi, parse_network, system_rng, zcashlc_get_total_transparent_balance,
@@ -372,23 +377,24 @@ fn shielding_never_names_a_pq_receiver() {
     let network = parse_network(crate::NETWORK_ID_TESTNET).expect("network");
     let db = WalletDb::for_path(&fixture.path, network, SystemClock, system_rng()).expect("open");
     let account = zcash_client_sqlite::AccountUuid::from_uuid(Uuid::from_bytes(fixture.account));
+    let target = crate::transparent_target_height(&db).expect("target height");
+    let policy = zcash_client_backend::data_api::wallet::ConfirmationsPolicy::new_symmetrical(
+        NonZeroU32::MIN,
+        true,
+    );
     let balances = db
-        .get_transparent_balances(
-            account,
-            crate::transparent_target_height(&db).expect("target height"),
-            zcash_client_backend::data_api::wallet::ConfirmationsPolicy::new_symmetrical(
-                NonZeroU32::MIN,
-                true,
-            ),
-        )
+        .get_transparent_balances(account, target, policy)
         .expect("balances");
     assert!(
         balances.keys().any(|receiver| !receiver.is_legacy()),
         "the wallet's balances include the post-quantum coin"
     );
+    let shieldable =
+        crate::shieldable_values(&db, &balances, target, policy).expect("shieldable values");
 
     let sources = crate::shielding_sources(
         balances.clone(),
+        &shieldable,
         None,
         zcash_protocol::value::Zatoshis::const_from_u64(SHIELDING_THRESHOLD),
     );
@@ -411,4 +417,44 @@ fn shielding_with_only_pq_coins_proposes_nothing() {
     assert!(!proposal.is_null(), "nothing to shield is not an error");
     assert!(unsafe { (*proposal).as_slice() }.is_empty());
     unsafe { crate::ffi::zcashlc_free_boxed_slice(proposal) };
+}
+
+/// A receiver is a shielding source by the value a shielding transaction can spend there now, not
+/// by its balance: a receiver whose spendable balance reaches the threshold while its shieldable
+/// value does not, as with a coinbase output short of maturity, is not selected, whether it is
+/// requested or not.
+#[test]
+fn shielding_sources_follow_the_shieldable_value() {
+    let threshold = Zatoshis::const_from_u64(100_000);
+    let address = TransparentAddress::PublicKeyHash([1; 20]);
+    let receiver = TransparentReceiver::from(address);
+    let mut balance = Balance::ZERO;
+    balance
+        .add_spendable_value(Zatoshis::const_from_u64(200_000))
+        .expect("in range");
+    let balances: TransparentBalances = HashMap::from([(
+        receiver,
+        (
+            TransparentKeyOrigin::Derived {
+                scope: TransparentKeyScope::EXTERNAL,
+            },
+            balance,
+        ),
+    )]);
+    let below = HashMap::from([(receiver, Zatoshis::const_from_u64(50_000))]);
+    let reaching = HashMap::from([(receiver, threshold)]);
+
+    for requested in [None, Some(address)] {
+        assert!(
+            crate::shielding_sources(balances.clone(), &below, requested, threshold).is_empty()
+        );
+        assert!(
+            crate::shielding_sources(balances.clone(), &HashMap::new(), requested, threshold)
+                .is_empty()
+        );
+        assert_eq!(
+            crate::shielding_sources(balances.clone(), &reaching, requested, threshold),
+            [address]
+        );
+    }
 }

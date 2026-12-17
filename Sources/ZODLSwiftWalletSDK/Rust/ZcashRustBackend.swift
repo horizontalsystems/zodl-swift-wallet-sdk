@@ -440,7 +440,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     /// Which send-max `zcashlc_propose_send_max_transfer` proposes: the user's, held to a size
-    /// bound, or the immediate migration lane's Orchard-only sweep, which is never bounded.
+    /// bound, or the immediate migration lane's Orchard-only sweep, which takes no bound and is held
+    /// to the relay limit of ZIP 273 alone.
     private enum SendMaxLane {
         case user(TransactionSizeBound)
         case orchardMigration

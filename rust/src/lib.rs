@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![recursion_limit = "256"]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::{Infallible, TryFrom, TryInto};
 use std::error::Error;
 use std::ffi::{CStr, CString, OsStr};
@@ -46,8 +46,9 @@ use zcash_client_backend::{
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         scanning::ScanPriority,
         wallet::{
-            self, SignerView, create_pczt_from_proposal, create_proposed_transactions,
-            decrypt_and_store_transaction, extract_and_store_transaction_from_pczt,
+            self, SignerView, SpendPurpose, create_pczt_from_proposal,
+            create_proposed_transactions, decrypt_and_store_transaction,
+            extract_and_store_transaction_from_pczt,
             input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy},
             propose_send_max_transfer, propose_shielding, redact_pczt_for_signer,
         },
@@ -61,6 +62,7 @@ use zcash_client_backend::{
         DecodingError, Era, ReceiverRequirement, ReceiverRequirementError, UnifiedAddressRequest,
         UnifiedFullViewingKey, UnifiedSpendingKey, transparent::TransparentKeyScope,
     },
+    proposal::MaxTransactionSize,
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
     wallet::{Exposure, NoteId, OvkPolicy, WalletTransparentOutput},
@@ -1838,6 +1840,10 @@ where
 /// Returns the verified transparent balance for `address`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
 ///
+/// Spendable means spendable in a payment ([`SpendPurpose::Payment`]), the rule a Quantum Safe move
+/// selects its transparent inputs under: each output needs the policy's trusted or untrusted
+/// confirmations, and the policy's zero-confirmation shielding allowance does not apply.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -1868,6 +1874,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
                 &taddr,
                 target,
                 confirmations_policy,
+                SpendPurpose::Payment,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
             )
@@ -1910,6 +1917,10 @@ enum VerifiedBalanceError<E: std::fmt::Debug + std::fmt::Display> {
 
 /// The value of the account's spendable outputs at its legacy transparent receivers.
 ///
+/// An output counts once a payment may spend it ([`SpendPurpose::Payment`]): with the trusted or
+/// untrusted confirmations `confirmations_policy` requires of it, whatever its zero-confirmation
+/// shielding allowance. That is the rule a Quantum Safe move selects its transparent inputs under.
+///
 /// A post-quantum coin is not part of the transparent balance: it is spent only by a user's
 /// payment, and only when the shielded funds fall short, so `get_transparent_receivers`' watched
 /// post-quantum receivers are left out.
@@ -1934,6 +1945,7 @@ where
                 receiver,
                 target,
                 confirmations_policy,
+                SpendPurpose::Payment,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
             )
@@ -1947,6 +1959,9 @@ where
 
 /// Returns the verified transparent balance for `account`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
+///
+/// Spendable means spendable in a payment, as for [`zcashlc_get_verified_transparent_balance`]:
+/// the policy's zero-confirmation shielding allowance does not apply.
 ///
 /// # Safety
 ///
@@ -2009,11 +2024,14 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
         let taddr = TransparentReceiver::from(TransparentAddress::decode(&network, addr)?);
         let target = transparent_target_height(&db_data)?;
+        // The zero-confirmation allowance applies only to a shielding transaction's inputs, so the
+        // outputs are read for one, which counts every output, mined or not.
         let amount = db_data
             .get_spendable_transparent_outputs(
                 &taddr,
                 target,
                 wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true),
+                SpendPurpose::Shielding,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
             )
@@ -3371,9 +3389,10 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 /// `orchard_only` true.
 ///
 /// The lane sweeps what the turnstile is for, and must not drag Sapling value (or value already
-/// sitting in Ironwood) along with it. It keeps its original proposal exactly: no size check at
-/// proposal time and no send-max classification, so a migration behaves as it always has. It is
-/// generic only so the synthetic test wallet can drive it.
+/// sitting in Ironwood) along with it. It takes no size bound and no send-max classification.
+/// Upstream holds the sweep to the relay limit of ZIP 273
+/// ([`MaxTransactionSize::ZIP_273_DEFAULT`]), above which nodes do not relay it, and a sweep over
+/// it fails as an invalid proposal. It is generic only so the synthetic test wallet can drive it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn propose_orchard_only_send_max<DbT, P>(
     db_data: &mut DbT,
@@ -3392,6 +3411,7 @@ where
     P: Parameters + Clone,
 {
     let locked_input_policy = LockedInputPolicy::Exclude;
+    let max_transaction_size = MaxTransactionSize::ZIP_273_DEFAULT;
     let lock_inputs = None;
     let spend_pools: &[ShieldedPool] = &[ShieldedPool::Orchard];
 
@@ -3406,6 +3426,7 @@ where
         mode,
         confirmation_policy,
         &locked_input_policy,
+        max_transaction_size,
         lock_inputs,
     )
     .map_err(|e| {
@@ -3798,8 +3819,16 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                 )
             })?;
 
+        let shieldable = shieldable_values(
+            &db_data,
+            &account_receivers,
+            target_height,
+            confirmations_policy,
+        )
+        .map_err(|e| anyhow!("{}", e))?;
         let from_addrs = legacy_receivers(&shielding_sources(
             account_receivers,
+            &shieldable,
             transparent_receiver,
             shielding_threshold,
         ));
@@ -3824,6 +3853,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
             account_uuid,
             confirmations_policy,
             CoinbaseFilter::AllTransparentOutputs,
+            MaxTransactionSize::ZIP_273_DEFAULT,
             lock_inputs,
         )
         .map_err(|e| anyhow!("Error while shielding transaction: {}", e))?;
@@ -3845,35 +3875,94 @@ fn legacy_receivers(addresses: &[TransparentAddress]) -> Vec<TransparentReceiver
         .collect()
 }
 
+/// Why [`shieldable_values`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum ShieldableValueError<E: std::fmt::Debug + std::fmt::Display> {
+    /// The wallet could not list the outputs a shielding transaction may spend.
+    #[error("Error while fetching the transparent outputs to shield: {0}")]
+    Source(E),
+    /// A receiver's outputs sum to more than `MAX_MONEY`.
+    #[error("Balance overflowed MAX_MONEY.")]
+    Overflow,
+}
+
+/// The value each legacy receiver of `account_receivers` holds that a shielding transaction may
+/// spend at `target`: the outputs `propose_shielding` selects, read under `confirmations_policy`
+/// for [`SpendPurpose::Shielding`], so the policy's zero-confirmation shielding allowance applies.
+/// A receiver with no such output is absent.
+///
+/// The balances themselves count an output as spendable only once a payment may spend it, which
+/// can take confirmations that shielding does not need.
+fn shieldable_values<DbT>(
+    db: &DbT,
+    account_receivers: &TransparentBalances,
+    target: wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<HashMap<TransparentReceiver, Zatoshis>, ShieldableValueError<<DbT as InputSource>::Error>>
+where
+    DbT: InputSource,
+    <DbT as InputSource>::Error: std::fmt::Debug + std::fmt::Display,
+{
+    let legacy: Vec<TransparentReceiver> = account_receivers
+        .keys()
+        .filter(|receiver| receiver.is_legacy())
+        .copied()
+        .collect();
+    let outputs = db
+        .get_spendable_transparent_outputs_for_addresses(
+            &legacy,
+            target,
+            confirmations_policy,
+            SpendPurpose::Shielding,
+            CoinbaseFilter::AllTransparentOutputs,
+            LockFilter::Policy(&LockedInputPolicy::Exclude),
+        )
+        .map_err(ShieldableValueError::Source)?;
+    let mut values = HashMap::new();
+    for output in outputs {
+        let value = values.entry(output.recipient()).or_insert(Zatoshis::ZERO);
+        *value = (*value + output.value()).ok_or(ShieldableValueError::Overflow)?;
+    }
+    Ok(values)
+}
+
 /// Selects the legacy transparent addresses a shielding transaction spends from.
 ///
-/// If a specific address is requested, or balance only exists for one address, the value for that
-/// address is selected. Otherwise, if there are any non-ephemeral addresses, value for all of them
-/// is selected, see the warnings associated with the documentation of the `transparent_receiver`
-/// argument of `zcashlc_propose_shielding` for the privacy considerations. Finally, if there are
-/// only ephemeral addresses, value for exactly one of them is selected.
+/// An address qualifies when the value it may shield now, its entry in `shieldable` (see
+/// [`shieldable_values`]), is at least `shielding_threshold`. If a specific address is requested,
+/// or only one address qualifies, that address is selected. Otherwise, if any non-ephemeral
+/// addresses qualify, all of them are selected, see the warnings associated with the documentation
+/// of the `transparent_receiver` argument of `zcashlc_propose_shielding` for the privacy
+/// considerations. Finally, if only ephemeral addresses qualify, exactly one of them is selected.
 ///
 /// Post-quantum receivers are never shielded: a shielding input is a legacy transparent address.
 fn shielding_sources(
     account_receivers: TransparentBalances,
+    shieldable: &HashMap<TransparentReceiver, Zatoshis>,
     requested: Option<TransparentAddress>,
     shielding_threshold: Zatoshis,
 ) -> Vec<TransparentAddress> {
+    let qualifies = |receiver: &TransparentReceiver| {
+        shieldable
+            .get(receiver)
+            .is_some_and(|value| *value >= shielding_threshold)
+    };
     match requested {
-        Some(addr) => account_receivers
-            .get(&TransparentReceiver::from(addr))
-            .and_then(|(_, balance)| {
-                (balance.spendable_value() >= shielding_threshold).then_some(addr)
-            })
-            .into_iter()
-            .collect(),
+        Some(addr) => {
+            let receiver = TransparentReceiver::from(addr);
+            (account_receivers.contains_key(&receiver) && qualifies(&receiver))
+                .then_some(addr)
+                .into_iter()
+                .collect()
+        }
         None => {
             let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
                 .into_iter()
+                .filter(|(receiver, _)| qualifies(receiver))
                 .filter_map(|(receiver, value)| {
                     receiver.legacy().copied().map(|addr| (addr, value))
                 })
-                .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
                 .partition(|(_, (origin, _))| {
                     matches!(
                         origin,

@@ -369,6 +369,48 @@ do {
 An exhaustive `switch` over `ZcashError`, `ZcashErrorCode` or `RustErrorKind` stops compiling until the new case
 is handled.
 
+## Proposals are held to the relay limit of ZIP 273
+
+Every proposal is refused when its transaction would exceed 320,000 bytes, the default relay limit of ZIP 273
+and the largest transaction nodes relay; only the size of a block, 2,000,000 bytes, held it before. A
+transaction that spends more than about 100 Orchard notes is over the limit. `proposeTransfer`,
+`proposefulfillingPaymentURI`, `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+`quantumSafeMoveFee(accountUUID:sources:)` throw `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) for
+it, the case they threw for a transaction too large for a block. `proposeShielding` throws `rustShieldFunds`,
+`proposeImmediateMigration(accountUUID:)` throws `rustProposeSendMaxTransfer`, and
+`proposeOrchardToIronwoodMigration(accountUUID:)` throws `rustProposeOrchardToIronwoodMigration`.
+
+No call changes. A wallet that handles `rustProposalTransactionTooLarge` already handles the new refusals of
+those calls; a wallet that offers the immediate migration offers `proposeMigrationTransfers(accountUUID:)`
+when it throws.
+
+Before:
+
+```swift
+// A Send Max over 150 Orchard notes was proposed, and nodes would not relay its transaction.
+let proposal = try await synchronizer.proposeSendMax(
+    accountUUID: account,
+    recipient: recipient,
+    memo: nil,
+    mode: .maxSpendable
+)
+```
+
+After:
+
+```swift
+do {
+    _ = try await synchronizer.proposeSendMax(
+        accountUUID: account,
+        recipient: recipient,
+        memo: nil,
+        mode: .maxSpendable
+    )
+} catch ZcashError.rustProposalTransactionTooLarge {
+    // Send less, which spends fewer notes.
+}
+```
+
 ## `UnifiedAddress.ReceiverTypecodes.postQuantumTransparent`
 
 `UnifiedAddress.ReceiverTypecodes` has a new case for the receiver typecode `0x04`. Before, that

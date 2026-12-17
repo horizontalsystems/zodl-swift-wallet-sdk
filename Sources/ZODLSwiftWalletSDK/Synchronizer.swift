@@ -278,7 +278,7 @@ public protocol Synchronizer: AnyObject {
     /// `proposeTransfer(accountUUID:recipient:amount:memo:)` is this call with
     /// ``TransactionSizeBound/consensus``. Like it, the proposal spends Quantum Safe funds after shielded funds, and
     /// creating its transactions then needs the seed. A proposal that exceeds `sizeBound` throws
-    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), as one too large for a block does.
+    /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`), as one too large to relay does.
     /// A conformer that does not override this throws for any bound other than
     /// ``TransactionSizeBound/consensus`` rather than ignore it.
     func proposeTransfer(
@@ -302,7 +302,7 @@ public protocol Synchronizer: AnyObject {
     /// When the account has no spendable balance, or its balance cannot cover the fee, this method throws
     /// `ZcashError.rustProposalInsufficientFunds(available:required:)` (`ZRUST0154`), carrying both amounts;
     /// a wallet still catching up throws `ZcashError.rustProposalScanRequired` (`ZRUST0153`). A balance spread
-    /// over more notes than one transaction can spend within the block size limit throws
+    /// over more notes than one transaction can spend within the relay limit of ZIP 273 (320,000 bytes) throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) here rather than when the transaction is
     /// created; a memo for a transparent or TEX recipient throws
     /// `ZcashError.synchronizerSendMemoToTransparentAddress`, and a memo for a recipient whose only receiver
@@ -331,7 +331,7 @@ public protocol Synchronizer: AnyObject {
     /// `proposeSendMax(accountUUID:recipient:memo:mode:)` is this call with
     /// ``TransactionSizeBound/consensus``. The proposal is never cut down to what fits: a send-max
     /// whose transaction exceeds `sizeBound` throws `ZcashError.rustProposalTransactionTooLarge`
-    /// (`ZRUST0174`), as one too large for a block does. A conformer that does not override this
+    /// (`ZRUST0174`), as one too large to relay does. A conformer that does not override this
     /// throws for any bound other than ``TransactionSizeBound/consensus`` rather than ignore it.
     func proposeSendMax(
         accountUUID: AccountUUID,
@@ -544,7 +544,8 @@ public protocol Synchronizer: AnyObject {
     /// it, so Orchard funds must be moved across once and in full. This spends every Orchard note and
     /// sends the maximum to the account's own internal receiver, with the fee computed so no change
     /// returns to Orchard. Sapling and transparent funds are untouched. Fails unless NU6.3 is active
-    /// at the chain tip.
+    /// at the chain tip, and when the Orchard notes are more than one transaction can spend within the
+    /// relay limit of ZIP 273 (320,000 bytes).
     ///
     /// - Parameter accountUUID: the account whose Orchard balance is migrated.
     func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal
@@ -1770,7 +1771,9 @@ public protocol Synchronizer: AnyObject {
     /// next block, judged against the higher of the wallet's tip and the submission server's height.
     /// - Parameter accountUUID: the account to propose the immediate migration for.
     /// - Throws: the rust layer's `InsufficientFunds` (mapped) when the fee would consume the whole
-    ///   balance.
+    ///   balance, and `ZcashError.rustProposeSendMaxTransfer` when the Orchard notes are more than one
+    ///   transaction can spend within the relay limit of ZIP 273 (320,000 bytes), which
+    ///   ``proposeMigrationTransfers(accountUUID:)`` migrates instead.
     func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal
 
     /// Records a broadcast immediate-migration sweep in the SDK migration store so the platform

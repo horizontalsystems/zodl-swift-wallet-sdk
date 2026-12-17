@@ -86,7 +86,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     transfer confirmations policy the move selects every input under, so it can be below
     `AccountBalance.unshielded`, which counts outputs at any confirmation depth, and below what shielding
     could spend, which a lower confirmations policy governs. It is never above `AccountBalance.unshielded`.
-    Freshly received transparent funds become movable only once they meet the transfer confirmations policy. Until the wallet has refreshed its
+    Freshly received transparent funds become movable only once they meet the transfer confirmations policy:
+    a coin the wallet paid itself needs its trusted confirmations (3), any other coin its untrusted ones (10),
+    whatever its zero-confirmation shielding allowance. Until the wallet has refreshed its
     chain tip after launch, the balances report nothing as spendable and this call lists nothing. It
     throws the new `ZcashError.quantumSafeNotSupported` (`ZQSAFE0001`) where no move can happen: an
     account not derived from the wallet's seed (Ledger, Keystone, view-only), which does not change, and
@@ -100,8 +102,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     post-quantum coins the wallet holds for the account, split into spendable and pending values the
     way a payment selects coins. A coin whose receiver key the wallet holds is in `spendableValue` from
     its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs
-    before it spends a transparent coin; this holds for a coin a Quantum Safe move paid too) and in
-    `valuePendingSpendability` before that, even under a policy that allows zero-confirmation shielding.
+    before it spends a transparent coin), or its 3rd (the trusted confirmations) for a coin the wallet
+    paid itself, as a Quantum Safe move does, and in `valuePendingSpendability` before that, even under
+    a policy that allows zero-confirmation shielding.
     A post-quantum coin worth no more than the ZIP 317 marginal fee (1,000
     zatoshis, as post-quantum coins exist only from NU8) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
     only from a light wallet server that supports post-quantum transparent addresses, and not through a
@@ -472,14 +475,32 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReceiverTypecodes` stops compiling until the new case is handled; a `switch` with a `default`
   case compiles unchanged, but a receiver with typecode `0x04` now matches `.postQuantumTransparent`
   rather than `.unknown(4)`.
-- The Rust core builds against librustzcash revision 794d6269 (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
-  `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
-  `zcash_script` 0.7), and runs `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
-  (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
-  0.1.0-rc9.6) on the same librustzcash revision. The wallet database gains new schema upgrades, which
-  run the first time a wallet database is opened with this version; an existing wallet needs no action.
+- The Rust core builds against the librustzcash releases `zcash_client_backend` 0.26,
+  `zcash_client_sqlite` 0.24, `pczt` 0.11, `zcash_pool_migration` 0.3, `zcash_protocol` 0.12,
+  `zcash_address` 0.15, `zcash_transparent` 0.13, `zcash_primitives` 0.32, `zcash_proofs` 0.32,
+  `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10 and `zcash_script` 0.7, and runs
+  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0,
+  `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against
+  the same releases. The wallet database gains new schema upgrades, which run the first time a wallet
+  database is opened with this version; an existing wallet needs no action.
   What else changes for a wallet:
+  - Every proposal is held to the default relay limit of ZIP 273, 320,000 bytes, the largest
+    transaction nodes relay, where only the size of a block (2,000,000 bytes) held it. A proposal
+    whose transaction would spend more notes than fit, such as a balance spread over more than about
+    100 Orchard notes, is refused when it is proposed. `proposeTransfer`, `proposefulfillingPaymentURI`,
+    `proposeSendMax`, `proposeQuantumSafeMove(accountUUID:sources:)` and
+    `quantumSafeMoveFee(accountUUID:sources:)` throw `ZcashError.rustProposalTransactionTooLarge`
+    (`ZRUST0174`), whose description now reads "The transaction would spend too many notes for the
+    network to relay it."; `proposeShielding` throws `ZcashError.rustShieldFunds`,
+    `proposeImmediateMigration(accountUUID:)` throws `ZcashError.rustProposeSendMaxTransfer`
+    (`ZRUST0129`), and `proposeOrchardToIronwoodMigration(accountUUID:)` throws
+    `ZcashError.rustProposeOrchardToIronwoodMigration`. Sending less, which spends fewer notes, can
+    succeed, and `proposeMigrationTransfers(accountUUID:)` migrates an Orchard balance of any size.
+    See `MIGRATING.md`.
+  - `proposeShielding` shields from a transparent receiver only when the value a shielding transaction
+    can spend there now reaches `shieldingThreshold`. A coinbase output short of maturity (100
+    confirmations) does not count, so a wallet whose only funds above the threshold are such outputs
+    gets `nil`.
   - Applying a Keystone batch signature response fails for a PCZT whose output carries a ZIP 374
     `user_address` and a note commitment that does not match the output's recipient, value and seed.
   - Bech32-encoded addresses and keys whose trailing padding is invalid are rejected.

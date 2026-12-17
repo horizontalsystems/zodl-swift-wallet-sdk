@@ -3,13 +3,14 @@
 //! The user's send-max goes through [`propose`]: `zcashlc_propose_send_max_transfer` with
 //! `orchard_only` false (the wallet's Send Max and the gift card sweep). [`propose`] is the
 //! only place that pins the fee rule and the input locking behaviour for it, applies the
-//! transaction size limit and the caller's [`TransactionSizeBound`], and sorts the failures
-//! `zcash_client_backend` reports into the [`ErrorKind`]s a wallet branches on.
+//! caller's [`TransactionSizeBound`], and sorts the failures `zcash_client_backend` reports into
+//! the [`ErrorKind`]s a wallet branches on.
 //!
 //! The migration lanes do not use it: the immediate migration lane (`orchard_only` true) and
 //! the single-shot Orchard to Ironwood turnstile in [`crate::migration_turnstile`] call
-//! upstream's `propose_send_max_transfer` directly, exactly as they always have, with neither
-//! the size limit, a size bound, nor this classification.
+//! upstream's `propose_send_max_transfer` directly, with neither a size bound nor this
+//! classification. Upstream holds every send-max, theirs included, to the relay limit of ZIP 273
+//! ([`MaxTransactionSize::ZIP_273_DEFAULT`]) and to the shielded action limits of ZIP 218.
 //!
 //! The selection itself is upstream's [`propose_send_max_transfer`]: it selects every spendable
 //! note in the chosen pools and computes the ZIP 317 fee internally, so the payment is exactly
@@ -27,7 +28,7 @@ use zcash_client_backend::{
         },
     },
     fees::StandardFeeRule,
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
 };
 use zcash_protocol::{ShieldedPool, consensus::Parameters, memo::MemoBytes};
 
@@ -80,7 +81,8 @@ pub(crate) struct SendMaxRequest {
 /// a wallet acts on, and the [`ErrorKind`] each crosses the FFI as:
 ///
 /// - insufficient funds, [`ErrorKind::InsufficientFunds`], with its amounts;
-/// - a transaction too large for a block, [`ErrorKind::TransactionTooLarge`];
+/// - a transaction too large to relay ([`MaxTransactionSize::ZIP_273_DEFAULT`]) or over the
+///   caller's size bound, [`ErrorKind::TransactionTooLarge`];
 /// - a memo for a recipient that cannot receive one, [`ErrorKind::TransparentMemo`];
 /// - a recipient with no receiver this wallet can pay, [`ErrorKind::NoSupportedReceivers`];
 /// - a wallet that must scan before it can propose, [`ErrorKind::ScanRequired`].
@@ -110,21 +112,12 @@ where
         request.mode,
         request.confirmations_policy,
         &LockedInputPolicy::Exclude,
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
         ClassifiedError::classify_greedy_proposing(context, &e)
-    })?;
-
-    // `propose_transfer` rejects a proposal whose transaction would not fit in a block, but
-    // `propose_send_max_transfer` does not yet, so without this a send-max that spends too many
-    // notes would pass review and fail only once its transaction is built. This mirrors
-    // `propose_transfer`'s check, and can be removed once librustzcash gates send-max itself
-    // (upstream fix in progress for zcash/librustzcash#2952).
-    proposal.check_transaction_size(params).map_err(|e| {
-        debug!("{context} failed: {e}");
-        ClassifiedError::classify_proposal(context, &e)
     })?;
     size_bound::enforce(&proposal, params, &request.size_bound, context)?;
 

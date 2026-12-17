@@ -50,6 +50,23 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zcashlc_get_total_transparent_balance_for_account` and
   `zcashlc_get_verified_transparent_balance_for_account` count legacy transparent outputs only, and
   `zcashlc_propose_shielding` never selects a post-quantum receiver as a source.
+- `zcashlc_get_verified_transparent_balance` and `zcashlc_get_verified_transparent_balance_for_account`
+  count an output once a payment may spend it: an output the wallet paid itself (at an internal
+  receiver, or in a transaction that spends the account's own funds) from the policy's `trusted`
+  confirmations, any other output from its `untrusted` ones. `allow_zero_conf_shielding` no longer
+  applies to them, so under a policy that sets it they no longer count an output from zero
+  confirmations.
+- `zcashlc_propose_shielding` selects a transparent receiver as a source only when the value a
+  shielding transaction can spend there now, under the given policy, reaches `shielding_threshold`. A
+  coinbase output short of maturity does not count, so a wallet whose only funds above the threshold
+  are such outputs gets no proposal, as with nothing to shield.
+- Every proposal is held to the default relay limit of ZIP 273, 320,000 bytes, where only the size of a
+  block held it. `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, the user's
+  `zcashlc_propose_send_max_transfer`, `zcashlc_propose_quantum_safe_move` and
+  `zcashlc_quote_quantum_safe_move` fail for a proposal over it with kind `TransactionTooLarge`;
+  `zcashlc_propose_send_max_transfer` with `orchard_only` true fails with kind `ProposalInvalid`, and
+  `zcashlc_propose_shielding` and `zcashlc_propose_orchard_to_ironwood_migration` fail with an error
+  message.
 - `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
   post-quantum receiver has no transparent address encoding and is left out.
 - A memo to a recipient that is paid only through a transparent output fails with kind
@@ -1463,12 +1480,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
-- `libzcashlc` builds against librustzcash revision 794d6269 (`zcash_client_backend` 0.25.0,
-  `zcash_client_sqlite` 0.23.0, `zcash_protocol` 0.12, `zcash_address` 0.15, `zcash_transparent` 0.13,
-  `zcash_primitives` 0.32, `zcash_proofs` 0.32, `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10,
-  `zcash_script` 0.7), with `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack
-  (`zcash_voting` 5.3.0, `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib`
-  0.1.0-rc9.6) on the same librustzcash revision.
+- `libzcashlc` builds against the librustzcash releases `zcash_client_backend` 0.26,
+  `zcash_client_sqlite` 0.24, `pczt` 0.11, `zcash_pool_migration` 0.3, `zcash_protocol` 0.12,
+  `zcash_address` 0.15, `zcash_transparent` 0.13, `zcash_primitives` 0.32, `zcash_proofs` 0.32,
+  `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10 and `zcash_script` 0.7, with
+  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0,
+  `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against
+  the same releases.
   `zcashlc_migration_keystone_apply_batch_signatures` takes a new last argument, `network_id` (`u32`,
   the wallet's network id like every other entry point's), and fails for a PCZT of another network's
   coin type. Callers must rebuild against the new header and pass the network. It also fails for a

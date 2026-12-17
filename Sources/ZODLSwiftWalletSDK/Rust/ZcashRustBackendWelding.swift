@@ -300,7 +300,7 @@ protocol ZcashRustBackendWelding {
     /// - Parameter memo: the `MemoBytes` for this transaction. pass `nil` when sending to transparent receivers
     /// - Parameter sizeBound: the caps the proposal is held to below consensus.
     /// - Throws: `rustProposeTransfer`, `rustProposalScanRequired`, `rustProposalInsufficientFunds`, or
-    ///   `rustProposalTransactionTooLarge` when the proposal exceeds `sizeBound` or a block.
+    ///   `rustProposalTransactionTooLarge` when the proposal exceeds `sizeBound` or the relay limit of ZIP 273.
     func proposeTransfer(
         accountUUID: AccountUUID,
         to address: String,
@@ -349,7 +349,7 @@ protocol ZcashRustBackendWelding {
     /// - parameter account: index of the given account
     /// - Parameter sizeBound: the caps the proposal is held to below consensus.
     /// - Throws: `rustProposeTransferFromURI`, `rustProposalScanRequired`, `rustProposalInsufficientFunds`, or
-    ///   `rustProposalTransactionTooLarge` when the proposal exceeds `sizeBound` or a block.
+    ///   `rustProposalTransactionTooLarge` when the proposal exceeds `sizeBound` or the relay limit of ZIP 273.
     func proposeTransferFromURI(
         _ uri: String,
         accountUUID: AccountUUID,
