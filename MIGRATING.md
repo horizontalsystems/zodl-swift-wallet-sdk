@@ -100,7 +100,7 @@ Only `@_spi(QuantumSafe)` members throw the other twenty-three:
 - `quantumSafeAddress(accountUUID:)` returns the account's post-quantum address, the same one on every call
   once it is issued, whether or not it has been paid. The sync finds payments to this address only from a light
   wallet server that supports post-quantum transparent addresses. Through one reached directly over Tor it finds
-  them through their history, as only its UTXO refresh asks nothing there. Payments it has not found do not appear
+  them through their history; only its UTXO refresh asks nothing there. Payments it has not found do not appear
   in balances or history. The address is issued on
   mainnet too, and `quantumSafeAvailability(accountUUID:)` reports `.available` there once NU8 is active:
   gate its display on that. It throws the next five, none of which carries the address or the account:

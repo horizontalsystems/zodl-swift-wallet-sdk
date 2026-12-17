@@ -43,7 +43,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coin whose receiver key the wallet holds is in `spendable_value` from its Nth confirmation, where N is
   the policy's `untrusted` confirmations (10 under the default policy), which a payment needs before it
   spends a transparent coin, also under a policy that allows zero-confirmation shielding; before
-  that, and for a coin without that key, it is pending spendability. A post-quantum coin worth no more than the
+  that, and for a coin without that key, it is pending spendability. A coin the wallet paid itself, as
+  a Quantum Safe move's coin is, is change: it is in `spendable_value` from the policy's `trusted`
+  confirmations (3 under the default policy) and in `change_pending_confirmation` before that. A post-quantum coin worth no more than the
   ZIP 317 marginal fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
   balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
   post-quantum coins.

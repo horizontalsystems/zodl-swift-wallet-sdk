@@ -116,16 +116,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     post-quantum coins the wallet holds for the account, split into spendable and pending values the
     way a payment selects coins. A coin whose receiver key the wallet holds is in `spendableValue` from
     its 10th confirmation (the confirmation policy's untrusted confirmations, which a payment needs
-    before it spends a transparent coin), or its 3rd (the trusted confirmations) for a coin the wallet
-    paid itself, as a Quantum Safe move does, and in `valuePendingSpendability` before that, even under
-    a policy that allows zero-confirmation shielding.
+    before it spends a transparent coin) and in `valuePendingSpendability` before that, even under
+    a policy that allows zero-confirmation shielding. A coin the wallet paid itself, as a Quantum Safe
+    move's coin is, counts as change: it is in `spendableValue` from its 3rd confirmation (the trusted
+    confirmations) and in `changePendingConfirmation` before that.
     A post-quantum coin worth no more than the ZIP 317 marginal fee (1,000
     zatoshis, as post-quantum coins exist only from NU8) is in neither `quantumSafeBalance` nor `unshielded`. The sync finds post-quantum coins
     only from a light wallet server that supports post-quantum transparent addresses. Through one reached directly over
-    Tor it finds them through the history of their payments, as only its UTXO refresh asks nothing there. Coins it has
+    Tor it finds them through the history of their payments; only its UTXO refresh asks nothing there. Coins it has
     not found are not in the value. Shielding never spends it, and it is not
-    part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `valuePendingSpendability` from the
-    moment `submitQuantumSafeMove(_:spendingKey:)` returns until it confirms or expires. While the wallet
+    part of `AccountBalance.unshielded`. A Quantum Safe move counts in it as `changePendingConfirmation` from the
+    moment `submitQuantumSafeMove(_:spendingKey:)` returns until its coin has 3 confirmations. While the wallet
     has not refreshed its chain tip, its spendable value is reported as `valuePendingSpendability`, as
     for the shielded pools. While `SlipstreamSynchronizer` restores a wallet, it reports each account's
     whole balance in one shielded pool, post-quantum coins included, and `quantumSafeBalance` is zero.
@@ -141,8 +142,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     is issued, every call returns that same address, whether or not it has been paid: the call never issues a
     second one. It needs no seed. Like any transparent address, its balance and the payments to it are public
     on the blockchain. The sync finds payments to this address only from a light wallet server that supports
-    post-quantum transparent addresses. Through one reached directly over Tor it finds them through their history,
-    as only its UTXO refresh asks nothing there. Payments it has not found do not appear in balances or history. It
+    post-quantum transparent addresses. Through one reached directly over Tor it finds them through their history;
+    only its UTXO refresh asks nothing there. Payments it has not found do not appear in balances or history. It
     throws
     `ZcashError.rustQuantumSafeAddressReceiversNotProvisioned` (`ZRUST0189`) when the account's post-quantum
     receivers are not set up: call `provisionQuantumSafeReceivers(accountUUID:seed:)`, then try again;

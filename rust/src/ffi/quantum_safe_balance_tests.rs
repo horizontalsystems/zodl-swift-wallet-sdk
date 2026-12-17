@@ -587,6 +587,43 @@ fn a_quantum_safe_coin_is_pending_until_its_tenth_confirmation_despite_zero_conf
     assert_eq!(ripe, Reported::spendable_pq(PQ_VALUE));
 }
 
+/// Records that the transaction of the post-quantum coin worth `pq_value` spends the legacy coin
+/// worth `spent_value`, which belongs to the same account: the wallet paid itself, as a Quantum
+/// Safe move does.
+fn spend_legacy_coin_in_pq_coin_transaction(path: &str, spent_value: Zatoshis, pq_value: Zatoshis) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let recorded = conn
+        .execute(
+            "INSERT INTO transparent_received_output_spends (
+                 transparent_received_output_id, transaction_id)
+             SELECT spent.id, paid.transaction_id
+             FROM transparent_received_outputs spent, transparent_received_outputs paid
+             WHERE spent.value_zat = :spent AND paid.value_zat = :paid",
+            named_params![":spent": spent_value.into_u64(), ":paid": pq_value.into_u64()],
+        )
+        .unwrap();
+    assert_eq!(recorded, 1, "exactly the one spend is recorded");
+}
+
+/// A coin that the wallet paid itself is change: it is spendable from the trusted confirmations
+/// (3 by default) and is pending change, not pending spendability, before that.
+#[test]
+fn a_self_paid_pq_coin_is_pending_change_until_its_trusted_confirmations() {
+    let reported_with = |confirmations: u32| {
+        let wallet = Wallet::new();
+        wallet.store_legacy_utxo_mined_at(wallet.account, LEGACY_VALUE, mined_with(20));
+        wallet.store_pq_coin_mined_at(wallet.account, PQ_VALUE, 0, mined_with(confirmations));
+        spend_legacy_coin_in_pq_coin_transaction(wallet.path(), LEGACY_VALUE, PQ_VALUE);
+        wallet
+            .reported_under(wallet.account, ConfirmationsPolicy::default())
+            .quantum_safe
+    };
+
+    assert_eq!(reported_with(1), [0, zat_i64(PQ_VALUE), 0, 0]);
+    assert_eq!(reported_with(2), [0, zat_i64(PQ_VALUE), 0, 0]);
+    assert_eq!(reported_with(3), [zat_i64(PQ_VALUE), 0, 0, 0]);
+}
+
 #[test]
 fn other_balances_keep_the_callers_policy() {
     let wallet = Wallet::new();

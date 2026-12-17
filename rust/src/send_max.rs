@@ -86,7 +86,9 @@ pub(crate) struct SendMaxRequest {
 ///   caller's size bound, [`ErrorKind::TransactionTooLarge`];
 /// - a memo for a recipient that cannot receive one, [`ErrorKind::TransparentMemo`];
 /// - a recipient with no receiver this wallet can pay, [`ErrorKind::NoSupportedReceivers`];
-/// - a wallet that must scan before it can propose, [`ErrorKind::ScanRequired`].
+/// - a wallet that must scan before it can propose, [`ErrorKind::ScanRequired`];
+/// - a proposal over the shielded action limits (where NU7 is active),
+///   [`ErrorKind::ShieldedActionLimitExceeded`].
 ///
 /// None of the messages carries the recipient, the memo or an amount.
 pub(crate) fn propose<DbT, P>(
