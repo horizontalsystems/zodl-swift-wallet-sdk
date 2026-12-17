@@ -134,6 +134,30 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_pq_utxo_query(db_data, db_data_len, network_id, account_uuid_bytes)` returns the query for the
+  unspent coins of the post-quantum receivers the wallet watches for the account, as librustzcash's own sync
+  asks for them: an encoded lightwalletd `GetAddressUtxosArg` naming the lookup address of each watched
+  post-quantum receiver (change and standalone ones included, legacy ones left out), starting at the later of
+  the account's birthday and NU8 activation, with `max_entries` 0. It returns a slice with a null `ptr` when
+  there is nothing to ask (NU8 does not activate on the network, or no post-quantum receiver is watched), and
+  null with the last error set, `Unclassified`, when the wallet cannot be read or does not know the account.
+  Free the result with `zcashlc_free_boxed_slice`. Ask only a server whose `LightdInfo.pqTransparentSupport`
+  is true. Storing coins can make the wallet watch more receivers, so call it again after a query's replies
+  are stored and ask about the receivers not asked about yet, until none is new.
+- `zcashlc_put_pq_utxo(db_data, db_data_len, network_id, account_uuid_bytes, query, query_len, reply,
+  reply_len)` checks one encoded `GetAddressUtxosReply` against the encoded `GetAddressUtxosArg` that was sent
+  (the one `zcashlc_pq_utxo_query` returned, or it with fewer addresses) and stores the coin for the account.
+  It returns `PQ_UTXO_STORED` (0) when the coin is stored. It refuses the reply, stores nothing and returns
+  `PQ_UTXO_REJECTED_BELOW_START_HEIGHT` (1) for a coin mined below the query's start,
+  `PQ_UTXO_REJECTED_SCRIPT` (2) for a post-quantum coin that also carries a script,
+  `PQ_UTXO_REJECTED_UNKNOWN_FORMAT` (3) for a post-quantum output of a format other than 0,
+  `PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT` (4) for a coin paying a receiver the query does not name (a coin
+  without post-quantum data included), `PQ_UTXO_REJECTED_ADDRESS_MISMATCH` (5) when the reply's address is
+  not the canonical lookup address of the coin's receiver, and `PQ_UTXO_REJECTED_MALFORMED` (6) for a field
+  out of range. Each refusal means the server misbehaves. It returns `PQ_UTXO_FAILED` (-1) with the last
+  error set, `Unclassified`, when `query` or `reply` is not an encoding of its message, an address of `query`
+  is not the lookup address of a post-quantum receiver, or the wallet fails to store the coin; then it has
+  stored nothing.
 - `zcashlc_store_pq_history(db_data, db_data_len, network_id, tx_bytes, tx_bytes_len, txs, txs_len)` stores a
   server's whole reply to a post-quantum request, each transaction as `zcashlc_decrypt_and_store_transaction`
   stores one, ordered by mined height, unmined last, and within a block each transaction after those of the

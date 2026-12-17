@@ -105,7 +105,7 @@ fn total(balance: &AccountBalance) -> i64 {
 }
 
 /// Reads the per-account balances of `summary` and frees it.
-fn reported(summary: *mut WalletSummary) -> HashMap<AccountUuid, Reported> {
+pub(crate) fn reported(summary: *mut WalletSummary) -> HashMap<AccountUuid, Reported> {
     assert!(!summary.is_null(), "the summary is read");
     // SAFETY: non-null and just built by the FFI; borrowed only for this read, then freed.
     let balances = unsafe { &mut *summary }

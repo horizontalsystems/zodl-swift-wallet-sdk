@@ -51,6 +51,10 @@ class MockLightWalletService: LightWalletService {
         try service.fetchUTXOs(for: tAddresses, height: height, mode: mode)
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try service.getAddressUtxos(request, mode: mode)
+    }
+
     private var service: LightWalletService
 
     var latestHeight: BlockHeight

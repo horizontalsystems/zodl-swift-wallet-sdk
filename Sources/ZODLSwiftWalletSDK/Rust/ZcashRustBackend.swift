@@ -1131,6 +1131,75 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
+    func postQuantumUTXOQuery(accountUUID: AccountUUID) async throws -> GetAddressUtxosArg? {
+        guard let query = zcashlc_pq_utxo_query(dbData.0, dbData.1, networkType.networkId, accountUUID.id) else {
+            throw PostQuantumUTXOError.queryFailed(
+                lastErrorReport(fallback: "`postQuantumUTXOQuery` failed with unknown error").message
+            )
+        }
+
+        defer { zcashlc_free_boxed_slice(query) }
+
+        guard let bytes = query.pointee.ptr else {
+            return nil
+        }
+
+        do {
+            return try GetAddressUtxosArg(serializedBytes: Data(bytes: bytes, count: Int(query.pointee.len)))
+        } catch {
+            throw PostQuantumUTXOError.queryUnreadable
+        }
+    }
+
+    @DBActor
+    func putPostQuantumUnspentTransparentOutput(
+        accountUUID: AccountUUID,
+        query: GetAddressUtxosArg,
+        reply: GetAddressUtxosReply
+    ) async throws -> PostQuantumUTXOStorage {
+        let queryBytes = try query.serializedData().bytes
+        let replyBytes = try reply.serializedData().bytes
+
+        let result = queryBytes.withUnsafeBufferPointer { queryPtr in
+            replyBytes.withUnsafeBufferPointer { replyPtr in
+                zcashlc_put_pq_utxo(
+                    dbData.0,
+                    dbData.1,
+                    networkType.networkId,
+                    accountUUID.id,
+                    queryPtr.baseAddress,
+                    UInt(queryPtr.count),
+                    replyPtr.baseAddress,
+                    UInt(replyPtr.count)
+                )
+            }
+        }
+
+        switch result {
+        case PQ_UTXO_STORED:
+            return PostQuantumUTXOStorage.stored
+        case PQ_UTXO_REJECTED_BELOW_START_HEIGHT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.belowStartHeight)
+        case PQ_UTXO_REJECTED_SCRIPT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.scriptOnPostQuantumCoin)
+        case PQ_UTXO_REJECTED_UNKNOWN_FORMAT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.unknownFormat)
+        case PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.unrequestedRecipient)
+        case PQ_UTXO_REJECTED_ADDRESS_MISMATCH:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.addressMismatch)
+        case PQ_UTXO_REJECTED_MALFORMED:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.malformed)
+        case PQ_UTXO_FAILED:
+            throw PostQuantumUTXOError.storeFailed(
+                lastErrorReport(fallback: "`putPostQuantumUnspentTransparentOutput` failed with unknown error").message
+            )
+        default:
+            throw PostQuantumUTXOError.unknownResult(result)
+        }
+    }
+
+    @DBActor
     func rewindToHeight(height: BlockHeight) async throws -> RewindResult {
         var safeRewindHeight: Int64 = -1
         let result = zcashlc_rewind_to_height(dbData.0, dbData.1, UInt32(height), networkType.networkId, &safeRewindHeight)

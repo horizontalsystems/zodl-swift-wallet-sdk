@@ -85,6 +85,10 @@ class DarksideWalletService: LightWalletService {
         try service.fetchUTXOs(for: tAddresses, height: height, mode: mode)
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try service.getAddressUtxos(request, mode: mode)
+    }
+
     func latestBlockHeight(mode: ServiceMode) async throws -> BlockHeight {
         try await service.latestBlockHeight(mode: mode)
     }

@@ -469,6 +469,36 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
         }
     }
 
+    override func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        guard !request.addresses.isEmpty else {
+            return AsyncThrowingStream { continuation in continuation.finish() }
+        }
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let client = try await self.ensureOHTTPClient(mode: mode) else {
+                        // Fall back to parent implementation
+                        for try await reply in try super.getAddressUtxos(request, mode: mode) {
+                            continuation.yield(reply)
+                        }
+                        continuation.finish()
+                        return
+                    }
+
+                    for reply in try await self.utxosRPC(client, request) {
+                        continuation.yield(reply)
+                    }
+                    continuation.finish()
+                } catch {
+                    let serviceError = error as? LightWalletServiceError ?? LightWalletServiceError.genericError(error: error)
+                    continuation.finish(throwing: ZcashError.serviceFetchUTXOsFailed(serviceError))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     override func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,

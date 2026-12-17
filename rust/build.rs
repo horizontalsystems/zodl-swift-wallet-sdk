@@ -126,6 +126,17 @@ fn main() {
             // What the SDK sync calls to answer post-quantum history requests.
             "zcashlc_notify_address_checked",
             "zcashlc_store_pq_history",
+            // What the SDK sync calls to refresh the unspent coins of post-quantum receivers.
+            "zcashlc_pq_utxo_query",
+            "zcashlc_put_pq_utxo",
+            "PQ_UTXO_STORED",
+            "PQ_UTXO_REJECTED_BELOW_START_HEIGHT",
+            "PQ_UTXO_REJECTED_SCRIPT",
+            "PQ_UTXO_REJECTED_UNKNOWN_FORMAT",
+            "PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT",
+            "PQ_UTXO_REJECTED_ADDRESS_MISMATCH",
+            "PQ_UTXO_REJECTED_MALFORMED",
+            "PQ_UTXO_FAILED",
             // The wallet half of the transparent-address checks `LightWalletOHTTPService` runs.
             "zcashlc_single_use_taddr_to_check",
             "zcashlc_free_transparent_address_check",

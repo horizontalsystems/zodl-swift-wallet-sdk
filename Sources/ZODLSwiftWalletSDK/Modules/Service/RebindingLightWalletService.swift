@@ -81,6 +81,10 @@ final class RebindingLightWalletService: LightWalletService {
         try currentService.fetchUTXOs(for: tAddresses, height: height, mode: mode)
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try currentService.getAddressUtxos(request, mode: mode)
+    }
+
     func blockStream(startHeight: BlockHeight, endHeight: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<ZcashCompactBlock, Error> {
         try currentService.blockStream(startHeight: startHeight, endHeight: endHeight, mode: mode)
     }

@@ -314,6 +314,10 @@ class LightWalletGRPCServiceOverTor: LightWalletGRPCService {
         try refusedOverTor { try super.fetchUTXOs(for: tAddresses, height: height, mode: mode) }
     }
 
+    override func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try refusedOverTor { try super.getAddressUtxos(request, mode: mode) }
+    }
+
     override func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,

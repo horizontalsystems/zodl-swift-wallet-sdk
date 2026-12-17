@@ -203,6 +203,12 @@ protocol LightWalletService: AnyObject {
     /// - Throws: `serviceFetchUTXOsFailed` when GRPC call fails.
     func fetchUTXOs(for tAddresses: [String], height: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<UnspentTransactionOutputEntity, Error>
 
+    /// Returns a stream of the server's replies to `request`, via the `GetAddressUtxosStream` RPC method, as the
+    /// server sends them: unlike `fetchUTXOs`, each reply keeps its address and its post-quantum output data, which
+    /// the refresh of post-quantum coins checks. It is reached as `fetchUTXOs` is, and refused where `fetchUTXOs` is.
+    /// - Throws: `serviceFetchUTXOsFailed` when GRPC call fails.
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>
+
     /// - Throws: `serviceBlockStreamFailed` when GRPC call fails.
     func blockStream(
         startHeight: BlockHeight,

@@ -293,6 +293,30 @@ protocol ZcashRustBackendWelding {
         height: BlockHeight
     ) async throws
 
+    /// Returns the query for the unspent coins of the post-quantum receivers the wallet watches for the account, as
+    /// librustzcash's own sync asks for them: the lookup address of each watched post-quantum receiver, change and
+    /// standalone ones included and legacy ones left out, from the later of the account's birthday and NU8 activation.
+    /// Ask it only of a server that advertises post-quantum transparent support.
+    /// - Returns: `nil` when there is nothing to ask: NU8 does not activate on the network, or the account watches no
+    ///   post-quantum receiver.
+    /// - Throws: `PostQuantumUTXOError.queryFailed` with a redacted message when the wallet cannot be read or does not
+    ///   know the account, and `PostQuantumUTXOError.queryUnreadable` when the query cannot be read.
+    func postQuantumUTXOQuery(accountUUID: AccountUUID) async throws -> GetAddressUtxosArg?
+
+    /// Checks `reply`, one of the server's replies to `query` as it was sent, and stores the coin it reports for the
+    /// account, as librustzcash's own sync does. The reply is refused unless the coin is mined at or above the query's
+    /// start, carries post-quantum output data of format 0 and no script, pays a receiver `query` names, and the reply
+    /// names that receiver's canonical lookup address.
+    /// - Returns: `.stored` when the coin is stored, and `.rejected` with the reason when the reply is refused: then
+    ///   nothing is stored, and the server misbehaves.
+    /// - Throws: `PostQuantumUTXOError.storeFailed` with a redacted message when `query` names an address that is not
+    ///   the lookup address of a post-quantum receiver or the wallet fails to store the coin; nothing is stored.
+    func putPostQuantumUnspentTransparentOutput(
+        accountUUID: AccountUUID,
+        query: GetAddressUtxosArg,
+        reply: GetAddressUtxosReply
+    ) async throws -> PostQuantumUTXOStorage
+
     /// Select transaction inputs, compute fees, and construct a proposal for a transaction
     /// that can then be authorized and made ready for submission to the network with
     /// `createProposedTransaction`.

@@ -146,6 +146,7 @@ mod pczt_validation_tests;
 mod pool_selection;
 mod pq_history;
 mod pq_recipient;
+mod pq_utxo;
 mod quantum_safe;
 mod retained_marks;
 mod sapling_prover;
@@ -2853,6 +2854,172 @@ pub unsafe extern "C" fn zcashlc_put_utxo(
         }
     });
     unwrap_exc_or(res, false)
+}
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is a post-quantum coin that answers the query, and
+/// it is stored.
+pub const PQ_UTXO_STORED: i32 = 0;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because the coin is mined below the
+/// height the query starts at. Nothing is stored.
+pub const PQ_UTXO_REJECTED_BELOW_START_HEIGHT: i32 = 1;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because it carries post-quantum output
+/// data and also a script. Nothing is stored.
+pub const PQ_UTXO_REJECTED_SCRIPT: i32 = 2;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because its post-quantum output is not
+/// of format 0. Nothing is stored.
+pub const PQ_UTXO_REJECTED_UNKNOWN_FORMAT: i32 = 3;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because the coin pays a receiver the
+/// query did not ask about, as a coin without post-quantum output data does. Nothing is stored.
+pub const PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT: i32 = 4;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because its address is not the
+/// canonical lookup address of the receiver the coin pays. Nothing is stored.
+pub const PQ_UTXO_REJECTED_ADDRESS_MISMATCH: i32 = 5;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because a field holds no valid value: a
+/// height, transaction id, output index, value, scheme or commitment out of range. Nothing is
+/// stored.
+pub const PQ_UTXO_REJECTED_MALFORMED: i32 = 6;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the call failed, and the last error is set. Nothing is stored.
+pub const PQ_UTXO_FAILED: i32 = -1;
+
+/// Returns the query for the unspent coins of the post-quantum receivers that an account watches,
+/// as librustzcash's own sync asks for them: an encoded lightwalletd `GetAddressUtxosArg` that
+/// names the lookup address of each post-quantum receiver the wallet watches for the account
+/// (change and standalone receivers included, legacy receivers left out) and starts at the later
+/// of the account's birthday and NU8 activation, since no post-quantum coin can exist before NU8.
+///
+/// Ask it only of a server that advertises `LightdInfo.pq_transparent_support`, and pass each reply
+/// to [`zcashlc_put_pq_utxo`] with the request as sent. Storing a coin can make the wallet watch
+/// more receivers, so call this again after the replies are stored, and ask about the receivers
+/// not asked about yet in this pass, from the same start, until none is new.
+///
+/// Returns a slice with a null `ptr` when there is nothing to ask: NU8 does not activate on the
+/// network, or the account watches no post-quantum receiver. Returns null on error, with the last
+/// error set: the wallet cannot be read or does not know the account.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`zcashlc_free_boxed_slice`](ffi::zcashlc_free_boxed_slice) to free the memory associated
+///   with the returned pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_pq_utxo_query(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut ffi::BoxedSlice {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account = account_uuid_from_bytes(account_uuid_bytes)?;
+        let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        match pq_utxo::plan_for_account(&network, &db_data, account)? {
+            pq_utxo::PqCoinPlan::Query(query) => Ok(ffi::BoxedSlice::some(
+                query.to_request(&network).encode_to_vec(),
+            )),
+            pq_utxo::PqCoinPlan::NoQuery(_) => Ok(ffi::BoxedSlice::none()),
+        }
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Checks a server's reply to a query for post-quantum coins and stores the coin it reports for an
+/// account, as librustzcash's own sync does.
+///
+/// `query` is the encoded `GetAddressUtxosArg` the caller sent, which [`zcashlc_pq_utxo_query`]
+/// returned, or that request with fewer of its addresses. `reply` is one encoded
+/// `GetAddressUtxosReply` of the server's answer. The reply is refused, and nothing is stored,
+/// unless the coin is mined at or above the query's start, carries post-quantum output data of
+/// format 0 and no script, pays a receiver the query names, and the reply names that receiver's
+/// canonical lookup address. A refused reply means that the server misbehaves.
+///
+/// Returns [`PQ_UTXO_STORED`] when the coin is stored, one of the `PQ_UTXO_REJECTED_*` codes when the
+/// reply is refused, and [`PQ_UTXO_FAILED`] on error, with the last error set: `query` or `reply`
+/// is not an encoding of its message, an address of `query` is not the lookup address of a
+/// post-quantum receiver, or the wallet fails to store the coin, as it does for a receiver it does
+/// not know.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `query` must be valid for reads for `query_len` bytes, and it must have an alignment of `1`;
+///   it may be null when `query_len` is zero. The same holds for `reply` and `reply_len`.
+/// - The memory referenced by `query` and `reply` must not be mutated for the duration of the
+///   function call.
+/// - The total sizes `query_len` and `reply_len` must be no larger than `isize::MAX`. See the
+///   safety documentation of pointer::offset.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the wallet and account, then the query and the reply
+pub unsafe extern "C" fn zcashlc_put_pq_utxo(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    query: *const u8,
+    query_len: usize,
+    reply: *const u8,
+    reply_len: usize,
+) -> i32 {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account = account_uuid_from_bytes(account_uuid_bytes)?;
+        let query: &[u8] = if query_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(query, query_len) }
+        };
+        let reply: &[u8] = if reply_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(reply, reply_len) }
+        };
+        // Both are read before the wallet is opened, so that a caller's mistake touches nothing.
+        let query = pq_utxo::read_query(&network, query)?;
+        let reply = pq_utxo::read_reply(reply)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        match pq_utxo::store(&network, &mut db_data, account, &query, reply) {
+            Ok(()) => Ok(PQ_UTXO_STORED),
+            Err(pq_utxo::StoreError::Rejected(rejection)) => Ok(pq_utxo_rejected(rejection)),
+            Err(pq_utxo::StoreError::Wallet(e)) => Err(anyhow::Error::from(e)),
+        }
+    });
+    unwrap_exc_or(res, PQ_UTXO_FAILED)
+}
+
+/// The result code of [`zcashlc_put_pq_utxo`] for a reply refused for `rejection`.
+fn pq_utxo_rejected(rejection: pq_utxo::Rejection) -> i32 {
+    match rejection {
+        pq_utxo::Rejection::BelowStartHeight => PQ_UTXO_REJECTED_BELOW_START_HEIGHT,
+        pq_utxo::Rejection::PqCoinWithScript => PQ_UTXO_REJECTED_SCRIPT,
+        pq_utxo::Rejection::UnknownFormat => PQ_UTXO_REJECTED_UNKNOWN_FORMAT,
+        pq_utxo::Rejection::UnrequestedRecipient => PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT,
+        pq_utxo::Rejection::AddressMismatch => PQ_UTXO_REJECTED_ADDRESS_MISMATCH,
+        pq_utxo::Rejection::Malformed => PQ_UTXO_REJECTED_MALFORMED,
+    }
 }
 
 //

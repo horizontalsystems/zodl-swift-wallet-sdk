@@ -348,6 +348,31 @@ class LightWalletGRPCService: LightWalletService {
         }
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        guard mode == .direct else {
+            throw ZcashError.grpcServiceCalledWithTorMode
+        }
+
+        guard !request.addresses.isEmpty else {
+            return AsyncThrowingStream { continuation in continuation.finish() }
+        }
+
+        let stream = compactTxStreamer.getAddressUtxosStream(
+            request,
+            callOptions: Self.callOptions(timeLimit: self.streamingCallTimeout)
+        )
+        var iterator = stream.makeAsyncIterator()
+
+        return AsyncThrowingStream() {
+            do {
+                return try await iterator.next()
+            } catch {
+                let serviceError = error.mapToServiceError()
+                throw ZcashError.serviceFetchUTXOsFailed(serviceError)
+            }
+        }
+    }
+
     func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,
