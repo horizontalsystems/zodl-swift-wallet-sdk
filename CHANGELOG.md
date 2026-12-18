@@ -474,9 +474,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the next request fetches it afresh. An outer status does not prove that the request did not
   run, and a transaction must not be sent twice. After a gateway key rotation, a request sealed to
   the old key may fail once; retry it at the call site only where sending it twice is harmless.
-- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.8.0 (was 0.7.0; see its
-  changelog, section "0.8.0"). The engine's own OHTTP requests now follow the rules above: they are
-  spread over the relays of a `relayURL` list, by the signed relay weights where a
+- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.9.0 (was 0.7.1; see its
+  changelog, sections "0.8.0" and "0.9.0"). The engine's own OHTTP requests now follow the rules
+  above: they are spread over the relays of a `relayURL` list, by the signed relay weights where a
   `relayWeightsPublicKey` is configured (0.7.0 posted every request through the first relay), an
   outer `400` or `422` fails the request instead of sending it a second time, and a relay refusal
   in an error message shows the size of its body, never its text.
