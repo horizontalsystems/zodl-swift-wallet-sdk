@@ -750,6 +750,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   truncates to 10 blocks below and scans again. After five such recoveries in a row the pass fails.
   Before, such a pass failed.
 
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3680000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3687500.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4750000.json
+````
+
 # 8.2.1 - 2026-12-15
 
 ## Added
