@@ -6,6 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.0.0 - 2026-12-18
+
 ## Added
 
 - The sync's own UTXO refresh also finds the unspent coins sent to the wallet's post-quantum transparent receivers, as
