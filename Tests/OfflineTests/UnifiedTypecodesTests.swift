@@ -63,6 +63,8 @@ final class UnifiedTypecodesTests: XCTestCase {
         XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x01), .p2sh)
         XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x02), .sapling)
         XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x03), .orchard)
+        XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x04), .postQuantumTransparent)
+        XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x05), .unknown(5))
         XCTAssertEqual(UnifiedAddress.ReceiverTypecodes(typecode: 0x0F), .unknown(0x0F))
     }
 

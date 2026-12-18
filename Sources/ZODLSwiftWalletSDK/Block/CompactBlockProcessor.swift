@@ -34,6 +34,7 @@ actor CompactBlockProcessor {
     private var queuedRewindStart: (generation: UInt64, retry: Bool)?
 
     private let actions: [CBPState: Action]
+    let continuityRewinds: ContinuityRewindCounter
     var context: ActionContext
 
     private(set) var config: Configuration
@@ -196,7 +197,9 @@ actor CompactBlockProcessor {
 
         let configProvider = ConfigProvider(config: config)
         context = ActionContextImpl(state: .idle)
-        actions = Self.makeActions(container: container, configProvider: configProvider)
+        let continuityRewinds = ContinuityRewindCounter()
+        self.continuityRewinds = continuityRewinds
+        actions = Self.makeActions(container: container, configProvider: configProvider, continuityRewinds: continuityRewinds)
 
         self.metrics = container.resolve(SDKMetrics.self)
         self.logger = container.resolve(Logger.self)
@@ -221,7 +224,11 @@ actor CompactBlockProcessor {
     }
 
     // swiftlint:disable:next cyclomatic_complexity
-    private static func makeActions(container: DIContainer, configProvider: ConfigProvider) -> [CBPState: Action] {
+    private static func makeActions(
+        container: DIContainer,
+        configProvider: ConfigProvider,
+        continuityRewinds: ContinuityRewindCounter
+    ) -> [CBPState: Action] {
         let actionsDefinition = CBPState.allCases.compactMap { state -> (CBPState, Action)? in
             let action: Action
             switch state {
@@ -240,7 +247,7 @@ actor CompactBlockProcessor {
             case .download:
                 action = DownloadAction(container: container, configProvider: configProvider)
             case .scan:
-                action = ScanAction(container: container, configProvider: configProvider)
+                action = ScanAction(container: container, configProvider: configProvider, continuityRewinds: continuityRewinds)
             case .clearAlreadyScannedBlocks:
                 action = ClearAlreadyScannedBlocksAction(container: container)
             case .enhance:
@@ -736,6 +743,7 @@ extension CompactBlockProcessor {
     private func run(generation: UInt64) async {
         logger.debug("Starting run")
         self.serviceFailureRetryAttempts = 0
+        continuityRewinds.reset()
         metrics.cbpStart()
         await resetContext()
         var restartAfterCancellation = false

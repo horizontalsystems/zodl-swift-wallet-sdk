@@ -254,7 +254,8 @@ enum Dependencies {
                 metrics: metrics,
                 service: service,
                 logger: logger,
-                sdkFlags: sdkFlags
+                sdkFlags: sdkFlags,
+                networkType: config.network.networkType
             )
         }
 

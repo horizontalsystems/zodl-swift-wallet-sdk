@@ -59,7 +59,7 @@ private actor RefusingAfterFirstExchangeLedgerTransport: LedgerAPDUTransport {
         guard attempts == 1 else {
             throw LedgerExchangeNotStarted()
         }
-        return LedgerReplies.firmwareVersion(3, 9, 3)
+        return LedgerReplies.firmwareVersion(3, 12, 0)
     }
 
     func close() async {
@@ -85,7 +85,7 @@ final class LedgerCeremonyTests: XCTestCase {
         return ScriptedLedgerTransport(delayNanoseconds: delayNanoseconds) { apdu, history in
             switch apdu[1] {
             case LedgerReplies.getFirmwareVersion:
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             case LedgerReplies.getWalletPublicKey:
                 return LedgerReplies.walletPublicKey(LedgerReplies.seedIdentityPoint)
             case LedgerReplies.getVK:
@@ -104,7 +104,7 @@ final class LedgerCeremonyTests: XCTestCase {
 
     private func signer(session: LedgerSigningSession) -> LedgerSigner {
         let backend = ZcashRustBackendWeldingMock()
-        backend.createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue = session
+        backend.createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue = session
         return LedgerSigner(rustBackend: backend, logger: OSLogger(logLevel: .debug))
     }
 
@@ -134,7 +134,7 @@ final class LedgerCeremonyTests: XCTestCase {
 
         _ = try await pairing.value
         let appVersion = try await version.value
-        XCTAssertEqual(appVersion.description, "3.9.3")
+        XCTAssertEqual(appVersion.description, "3.12.0")
 
         let instructions = await transport.instructions
         let expected = pairingInstructions(ufvk: ufvk.stringEncoded)
@@ -232,7 +232,7 @@ final class LedgerCeremonyTests: XCTestCase {
         }
 
         let version = try await active.value
-        XCTAssertEqual(version.description, "3.9.3", "the call that holds the transport completes normally")
+        XCTAssertEqual(version.description, "3.12.0", "the call that holds the transport completes normally")
         let received = await transport.received
         XCTAssertEqual(received.count, 1, "the cancelled call never reached the device")
         let closeCount = await transport.closeCount
@@ -296,7 +296,7 @@ final class LedgerCeremonyTests: XCTestCase {
     /// A transport's ceremony gate exists only while a ceremony runs or waits on it, so nothing is
     /// kept per transport once every caller is done.
     func testATransportsCeremonyGateGoesAwayWithItsLastUser() async throws {
-        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 9, 3) }
+        let transport = ScriptedLedgerTransport { _, _ in LedgerReplies.firmwareVersion(3, 12, 0) }
         let device = LedgerDevice(transport: transport, networkType: .testnet)
 
         _ = try await device.appVersion()

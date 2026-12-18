@@ -129,7 +129,7 @@ class ZcashRegtest: ZcashNetwork {
         self.activationHeights = activationHeights
     }
 
-    var saplingActivationHeight: BlockHeight { activationHeights.sapling ?? 1 }
+    var saplingActivationHeight: BlockHeight { activationHeights.saplingActivation ?? 1 }
     var customActivationHeights: NetworkActivationHeights? { activationHeights }
     var customNetworkBase: NetworkType? { base }
 }
@@ -152,9 +152,10 @@ public enum ZcashSDK {
     /// host that names the active consensus era reads it from the SDK instead of copying a literal.
     public static let nu7ConsensusBranchID: ConsensusBranchID = 0x7719_0ad9
 
-    /// The consensus branch ID of NU8, published for the same reason as ``nu7ConsensusBranchID``. It activates at
-    /// height 3,685,000 on mainnet and 4,726,000 on testnet.
-    public static let nu8ConsensusBranchID: ConsensusBranchID = 0x42e1_3092
+    /// The consensus branch ID of NU8, published for the same reason as ``nu63ConsensusBranchID``: a
+    /// host that names the active consensus era reads it from the SDK instead of copying a literal. It
+    /// activates at height 3,685,000 on mainnet and 4,726,000 on testnet.
+    public static let nu8ConsensusBranchID: ConsensusBranchID = 0x42E1_3092
 
     /// The number of zatoshi that equal 1 ZEC.
     public static let zatoshiPerZEC: BlockHeight = 100_000_000
@@ -263,11 +264,23 @@ public protocol NetworkConstants {
     /// Default prefix for db filenames
     static var defaultDbNamePrefix: String { get }
 
-    /// Returns the default fee, hardcoded 10k Zatoshi is the minimum ZIP 317 fee
+    /// Returns the default fee: 10,000 zatoshis, the ZIP 317 minimum fee before the ZIP 2009 fee
+    /// reduction. From the ZIP 2009 height (mainnet 3,590,000, testnet 4,465,026) the minimum fee
+    /// is 2,000 zatoshis.
+    @available(
+        *,
+        deprecated,
+        message: "The minimum fee depends on the network and on the height since ZIP 2009. Use Zip317.minimumFee(networkType:targetHeight:)."
+    )
     static func defaultFee() -> Zatoshi
 }
 
 public extension NetworkConstants {
+    @available(
+        *,
+        deprecated,
+        message: "The minimum fee depends on the network and on the height since ZIP 2009. Use Zip317.minimumFee(networkType:targetHeight:)."
+    )
     static func defaultFee() -> Zatoshi {
         Zatoshi(10_000)
     }

@@ -1,23 +1,24 @@
-//! Holding a proposal to a size below what consensus allows.
+//! Holding a proposal to a size below what the network relays.
 //!
-//! Consensus caps a transaction at the size of a block, and `zcash_client_backend` already
-//! enforces that. A wallet often needs a tighter bound: relays refuse transactions well below a
-//! block, proving a transaction takes memory in proportion to its actions, and an external signer
-//! can only sign so many inputs or outputs at once. [`TransactionSizeBound`] states such a bound
-//! and [`enforce`] holds a proposal to it.
+//! Consensus caps a transaction at the size of a block, and nodes relay one only up to the default
+//! relay limit of ZIP 273, which `zcash_client_backend` holds every proposal the wallet makes to
+//! (`MaxTransactionSize::ZIP_273_DEFAULT`). A wallet often needs a tighter bound: proving a
+//! transaction takes memory in proportion to its actions, and an external signer can only sign so
+//! many inputs or outputs at once. [`TransactionSizeBound`] states such a bound and [`enforce`]
+//! holds a proposal to it.
 //!
 //! Every count here is `zcash_client_backend`'s own: the proposal's estimated serialized size
 //! (`Proposal::estimated_serialized_size`), the action counts the builder produces
 //! (`Step::orchard_action_count`, `Step::ironwood_action_count`, the Sapling builder's padding),
 //! and the step's input and output counts. Nothing is re-estimated here.
 //!
-//! The pinned `zcash_client_backend` has no bound of its own yet. When it gains one
-//! (`Proposal::check_transaction_size_within`), this module collapses to a conversion from
+//! The bound `zcash_client_backend` takes, `MaxTransactionSize`, caps the serialized size alone.
+//! When it gains caps on actions, inputs and outputs, this module collapses to a conversion from
 //! [`TransactionSizeBound`] into it, and [`enforce`] to a call of that check.
 //!
 //! A bound is applied only where a caller passes one: the user's send-max, proposing a transfer
 //! (to an address or from a payment URI), and creating transactions or a PCZT from a proposal.
-//! The migration lanes and shielding never take one, so they propose as they always have.
+//! The migration lanes and shielding never take one, so only the relay limit holds them.
 
 use std::fmt;
 
@@ -184,7 +185,7 @@ impl TransactionSizeBound {
             return Ok(());
         }
         if let Some(limit) = self.max_bytes {
-            if let Some(estimated) = step_serialized_sizes(proposal)
+            if let Some(estimated) = step_serialized_sizes(proposal, params)
                 .into_iter()
                 .find(|size| *size > limit)
             {
@@ -548,19 +549,23 @@ fn orchard_style_actions<NoteRef>(
     counted.unwrap_or(spends + outputs)
 }
 
-/// The estimated serialized size of each transaction of `proposal`, in step order.
+/// The estimated serialized size of each transaction of `proposal`, in step order. `params` select
+/// the transaction version the estimate assumes when the proposal names none: the one for its
+/// target height.
 ///
 /// `zcash_client_backend` estimates each step (`Step::estimated_serialized_size`) but exposes only
 /// their sum (`Proposal::estimated_serialized_size`) in this release. A step's own estimate is
 /// therefore read as the difference between the sums of the proposals made of the steps up to it
-/// and up to the one before: every step's estimate depends only on itself and on the earlier
-/// steps whose outputs it spends, so each difference is exactly that step's estimate.
-pub(crate) fn step_serialized_sizes<FeeRuleT: Clone, NoteRef: Clone>(
+/// and up to the one before: every step's estimate depends only on itself, on the earlier steps
+/// whose outputs it spends and on the transaction version, which each prefix shares with the whole
+/// proposal, so each difference is exactly that step's estimate.
+pub(crate) fn step_serialized_sizes<P: Parameters, FeeRuleT: Clone, NoteRef: Clone>(
     proposal: &Proposal<FeeRuleT, NoteRef>,
+    params: &P,
 ) -> Vec<usize> {
     let steps = proposal.steps();
     if steps.len() == 1 {
-        return vec![proposal.estimated_serialized_size()];
+        return vec![proposal.estimated_serialized_size(params)];
     }
     let mut sizes = Vec::with_capacity(steps.len());
     let mut total_before = 0;
@@ -576,8 +581,11 @@ pub(crate) fn step_serialized_sizes<FeeRuleT: Clone, NoteRef: Clone>(
         // A prefix of a valid proposal is valid: dropping later steps removes no reference an
         // earlier step depends on. Fall back to the whole proposal's sum, which never under-counts.
         .map_or_else(
-            |_| proposal.estimated_serialized_size(),
-            |p| p.estimated_serialized_size(),
+            |_| proposal.estimated_serialized_size(params),
+            |p| {
+                p.with_proposed_version(proposal.proposed_version())
+                    .estimated_serialized_size(params)
+            },
         );
         sizes.push(total.saturating_sub(total_before));
         total_before = total;

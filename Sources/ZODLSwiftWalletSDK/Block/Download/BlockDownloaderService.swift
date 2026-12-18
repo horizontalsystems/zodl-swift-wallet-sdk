@@ -49,6 +49,13 @@ protocol BlockDownloaderService {
 
     func fetchUnspentTransactionOutputs(tAddresses: [String], startHeight: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<UnspentTransactionOutputEntity, Error>
 
+    /// Returns a stream of the server's replies to `request`, a query for unspent coins, each with its address and
+    /// post-quantum output data. See `LightWalletService.getAddressUtxos(_:mode:)`.
+    func fetchUnspentTransactionOutputReplies(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>
+
+    /// Returns what the server says about itself, such as whether it serves post-quantum transparent coins.
+    func getInfo(mode: ServiceMode) async throws -> LightWalletdInfo
+
     func closeConnections()
 }
 
@@ -87,6 +94,14 @@ extension BlockDownloaderServiceImpl: BlockDownloaderService {
 
     func fetchUnspentTransactionOutputs(tAddress: String, startHeight: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<UnspentTransactionOutputEntity, Error> {
         try lightwalletService.fetchUTXOs(for: tAddress, height: startHeight, mode: mode)
+    }
+
+    func fetchUnspentTransactionOutputReplies(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try lightwalletService.getAddressUtxos(request, mode: mode)
+    }
+
+    func getInfo(mode: ServiceMode) async throws -> LightWalletdInfo {
+        try await lightwalletService.getInfo(mode: mode)
     }
 
     func latestBlockHeight(mode: ServiceMode) async throws -> BlockHeight {

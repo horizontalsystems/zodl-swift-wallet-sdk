@@ -17,8 +17,8 @@ enum CheckpointSourceFactory {
             return BundleCheckpointSource(network: network)
         case .regtest:
             // Regtest ships no bundled checkpoints; the birthday floor is a synthesized empty-tree
-            // checkpoint at the configured Sapling activation height (default 1).
-            let saplingHeight = regtestActivationHeights?.sapling ?? 1
+            // checkpoint at the Sapling activation height of the configured heights (default 1).
+            let saplingHeight = regtestActivationHeights?.saplingActivation ?? 1
             return RegtestCheckpointSource(saplingActivation: .regtestMin(saplingHeight: saplingHeight))
         }
     }

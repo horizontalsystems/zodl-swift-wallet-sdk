@@ -136,7 +136,7 @@ final class GiftCardCheckDeadlineTests: ZcashTestCase {
         _ = try await fixture.redeemer.check()
         let entered = XCTestExpectation(description: "native claim admitted")
         let gate = GiftCardOperationGate()
-        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundClosure = { _, _, _, _ in
+        fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure = { _, _, _, _, _ in
             try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
             entered.fulfill()
             await gate.wait()

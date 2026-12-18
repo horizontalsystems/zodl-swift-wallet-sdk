@@ -59,7 +59,7 @@ struct GiftCardRoundTiming {
 /// Redeems a gift card in one or more rounds, each one claim transaction held to a size bound.
 ///
 /// A card funded with many small notes can need more inputs than one transaction may spend within
-/// the bound (or a block). Redeeming it then takes rounds: each sends the most that fits, waits
+/// the bound (or the relay limit). Redeeming it then takes rounds: each sends the most that fits, waits
 /// for that round's transactions to be mined, and proposes again over the notes left. The notes a
 /// round leaves behind are never touched by it, so waiting is for detecting a rejection and
 /// keeping the mempool clean, not for availability; and because librustzcash never selects the
@@ -69,8 +69,9 @@ struct GiftCardRoundTiming {
 /// Sending only what fits needs librustzcash to propose a send-max within a size bound, which the
 /// pinned version does not yet do, so `sendWhatFits` is off in the SDK (see
 /// `GiftCardRedeemer.sendWhatFits`). With it off there is exactly one round: a card whose sweep
-/// exceeds the bound fails with ``ZcashError/giftCardTooManyNotes`` before anything is created or
-/// broadcast.
+/// exceeds the bound, or a shielded action limit of ZIP 218, fails the redemption with
+/// ``ZcashError/giftCardTooManyNotes`` before anything is created or broadcast. This is the
+/// redeem path only: ``GiftCardRedeemer/check()`` does not map these errors.
 struct GiftCardRedeemRounds<RoundProposal> {
     /// One round's proposal and what it leaves on the card.
     struct Round {
@@ -118,11 +119,13 @@ struct GiftCardRedeemRounds<RoundProposal> {
     let progress: (RedeemProgress) -> Void
 
     /// Proposes the first round. A card that needs more than one transaction, while rounds are
-    /// unavailable, fails here with ``ZcashError/giftCardTooManyNotes``.
+    /// unavailable, fails here with ``ZcashError/giftCardTooManyNotes``, whether the proposal
+    /// exceeded the size bound (`rustProposalTransactionTooLarge`) or a shielded action limit of
+    /// ZIP 218 (`rustProposalShieldedActionLimitExceeded`). Only the redeem path calls this.
     func proposeFirst() async throws -> Round {
         do {
             return try await propose(sendWhatFits)
-        } catch ZcashError.rustProposalTransactionTooLarge {
+        } catch ZcashError.rustProposalTransactionTooLarge, ZcashError.rustProposalShieldedActionLimitExceeded {
             throw ZcashError.giftCardTooManyNotes
         }
     }
@@ -209,8 +212,9 @@ extension TransactionSubmitResult {
 extension GiftCardRedeemer {
     /// Whether a redemption may claim only the part of a card that fits its size bound and finish
     /// in further rounds. Off until librustzcash can propose a send-max within a size bound; until
-    /// then a card that needs more than one claim transaction fails with
-    /// ``ZcashError/giftCardTooManyNotes`` and nothing is broadcast.
+    /// then a redemption of a card that needs more than one claim transaction, or more than a
+    /// shielded action limit of ZIP 218 allows, fails with ``ZcashError/giftCardTooManyNotes`` and
+    /// nothing is broadcast.
     static let sendWhatFits = false
 
     /// The most claim transactions one redemption sends. A card's issuer keeps cards well below

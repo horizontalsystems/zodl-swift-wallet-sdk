@@ -52,7 +52,7 @@ private actor SignaledExportTransport: LedgerAPDUTransport {
         received.append(apdu)
         switch apdu[1] {
         case LedgerReplies.getFirmwareVersion:
-            return LedgerReplies.firmwareVersion(3, 9, 3)
+            return LedgerReplies.firmwareVersion(3, 12, 0)
         case LedgerReplies.getWalletPublicKey:
             return LedgerReplies.walletPublicKey(LedgerReplies.seedIdentityPoint)
         case LedgerReplies.getVK:
@@ -109,7 +109,7 @@ private actor SignaledExportAndCloseTransport: LedgerAPDUTransport {
         received.append(apdu)
         switch apdu[1] {
         case LedgerReplies.getFirmwareVersion:
-            return LedgerReplies.firmwareVersion(3, 9, 3)
+            return LedgerReplies.firmwareVersion(3, 12, 0)
         case LedgerReplies.getWalletPublicKey:
             return LedgerReplies.walletPublicKey(LedgerReplies.seedIdentityPoint)
         case LedgerReplies.getVK:
@@ -204,7 +204,7 @@ final class LedgerReconnectCeremonyTests: XCTestCase {
         let pairingResult = try await pairing.value
         XCTAssertEqual(pairingResult.ufvk, ufvk)
         let probeVersion = try await probe.value
-        XCTAssertEqual(probeVersion.description, "3.9.3")
+        XCTAssertEqual(probeVersion.description, "3.12.0")
 
         let instructions = await fresh.instructions
         XCTAssertEqual(
@@ -266,7 +266,7 @@ final class LedgerReconnectCeremonyTests: XCTestCase {
             if history.isEmpty { throw ZcashError.ledgerTimeout }
             switch apdu[1] {
             case LedgerReplies.getFirmwareVersion:
-                return LedgerReplies.firmwareVersion(3, 9, 3)
+                return LedgerReplies.firmwareVersion(3, 12, 0)
             case LedgerReplies.getWalletPublicKey:
                 return LedgerReplies.walletPublicKey(LedgerReplies.seedIdentityPoint)
             case LedgerReplies.getVK:
@@ -377,7 +377,7 @@ final class LedgerReconnectCeremonyTests: XCTestCase {
         let pairingResult = try await pairing.value
         XCTAssertEqual(pairingResult.ufvk, ufvk)
         let probeVersion = try await probe.value
-        XCTAssertEqual(probeVersion.description, "3.9.3")
+        XCTAssertEqual(probeVersion.description, "3.12.0")
 
         let instructions = await fresh.instructions
         XCTAssertEqual(

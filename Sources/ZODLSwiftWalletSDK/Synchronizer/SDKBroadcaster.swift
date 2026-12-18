@@ -73,6 +73,23 @@ final class SDKBroadcaster: Broadcaster {
         )
     }
 
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> [CreatedTransaction] {
+        try await createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed,
+            recordingPlans: true
+        )
+    }
+
     func createTransactionFromPCZT(
         pcztWithProofs: Pczt,
         pcztWithSigs: Pczt
@@ -222,6 +239,7 @@ final class SDKBroadcaster: Broadcaster {
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy = .sender,
         sizeBound: TransactionSizeBound = .consensus,
+        seed: WalletSeed? = nil,
         recordingPlans: Bool
     ) async throws -> [CreatedTransaction] {
         OHTTPHealthContext.attempt?.beginDelegation()
@@ -242,7 +260,8 @@ final class SDKBroadcaster: Broadcaster {
             proposal: proposal,
             spendingKey: spendingKey,
             ovkPolicy: ovkPolicy,
-            sizeBound: sizeBound
+            sizeBound: sizeBound,
+            seed: seed
         )
         if recordingPlans && proposal.isMigration {
             // A migration sweep keeps main's resubmission until expiry, even if every server

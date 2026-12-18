@@ -535,6 +535,10 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         if let initialisationError = initializer.urlsParsingError {
             throw initialisationError
         }
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
+        }
         torTransition.invalidate()
         torIntendedRunning = nil
         // Provisioning owns a route before capture, but releases it before entering the lifecycle
@@ -2098,6 +2102,76 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
+        QuantumSafeGate.availability(
+            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+        )
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
+        // A failed read, such as an account the wallet does not know, propagates: this call throws, and
+        // reporting it as "not supported" would hide the failure behind the answer for an account, network
+        // or chain state in which no move can happen.
+        let conditions = try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+        guard conditions.allHold else {
+            throw ZcashError.quantumSafeNotSupported
+        }
+        let balances = try await getAccountsBalances()
+        // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
+        // only those the transfer confirmations policy allows, the policy it selects every input under, so
+        // that is the policy this read applies. `spendable(in:transparent:)` caps this value at the balance,
+        // which the stale-tip mask zeroes, because this read is not masked.
+        let transparent = try await initializer.rustBackend.getTransferVerifiedTransparentBalance(accountUUID: accountUUID)
+        return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        try await initializer.rustBackend.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> QuantumSafeMoveProposal {
+        let proposal = try await initializer.rustBackend.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        return QuantumSafeMoveProposal(proposal: Proposal(inner: proposal), sources: sources)
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        // A proposal built by hand carries nothing the wallet could create a transaction from.
+        guard let proposal = proposal.proposal else {
+            throw ZcashError.quantumSafeMoveProposalNotSubmittable
+        }
+        return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey)
+    }
+
     public func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
         // Parity with `start()`'s guard above and with `SDKSynchronizer.proposeOrchardToIronwoodMigration`'s
         // `throwIfUnprepared()`: the encoder path below never touches the engine handle, so
@@ -2187,6 +2261,23 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        let transactions = try await broadcaster.createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed
+        )
+        return submitTransactions(transactions)
+    }
+
     // ── PCZT ──────────────────────────────────────────────────────────────────
 
     public func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal) async throws -> Pczt {
@@ -2246,10 +2337,12 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
@@ -2257,6 +2350,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             pczt: pczt,
             accountUUID: accountUUID,
             binding: binding,
+            siblingAccounts: siblingAccounts,
             transport: transport,
             progress: progress
         )

@@ -72,7 +72,7 @@ final class GiftCardRecipientTests: ZcashTestCase {
                 _ = try await fixture.redeemer.redeem(to: recipient, memo: nil, recordIn: destination)
             }
             XCTAssertEqual(fixture.backend.proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundCallsCount, callsBeforeRedemption)
-            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount == 0)
+            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount == 0)
             XCTAssertTrue(fixture.service.submitSpendTransactionModeCallsCount == 0)
         }
     }
@@ -106,7 +106,7 @@ final class GiftCardRecipientTests: ZcashTestCase {
                 1,
                 "the unsupported recipient must never reach its actual proposal"
             )
-            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount == 0)
+            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount == 0)
             XCTAssertTrue(fixture.service.submitSpendTransactionModeCallsCount == 0)
         }
     }
@@ -122,7 +122,7 @@ final class GiftCardRecipientTests: ZcashTestCase {
             XCTAssertEqual(call.address, fixture.card.fundingAddress.stringEncoded)
             XCTAssertEqual(try call.memo?.intoMemo(), try Memo(string: "Gift card"))
             XCTAssertEqual(fixture.backend.proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundCallsCount, 2)
-            XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+            XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
             XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 1)
         }
     }
@@ -139,7 +139,7 @@ final class GiftCardRecipientTests: ZcashTestCase {
             let call = try XCTUnwrap(fixture.backend.proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundReceivedArguments)
             XCTAssertEqual(call.address, recipient.stringEncoded)
             XCTAssertEqual(try call.memo?.intoMemo(), try Memo(string: "Multiple receivers"))
-            XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount, 1)
+            XCTAssertEqual(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount, 1)
             XCTAssertEqual(fixture.service.submitSpendTransactionModeCallsCount, 1)
         }
     }
@@ -160,7 +160,7 @@ final class GiftCardRecipientTests: ZcashTestCase {
                 _ = try await fixture.redeemer.redeem(to: recipient, memo: nil, recordIn: nil)
             }
             XCTAssertEqual(fixture.backend.proposeSendMaxTransferAccountUUIDToMemoModeSizeBoundCallsCount, 1)
-            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount == 0)
+            XCTAssertTrue(fixture.backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount == 0)
             XCTAssertTrue(fixture.service.submitSpendTransactionModeCallsCount == 0)
         }
     }

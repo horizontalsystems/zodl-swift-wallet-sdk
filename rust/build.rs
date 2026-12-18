@@ -31,6 +31,8 @@ fn main() {
         .with_crate(crate_dir)
         .with_language(cbindgen::Language::C)
         .rename_item("Account", "FfiAccount")
+        .rename_item("QuantumSafeConditions", "FfiQuantumSafeConditions")
+        .rename_item("QuantumSafeMoveSources", "FfiQuantumSafeMoveSources")
         .rename_item("Uuid", "FfiUuid")
         .rename_item("Accounts", "FfiAccounts")
         .rename_item("BinaryKey", "FFIBinaryKey")
@@ -54,6 +56,9 @@ fn main() {
         .rename_item("TransactionStatus", "FfiTransactionStatus")
         .rename_item("TransactionDataRequest", "FfiTransactionDataRequest")
         .rename_item("TransactionDataRequests", "FfiTransactionDataRequests")
+        .rename_item("PqHistoryTransaction", "FfiPqHistoryTransaction")
+        .rename_item("PqHistoryRawTransaction", "FfiPqHistoryRawTransaction")
+        .rename_item("PqHistoryRawTransactions", "FfiPqHistoryRawTransactions")
         .rename_item("Address", "FfiAddress")
         .rename_item("AccountMetadataKey", "FfiAccountMetadataKey")
         .rename_item("SymmetricKeys", "FfiSymmetricKeys")
@@ -120,6 +125,26 @@ fn main() {
             "zcashlc_ohttp_doh_query_url",
             "zcashlc_ohttp_envelope_from_doh_json",
             "zcashlc_ohttp_free_bytes",
+            // What the SDK sync calls to answer post-quantum history requests.
+            "zcashlc_notify_address_checked",
+            "zcashlc_store_pq_history",
+            // What the SDK sync calls to refresh the unspent coins of post-quantum receivers.
+            "zcashlc_pq_utxo_query",
+            "zcashlc_put_pq_utxo",
+            "PQ_UTXO_STORED",
+            "PQ_UTXO_REJECTED_BELOW_START_HEIGHT",
+            "PQ_UTXO_REJECTED_SCRIPT",
+            "PQ_UTXO_REJECTED_UNKNOWN_FORMAT",
+            "PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT",
+            "PQ_UTXO_REJECTED_ADDRESS_MISMATCH",
+            "PQ_UTXO_REJECTED_MALFORMED",
+            "PQ_UTXO_FAILED",
+            // What the SDK sync calls to answer post-quantum history requests over the direct Tor
+            // connection.
+            "zcashlc_tor_lwd_conn_fetch_pq_history",
+            "zcashlc_free_pq_history_raw_transactions",
+            "PQ_HISTORY_NO_COUNT_LIMIT",
+            "FfiPqHistoryRawTransactions",
             // The wallet half of the transparent-address checks `LightWalletOHTTPService` runs.
             "zcashlc_single_use_taddr_to_check",
             "zcashlc_free_transparent_address_check",

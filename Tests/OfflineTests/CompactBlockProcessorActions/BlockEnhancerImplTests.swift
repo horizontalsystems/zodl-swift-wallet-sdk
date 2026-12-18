@@ -82,7 +82,8 @@ final class BlockEnhancerImplTests: XCTestCase {
             metrics: SDKMetricsImpl(),
             service: service,
             logger: OSLogger(logLevel: .debug),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet
         )
     }
 
@@ -111,6 +112,7 @@ final class BlockEnhancerImplTests: XCTestCase {
             .transactionsInvolvingAddress(
                 TransactionsInvolvingAddress(
                     address: "tmExampleTransparentAddress",
+                    isPostQuantum: false,
                     blockRangeStart: 663_000,
                     blockRangeEnd: 664_000,
                     requestAt: nil,
@@ -275,5 +277,66 @@ final class BlockEnhancerImplTests: XCTestCase {
             5,
             "a failing status write is retried up to maxRetries within the cycle before being logged as exhausted"
         )
+    }
+
+    /// A transparent-address reply that reports the sync stopped is not retried: the stop goes straight up.
+    func testAStoppedTransparentAddressReplyIsNotRetried() async throws {
+        let rustBackend = ZcashRustBackendWeldingMock()
+        let downloader = BlockDownloaderServiceMock()
+        let repository = TransactionRepositoryMock()
+        let service = LightWalletServiceMock()
+
+        service.getTaddressTransactionsModeClosure = { _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.finish(throwing: CancellationError())
+            }
+        }
+        rustBackend.transactionDataRequestsReturnValue = [
+            .transactionsInvolvingAddress(
+                TransactionsInvolvingAddress(
+                    address: "tmExampleTransparentAddress",
+                    isPostQuantum: false,
+                    blockRangeStart: 663_000,
+                    blockRangeEnd: 664_000,
+                    requestAt: nil,
+                    txStatusFilter: .all,
+                    outputStatusFilter: .all
+                )
+            )
+        ]
+        repository.findInLimitKindReturnValue = []
+
+        do {
+            _ = try await makeEnhancer(rustBackend: rustBackend, downloader: downloader, repository: repository, service: service)
+                .enhance(at: 663_100...663_200) { _ in }
+            XCTFail("a stopped reply must be passed up as CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        XCTAssertEqual(service.getTaddressTransactionsModeCallsCount, 1)
+    }
+
+    /// A transaction fetch that reports the sync stopped is not retried either.
+    func testAStoppedTransactionFetchIsNotRetried() async throws {
+        let rustBackend = ZcashRustBackendWeldingMock()
+        let downloader = BlockDownloaderServiceMock()
+        let repository = TransactionRepositoryMock()
+
+        rustBackend.transactionDataRequestsReturnValue = [.enhancement(rawID.bytes)]
+        downloader.fetchTransactionTxIdModeClosure = { _, _ in
+            throw CancellationError()
+        }
+        repository.findInLimitKindReturnValue = []
+
+        do {
+            _ = try await makeEnhancer(rustBackend: rustBackend, downloader: downloader, repository: repository)
+                .enhance(at: 663_100...663_200) { _ in }
+            XCTFail("a stopped fetch must be passed up as CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        XCTAssertEqual(downloader.fetchTransactionTxIdModeCallsCount, 1, "the fetch is attempted once")
     }
 }

@@ -359,6 +359,17 @@ extension ZcashKeyDerivationBackend {
     }
 }
 
+extension ZcashKeyDerivationBackend {
+    func isPostQuantumTransparentAddress(_ address: UnifiedAddress) -> Bool {
+        let encoded = address.stringEncoded
+        guard !encoded.containsCStringNullBytesBeforeStringEnding() else {
+            return false
+        }
+
+        return zcashlc_is_post_quantum_transparent_address([CChar](encoded.utf8CString), networkType.networkId)
+    }
+}
+
 extension ZcashError {
     /// Maps the stable code `zcashlc_parse_gift_card_link` reports to its error.
     init(giftCardLinkError code: FfiGiftCardLinkError) {

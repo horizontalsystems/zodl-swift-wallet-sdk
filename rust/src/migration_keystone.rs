@@ -46,6 +46,7 @@ use pczt::roles::signer::{Signer, SpendAuthSignature};
 use ur_registry::traits::RegistryItem;
 use ur_registry::zcash::zcash_batch_sig_result::ZcashBatchSigResult;
 use ur_registry::zcash::zcash_sign_batch::ZcashSignBatch;
+use zcash_protocol::consensus::NetworkType;
 
 /// Builds the animated multi-part QR frames for a Keystone batch-signing request covering every
 /// PCZT in `pczts_unsigned`, in the given order (preparation PCZTs first, then transfer PCZTs —
@@ -222,11 +223,14 @@ fn finish_decode(cbor: Vec<u8>, expected_request_id: &[u8]) -> anyhow::Result<De
 /// `zcashlc_migration_store_signed_note_split_pczts`/`zcashlc_migration_store_signed_schedule_pczts`
 /// already expect from the in-process-signing composition — no other change needed there.
 ///
+/// `network` is the wallet's network: the signer rejects a PCZT whose coin type names another.
+///
 /// Returns an error if the response's signature-set count doesn't match the number of PCZTs
 /// passed in — the caller MUST pass the same PCZTs in the same order to build and apply.
 pub(crate) fn apply_batch_signatures(
     pczts_unsigned: &[Vec<u8>],
     batch_sign_response: &[u8],
+    network: NetworkType,
 ) -> anyhow::Result<Vec<Vec<u8>>> {
     let response = BatchSignResponse::parse(batch_sign_response)
         .map_err(|e| anyhow::anyhow!("parse batch sign response: {e:?}"))?;
@@ -243,17 +247,19 @@ pub(crate) fn apply_batch_signatures(
     pczts_unsigned
         .iter()
         .zip(signatures)
-        .map(|(bytes, sigs)| apply_signatures_to_one(bytes, sigs))
+        .map(|(bytes, sigs)| apply_signatures_to_one(bytes, sigs, network))
         .collect()
 }
 
 fn apply_signatures_to_one(
     unsigned_bytes: &[u8],
     sigs: &[SpendAuthSignature],
+    network: NetworkType,
 ) -> anyhow::Result<Vec<u8>> {
     let pczt =
         pczt::parse(unsigned_bytes).map_err(|e| anyhow::anyhow!("parse unsigned pczt: {e:?}"))?;
-    let mut signer = Signer::new(pczt).map_err(|e| anyhow::anyhow!("signer init: {e:?}"))?;
+    let mut signer =
+        Signer::new(pczt, network).map_err(|e| anyhow::anyhow!("signer init: {e:?}"))?;
     for sig in sigs {
         signer
             .apply_orchard_spend_auth_signature(sig)
@@ -469,7 +475,7 @@ mod tests {
             .serialize()
             .expect("serialize empty batch sign response");
 
-        let err = apply_batch_signatures(&[unsigned], &response_bytes)
+        let err = apply_batch_signatures(&[unsigned], &response_bytes, NetworkType::Test)
             .expect_err("signature-set count mismatch must error");
         let message = err.to_string();
         assert!(

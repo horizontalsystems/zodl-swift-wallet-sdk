@@ -29,8 +29,16 @@ enum OutputStatusFilter: Equatable {
 }
 
 struct TransactionsInvolvingAddress: Equatable {
-    /// The address to request transactions and/or UTXOs for.
+    /// The lookup address of the receiver to request transactions and/or UTXOs for: the
+    /// transparent address of a legacy receiver, or, for a post-quantum receiver, the Unified
+    /// Address whose only receiver is that receiver.
     let address: String
+    /// Whether the request is for a post-quantum receiver. Such a request asks for the receiver's
+    /// complete mined history in the range. Only a server that advertises
+    /// `LightWalletdInfo.pqTransparentSupport` may be asked about it; its whole reply is stored with
+    /// `ZcashRustBackendWelding.storePostQuantumHistory(_:)`, and the request is then recorded as
+    /// checked with `ZcashRustBackendWelding.notifyAddressChecked(_:asOf:)`.
+    let isPostQuantum: Bool
     /// Only transactions mined at heights greater than or equal to this height should be
     /// returned.
     let blockRangeStart: UInt32
@@ -89,8 +97,33 @@ enum TransactionDataRequest: Equatable {
     /// request by detecting transactions involving the specified address within the provided block
     /// range; if using `lightwalletd` for access to chain data, this may be performed using the
     /// `GetTaddressTransactions` RPC method. It should then call `ZcashRustBackend.decryptAndStoreTransaction`
-    /// for each transaction so detected.
+    /// for each transaction so detected. A request for a post-quantum receiver is answered
+    /// differently: see `TransactionsInvolvingAddress.isPostQuantum`.
     case transactionsInvolvingAddress(TransactionsInvolvingAddress)
+}
+
+/// One transaction of a server's reply to a post-quantum history request.
+struct PostQuantumHistoryTransaction: Equatable {
+    /// The transaction's encoding, as the server sent it.
+    let rawTransaction: [UInt8]
+    /// The height at which the transaction was mined, or `nil` when it is in the mempool or the
+    /// height is unknown.
+    let minedHeight: UInt32?
+}
+
+/// The limits the SDK's sync applies to a server's reply to a post-quantum history request as it reads it: it stops at
+/// the first transaction that passes one. A transport that reads a reply in one call, as the direct Tor connection does,
+/// reads it no further than that transaction, which it keeps, so that the sync meets it and decides on it as it does on
+/// a stream.
+struct PostQuantumHistoryLimits: Equatable {
+    /// The most transactions a reply holds, when their number is limited: for a request over more than one block.
+    let maxTransactions: Int?
+    /// The most bytes charged for a reply's transactions in all.
+    let byteBudget: Int
+    /// The longest transaction of a reply, in bytes.
+    let maxTransactionBytes: Int
+    /// The fewest bytes charged for each transaction of a reply, whatever its length.
+    let minTransactionBytes: Int
 }
 
 /// Metadata about the status of a transaction obtained by inspecting the chain state.

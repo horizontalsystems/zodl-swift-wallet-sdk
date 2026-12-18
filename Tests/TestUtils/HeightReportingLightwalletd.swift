@@ -17,8 +17,30 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
         var latestBlockHeight: UInt64 = 0
         var compactBlockHeights: [UInt64] = []
         var utxoHeights: [UInt64] = []
+        var utxoRequests: [GetAddressUtxosArg] = []
         var info: LightdInfo?
         var transactionHeight: UInt64?
+        var taddress: TaddressReply?
+        var taddressEnding: TaddressEnding?
+        var taddressSent = 0
+    }
+
+    /// What `getTaddressTransactions` streams: `count` transactions, one every `interval`, then `failure` when the test
+    /// chose one and a normal end when not.
+    struct TaddressReply {
+        var count: Int
+        var interval: TimeAmount
+        var failure: GRPCStatus?
+    }
+
+    /// How a `getTaddressTransactions` call ended on the server.
+    enum TaddressEnding: Equatable {
+        /// Every transaction was sent and the call finished.
+        case completed
+        /// A send failed because the client had cancelled the call, or gone.
+        case cancelledByClient
+        /// The call finished with the failure the test chose.
+        case failed
     }
 
     /// The test thread writes the answers while the event loop reads them to serve a call.
@@ -42,6 +64,11 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
         set { answers.withLock { $0.utxoHeights = newValue } }
     }
 
+    /// The requests `getAddressUtxosStream` received, in order, as they reached the server.
+    var utxoRequests: [GetAddressUtxosArg] {
+        answers.withLock { $0.utxoRequests }
+    }
+
     /// What `getLightdInfo` answers with. Unimplemented while `nil`.
     var info: LightdInfo? {
         get { answers.withLock { $0.info } }
@@ -52,6 +79,22 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
     var transactionHeight: UInt64? {
         get { answers.withLock { $0.transactionHeight } }
         set { answers.withLock { $0.transactionHeight = newValue } }
+    }
+
+    /// What `getTaddressTransactions` streams. Unimplemented while `nil`.
+    var taddressReply: TaddressReply? {
+        get { answers.withLock { $0.taddress } }
+        set { answers.withLock { $0.taddress = newValue } }
+    }
+
+    /// How the last `getTaddressTransactions` call ended, or `nil` while it runs or when none was made.
+    var taddressEnding: TaddressEnding? {
+        answers.withLock { $0.taddressEnding }
+    }
+
+    /// The number of transactions `getTaddressTransactions` sent.
+    var taddressSent: Int {
+        answers.withLock { $0.taddressSent }
     }
 
     /// The calls get 30 s instead of the 5 s of the submission tests: a stall of a few seconds on a loaded machine must
@@ -108,6 +151,7 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
         request: GetAddressUtxosArg,
         context: StreamingResponseCallContext<GetAddressUtxosReply>
     ) -> EventLoopFuture<GRPCStatus> {
+        answers.withLock { $0.utxoRequests.append(request) }
         let sent = utxoHeights.map { height -> EventLoopFuture<Void> in
             var reply = GetAddressUtxosReply()
             reply.address = "tmExampleTransparentAddress"
@@ -118,5 +162,56 @@ class HeightReportingLightwalletd: RecordingCompactTxStreamerService {
             return context.sendResponse(reply)
         }
         return EventLoopFuture.andAllSucceed(sent, on: context.eventLoop).map { GRPCStatus.ok }
+    }
+
+    override func getTaddressTransactions(
+        request: TransparentAddressBlockFilter,
+        context: StreamingResponseCallContext<RawTransaction>
+    ) -> EventLoopFuture<GRPCStatus> {
+        guard let reply = taddressReply else {
+            return super.getTaddressTransactions(request: request, context: context)
+        }
+        answers.withLock {
+            $0.taddressEnding = nil
+            $0.taddressSent = 0
+        }
+        let finished = context.eventLoop.makePromise(of: GRPCStatus.self)
+        // The connection or the call closing before the last transaction is the client's doing.
+        context.closeFuture.whenComplete { [weak self] _ in
+            self?.answers.withLock { $0.taddressEnding = $0.taddressEnding ?? .cancelledByClient }
+        }
+        sendTaddressTransaction(number: 0, of: reply, context: context, finished: finished)
+        return finished.futureResult
+    }
+
+    /// Sends one transaction, then schedules the next one `reply.interval` later. A failed send means the client is gone.
+    private func sendTaddressTransaction(
+        number: Int,
+        of reply: TaddressReply,
+        context: StreamingResponseCallContext<RawTransaction>,
+        finished: EventLoopPromise<GRPCStatus>
+    ) {
+        guard number < reply.count else {
+            let ending: TaddressEnding = reply.failure == nil ? .completed : .failed
+            answers.withLock { $0.taddressEnding = ending }
+            finished.succeed(reply.failure ?? GRPCStatus.ok)
+            return
+        }
+        var transaction = RawTransaction()
+        transaction.data = Data([0x04, 0x00, 0x00, 0x80])
+        transaction.height = UInt64(number + 1)
+        context.sendResponse(transaction).whenComplete { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                answers.withLock { $0.taddressSent += 1 }
+                context.eventLoop.scheduleTask(in: reply.interval) {
+                    self.sendTaddressTransaction(number: number + 1, of: reply, context: context, finished: finished)
+                }
+            case .failure:
+                answers.withLock { $0.taddressEnding = .cancelledByClient }
+                finished.succeed(GRPCStatus.ok)
+            }
+        }
     }
 }

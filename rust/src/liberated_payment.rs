@@ -76,8 +76,12 @@ pub const DERIVATION_CONTEXT: &[u8] = b"Zcash_URIEncapsulatedPayment";
 pub const DERIVATION_ZIP: u16 = 324;
 
 /// The fee that a payment is funded with on top of its face value so that claiming it
-/// does not reduce the face value: the ZIP 317 minimum fee (one two-action transaction).
-pub const CLAIM_FEE_RESERVE: Zatoshis = zip317::MINIMUM_FEE;
+/// does not reduce the face value: the ZIP 317 minimum fee (one two-action transaction) in
+/// effect at `target_height`, the height at which the claim is expected to be mined on the
+/// network `params` describes.
+pub fn claim_fee_reserve<P: Parameters>(params: &P, target_height: BlockHeight) -> Zatoshis {
+    zip317::minimum_fee(params, target_height)
+}
 
 /// The Bech32m human-readable part of a mainnet payment key.
 pub const KEY_HRP_MAIN: &str = "zgift";
@@ -1474,9 +1478,19 @@ mod tests {
         );
     }
 
+    /// The reserve follows the ZIP 2009 fee reduction, which applies from height 3,590,000 on
+    /// Mainnet.
     #[test]
-    fn claim_fee_reserve_is_the_zip317_minimum_fee() {
-        assert_eq!(CLAIM_FEE_RESERVE.into_u64(), 10_000);
+    fn claim_fee_reserve_is_the_zip317_minimum_fee_at_the_claim_height() {
+        let reduction = BlockHeight::from_u32(3_590_000);
+        assert_eq!(
+            claim_fee_reserve(&MAIN_NETWORK, reduction - 1).into_u64(),
+            10_000
+        );
+        assert_eq!(
+            claim_fee_reserve(&MAIN_NETWORK, reduction).into_u64(),
+            2_000
+        );
     }
 
     #[test]

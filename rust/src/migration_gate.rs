@@ -190,12 +190,12 @@ pub(crate) enum UpgradeVerdict {
 /// row that slept through two upgrades is judged against the later one, which is the cautious wait.
 /// From that activation on, a row is stale when it is unmined, its PCZT parses, and the branch it
 /// is built for is not the one the next block is under. A row whose PCZT does not parse has no
-/// readable branch, so it is skipped. No stale row leaves the run
-/// [`Clear`](UpgradeVerdict::Clear), and a stale row that was never sent (`AwaitingSignature` or
-/// `Signed`) ends it at once. A stale `Proved` or `Broadcast` row may already have been sent, and
-/// mined before the activation without the wallet's scan having seen the block yet, so it ends the
-/// run only once the scan has reached the block before the activation: until then the answer is
-/// [`UpgradeVerdict::AwaitScan`].
+/// readable branch, so it is skipped, as is a planned row, which is not built and commits to no
+/// branch yet. No stale row leaves the run [`Clear`](UpgradeVerdict::Clear), and a stale row that
+/// was never sent (`AwaitingSignature` or `Signed`) ends it at once. A stale `Proved` or
+/// `Broadcast` row may already have been sent, and mined before the activation without the
+/// wallet's scan having seen the block yet, so it ends the run only once the scan has reached the
+/// block before the activation: until then the answer is [`UpgradeVerdict::AwaitScan`].
 pub(crate) fn upgrade_verdict<'a, P: Parameters>(
     params: &P,
     rows: impl IntoIterator<Item = (MigrationTxState, &'a [u8])>,
@@ -209,6 +209,8 @@ pub(crate) fn upgrade_verdict<'a, P: Parameters>(
     let mut awaiting_scan = false;
     for (state, pczt) in rows {
         let may_have_been_sent = match state {
+            // Not built yet: it commits to no branch, so the upgrade cannot strand it.
+            MigrationTxState::Planned => continue,
             MigrationTxState::AwaitingSignature | MigrationTxState::Signed => false,
             MigrationTxState::Proved | MigrationTxState::Broadcast { .. } => true,
             // A mined transaction is settled, whichever branch it was built for.
@@ -237,6 +239,7 @@ pub(crate) fn upgrade_verdict<'a, P: Parameters>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom_network::local_network_from_heights;
     use pczt::roles::creator::Creator;
     use zcash_protocol::TxId;
     use zcash_protocol::consensus::{MAIN_NETWORK, TEST_NETWORK};
@@ -259,21 +262,12 @@ mod tests {
 
     /// As [`custom`], with NU8 where given.
     fn custom_with(nu7: Option<u32>, nu8: Option<u32>) -> LocalNetwork {
-        let one = Some(h(1));
-        LocalNetwork {
-            overwinter: one,
-            sapling: one,
-            blossom: one,
-            heartwood: one,
-            canopy: one,
-            nu5: one,
-            nu6: one,
-            nu6_1: one,
-            nu6_2: one,
-            nu6_3: one,
-            nu7: nu7.map(h),
-            nu8: nu8.map(h),
-        }
+        local_network_from_heights(&[
+            (NetworkUpgrade::Nu6_3, Some(h(1))),
+            (NetworkUpgrade::Nu7, nu7.map(h)),
+            (NetworkUpgrade::Nu8, nu8.map(h)),
+        ])
+        .expect("NU7 and NU8 are never below the earlier upgrades here")
     }
 
     /// The branch ID as a transaction's encoding carries it.
@@ -843,6 +837,24 @@ mod tests {
                     (mined(), old.as_slice()),
                     (MigrationTxState::Signed, current.as_slice()),
                     (MigrationTxState::Signed, &[0u8]),
+                ],
+                3_543_405,
+                None
+            ),
+            UpgradeVerdict::Clear
+        );
+    }
+
+    /// A planned row is not built, so it commits to no branch and cannot be stranded: it never
+    /// ends a run, whatever bytes arrive beside it.
+    #[test]
+    fn upgrade_verdict_ignores_a_planned_row() {
+        let old = pczt_for(BranchId::Nu6_3);
+        assert_eq!(
+            mainnet_verdict(
+                &[
+                    (MigrationTxState::Planned, &[]),
+                    (MigrationTxState::Planned, old.as_slice()),
                 ],
                 3_543_405,
                 None

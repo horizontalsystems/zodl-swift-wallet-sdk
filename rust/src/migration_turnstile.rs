@@ -23,7 +23,7 @@ use zcash_client_backend::{
         },
     },
     fees::StandardFeeRule,
-    proposal::Proposal,
+    proposal::{MaxTransactionSize, Proposal},
 };
 use zcash_protocol::{
     ShieldedPool,
@@ -41,7 +41,9 @@ type MigrationProposal<NoteRef> = Proposal<StandardFeeRule, NoteRef>;
 /// Fails unless NU6.3 is active at the chain tip: before activation the same
 /// call builds an Orchard-pool output (a fee-costing self-send that migrates
 /// nothing). Uses `MaxSpendMode::Everything` so it fails rather than silently
-/// migrating only the spendable subset.
+/// migrating only the spendable subset. Fails as well when the sweep's transaction
+/// would exceed the relay limit of ZIP 273 ([`MaxTransactionSize::ZIP_273_DEFAULT`]),
+/// above which nodes do not relay it.
 ///
 /// Generic over the wallet and the network only so the synthetic test wallet can drive it; the
 /// FFI calls it with the SDK's `WalletDb` and `NetworkParams`, which carry custom (regtest-style)
@@ -99,6 +101,7 @@ where
     let mode = MaxSpendMode::Everything;
     let confirmations_policy = ConfirmationsPolicy::default();
     let locked_input_policy = LockedInputPolicy::Exclude;
+    let max_transaction_size = MaxTransactionSize::ZIP_273_DEFAULT;
     let lock_inputs = None;
 
     propose_send_max_transfer::<_, _, _, std::convert::Infallible>(
@@ -112,6 +115,7 @@ where
         mode,
         confirmations_policy,
         &locked_input_policy,
+        max_transaction_size,
         lock_inputs,
     )
     .map_err(|e| anyhow!("Error creating the migration proposal: {}", e))

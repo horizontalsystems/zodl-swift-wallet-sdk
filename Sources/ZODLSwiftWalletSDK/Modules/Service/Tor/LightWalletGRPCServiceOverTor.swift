@@ -314,6 +314,10 @@ class LightWalletGRPCServiceOverTor: LightWalletGRPCService {
         try refusedOverTor { try super.fetchUTXOs(for: tAddresses, height: height, mode: mode) }
     }
 
+    override func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try refusedOverTor { try super.getAddressUtxos(request, mode: mode) }
+    }
+
     override func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,
@@ -335,6 +339,25 @@ class LightWalletGRPCServiceOverTor: LightWalletGRPCService {
         mode: ServiceMode
     ) throws -> AsyncThrowingStream<RawTransaction, Error> {
         try refusedOverTor { try super.getTaddressTransactions(request, mode: mode) }
+    }
+
+    /// With a Tor mode, or `.direct` while Tor mode is on, the reply comes over the direct Tor connection for the resolved
+    /// mode, read in one call and no further than its first transaction that passes one of `limits`. Otherwise it is
+    /// the plain gRPC stream. Nothing is asked until the stream is first read.
+    override func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        var reply: AsyncThrowingStream<RawTransaction, Error>.AsyncIterator?
+        return AsyncThrowingStream {
+            if reply == nil {
+                reply = try await self.postQuantumHistoryReply(request, limits: limits, networkType: networkType, mode: mode)
+                    .makeAsyncIterator()
+            }
+            return try await reply?.next()
+        }
     }
 
     override func closeConnections() async {
@@ -374,5 +397,55 @@ class LightWalletGRPCServiceOverTor: LightWalletGRPCService {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+// The post-quantum history reply over the direct Tor connection, in an extension so that the class body stays within its
+// length limit.
+extension LightWalletGRPCServiceOverTor {
+    /// The reply `getPostQuantumHistory` streams.
+    private func postQuantumHistoryReply(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) async throws -> AsyncThrowingStream<RawTransaction, Error> {
+        let mode = await resolvedMode(mode)
+        guard mode != .direct else {
+            return try super.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
+        }
+
+        // The range and the limits are checked before a connection is asked for: a request the Rust layer can't take says
+        // nothing about the connection, and failing on it must not build a circuit or drop a healthy connection.
+        guard
+            let startHeight = UInt32(exactly: request.range.start.height),
+            let endHeight = UInt32(exactly: request.range.end.height)
+        else {
+            throw ZcashError.serviceGetTaddressTxidsFailed(
+                LightWalletServiceError.generalError(message: "The post-quantum history was asked over a range the SDK can't use.")
+            )
+        }
+        guard let torLimits = TorPostQuantumHistoryLimits(limits) else {
+            throw ZcashError.serviceGetTaddressTxidsFailed(
+                LightWalletServiceError.generalError(message: "The post-quantum history was asked with a limit the Rust layer can't take.")
+            )
+        }
+
+        let transactions: [RawTransaction]
+        do {
+            transactions = try await serviceConnections.connectToLightwalletd(mode).getPostQuantumHistory(
+                lookupAddress: request.address,
+                startHeight: startHeight,
+                endHeight: endHeight,
+                limits: torLimits,
+                networkType: networkType
+            )
+        } catch {
+            await serviceConnections.responseToTorFailure(mode)
+            throw error
+        }
+
+        var remaining = transactions.makeIterator()
+        return AsyncThrowingStream { remaining.next() }
     }
 }

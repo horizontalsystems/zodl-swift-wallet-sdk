@@ -59,8 +59,9 @@ public struct GiftCardStatus: Equatable {
     /// The value still waiting for confirmations: `total - spendable`.
     public let pending: Zatoshi
     /// The preview fee for an Orchard-capable recipient, as librustzcash proposes it for the
-    /// current spendable notes and chain height (ZIP 317: potentially more than the 10,000 zatoshi
-    /// minimum). Later note or chain changes can change the actual redemption's fee and amount.
+    /// current spendable notes and chain height (the ZIP 317 fee, at least the minimum fee in
+    /// effect: 10,000 zatoshis, or 2,000 from the ZIP 2009 height, mainnet 3,590,000 and testnet
+    /// 4,465,026). Later note or chain changes can change the actual redemption's fee and amount.
     /// Set only when ``state`` is ``State/ready``; `nil` otherwise.
     public let fee: Zatoshi?
     /// The preview amount for an Orchard-capable recipient: the value the current proposal spends
@@ -435,9 +436,10 @@ public actor GiftCardRedeemer {
     ///   ``ZcashError/giftCardNetworkMismatch`` for an address on another network,
     ///   ``ZcashError/giftCardRecipientRequiresOrchard`` for a unified address without an Orchard
     ///   receiver, ``ZcashError/giftCardTooManyNotes`` when the card holds more notes than one claim
-    ///   transaction can spend within a block, with nothing created or broadcast, and the proposal
-    ///   and creation errors of `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:)`
-    ///   and `Synchronizer.createProposedTransactions(proposal:spendingKey:ovkPolicy:)`. The
+    ///   transaction can spend within a block, or than the shielded action limit of ZIP 218 allows,
+    ///   with nothing created or broadcast, and the proposal and creation errors of
+    ///   `Synchronizer.proposeSendMax(accountUUID:recipient:memo:mode:)` and
+    ///   `Synchronizer.createProposedTransactions(proposal:spendingKey:ovkPolicy:)`. The
     ///   destination's errors are never thrown. Empty completion throws
     ///   ``ZcashError/giftCardRedemptionIncomplete``.
     ///
@@ -455,9 +457,10 @@ public actor GiftCardRedeemer {
     /// Pass the bound the device can prove and relays accept, for instance
     /// ``TransactionSizeBound/forProvingMemory(availableBytes:)``: card notes are spent with the
     /// card's key on this device. A card holding more notes than one claim may spend within the
-    /// bound throws ``ZcashError/giftCardTooManyNotes`` before anything is created or broadcast, and
-    /// its funds stay on the card. ``Redemption`` sums the fee and amount of every claim
-    /// transaction and lists all of their results.
+    /// bound, or than the shielded action limit of ZIP 218 allows, makes this method throw
+    /// ``ZcashError/giftCardTooManyNotes`` before anything is created or broadcast, and its funds
+    /// stay on the card. ``Redemption`` sums the fee and amount of every claim transaction and
+    /// lists all of their results.
     public func redeem(
         to recipient: UnifiedAddress,
         memo: Memo?,
