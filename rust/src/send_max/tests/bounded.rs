@@ -130,7 +130,7 @@ fn the_byte_cap_holds_the_estimated_size() {
     let recipient = external_recipient(&st);
     let size = propose_max(&mut st, user_send_max(recipient, None))
         .expect("proposes")
-        .estimated_serialized_size();
+        .estimated_serialized_size(st.network());
 
     let at = TransactionSizeBound::CONSENSUS.with_max_bytes(size);
     propose_bounded(&mut st, at).expect("a bound it meets admits it");
@@ -148,15 +148,18 @@ fn the_byte_cap_holds_each_transaction_of_a_multi_step_proposal() {
     let recipient = tex_recipient(&st);
     let tex = propose_max(&mut st, user_send_max(recipient.clone(), None)).expect("proposes");
 
-    let sizes = step_serialized_sizes(&tex);
+    let sizes = step_serialized_sizes(&tex, st.network());
     assert_eq!(
         sizes.len(),
         2,
         "a TEX payment goes through an ephemeral address"
     );
-    assert_eq!(sizes.iter().sum::<usize>(), tex.estimated_serialized_size());
+    assert_eq!(
+        sizes.iter().sum::<usize>(),
+        tex.estimated_serialized_size(st.network())
+    );
     let largest = *sizes.iter().max().unwrap();
-    assert!(largest < tex.estimated_serialized_size());
+    assert!(largest < tex.estimated_serialized_size(st.network()));
 
     let request = |bytes| SendMaxRequest {
         size_bound: TransactionSizeBound::CONSENSUS.with_max_bytes(bytes),
@@ -176,6 +179,7 @@ fn sapling_funded_wallet() -> TestWallet {
         .unwrap()
         .usk()
         .sapling()
+        .expect("a seed-derived key holds Sapling")
         .to_diversifiable_full_viewing_key();
     let height = st
         .generate_next_block(

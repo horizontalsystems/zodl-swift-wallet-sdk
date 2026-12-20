@@ -146,6 +146,74 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
         }
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void) {
+        AsyncToClosureGateway.executeAction(completion) {
+            await self.synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeConditions(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<QuantumSafeMoveProposal, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey)
+        }
+    }
+
     public func proposeShielding(
         accountUUID: AccountUUID,
         shieldingThreshold: Zatoshi,
@@ -351,6 +419,24 @@ extension ClosureSDKSynchronizer: ClosureSynchronizer {
                 spendingKey: spendingKey,
                 ovkPolicy: .sender,
                 sizeBound: sizeBound
+            )
+        }
+    }
+
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    ) {
+        AsyncToClosureGateway.executeThrowingAction(completion) {
+            try await self.synchronizer.createProposedTransactions(
+                proposal: proposal,
+                spendingKey: spendingKey,
+                ovkPolicy: .sender,
+                sizeBound: sizeBound,
+                seed: seed
             )
         }
     }

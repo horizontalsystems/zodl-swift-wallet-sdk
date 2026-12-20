@@ -1,6 +1,6 @@
 import Foundation
 @testable import TestUtils
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 struct ClassicProcessorCleanupFixture {
     let rootDirectory: URL
@@ -154,7 +154,7 @@ final class ClassicProcessorCleanupEncoder: TransactionEncoder {
 
     func requiresSaplingParameters(for proposal: Proposal) throws -> Bool { false }
 
-    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound) async throws -> [CreatedTransaction] {
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?) async throws -> [CreatedTransaction] {
         let transaction = CreatedTransaction(txId: Data(repeating: 0xA1, count: 32), raw: Data([1]), expiryHeight: 3_000_100)
         createdTransactions.append(transaction)
         return [transaction]

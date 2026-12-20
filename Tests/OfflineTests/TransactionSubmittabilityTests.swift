@@ -411,7 +411,7 @@ final class TransactionSubmittabilityTests: ZcashTestCase {
             defer { session.close() }
             let sdk = try makeSDKSynchronizer()
             let other = try makeSlipstreamSynchronizer(creating: [makeCreatedTransaction(seed: 1)])
-            backend.createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError = ZcashError.rustCheckTransactionSubmittable("local proof")
+            backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError = ZcashError.rustCheckTransactionSubmittable("local proof")
             let operation = OHTTPHealthOperation()
             let attempt = OHTTPHealthAttempt(operation: operation)
             await OHTTPHealthContext.withOperation(operation) {
@@ -538,7 +538,7 @@ final class TransactionSubmittabilityTests: ZcashTestCase {
     /// `WalletTransactionEncoder` over the test's stubbed service and check. The server is asked nothing it could answer, so that
     /// a probe the SDK should not make is counted by the test instead of crashing it on the mock's unstubbed answer.
     private func makeSlipstreamSynchronizer(creating transactions: [CreatedTransaction]) throws -> SlipstreamSynchronizer {
-        backend.createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue = transactions.map(\.txId)
+        backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue = transactions.map(\.txId)
         backend.getTransactionTxIdClosure = { txId in
             TransactionData(txId: txId, raw: transactions.first { $0.txId == txId }?.raw ?? Data(), expiryHeight: 3_600_000)
         }
@@ -552,6 +552,23 @@ final class TransactionSubmittabilityTests: ZcashTestCase {
             alternateEndpoints: [],
             engine: GatedFakeSlipstreamEngine()
         )
+    }
+
+    func testSlipstreamSeedOverloadPassesTheSeedToTheBackend() async throws {
+        let synchronizer = try makeSlipstreamSynchronizer(creating: [makeCreatedTransaction(seed: 0x61)])
+        let seed = WalletSeed(bytes: [UInt8](repeating: 0x21, count: 32))
+
+        let stream = try await synchronizer.createProposedTransactions(
+            proposal: Proposal.testOnlyFakeProposal(totalFee: 10),
+            spendingKey: TestsData(networkType: .testnet).spendingKey,
+            seed: seed
+        )
+        _ = try await collect(stream)
+
+        let received = backend.createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments
+        XCTAssertTrue(received?.seed === seed)
+        XCTAssertEqual(received?.ovkPolicy, .sender)
+        XCTAssertEqual(received?.sizeBound, .consensus)
     }
 
     private func createProposedTransactions(with synchronizer: SlipstreamSynchronizer) async throws -> [TransactionSubmitResult] {

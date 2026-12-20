@@ -136,7 +136,8 @@ class WalletTransactionEncoder: TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [CreatedTransaction] {
         // The rust layer only reads the parameter files for a proposal with a Sapling bundle, so
         // their absence is only an error for such a proposal.
@@ -150,7 +151,8 @@ class WalletTransactionEncoder: TransactionEncoder {
             proposal: proposal.inner,
             usk: spendingKey,
             ovkPolicy: ovkPolicy,
-            sizeBound: sizeBound
+            sizeBound: sizeBound,
+            seed: seed
         )
 
         return try await createdTransactions(forTxIds: txIds)

@@ -135,6 +135,30 @@ public enum ZcashTransaction {
         /// migration this account made.
         public let zip318Kind: ZIP318Kind
         public var state: State?
+
+        /// The value of the account's post-quantum coins this transaction spent.
+        var pqSpent = Zatoshi(0)
+        /// The value this transaction paid to the account's post-quantum address.
+        var pqReceived = Zatoshi(0)
+
+        /// The value that arrived at the account's post-quantum transparent address when this
+        /// transaction is a Quantum Safe move; `nil` when it is not one.
+        ///
+        /// For such a transaction `value` is just the negated fee, so this is the amount to present
+        /// to a user rather than the balance delta. When this is non-`nil`, present the transaction as
+        /// a Quantum Safe move, ahead of what `poolCrossingValue` and `zip318Kind` report for it.
+        ///
+        /// A transaction is a move when value arrived at the account's post-quantum address, none of
+        /// the account's post-quantum coins was spent, and the account paid nothing but the fee. A
+        /// payment to someone else is therefore not a move, and neither is a spend of post-quantum
+        /// coins or a payment received at the post-quantum address.
+        @_spi(QuantumSafe)
+        public var quantumSafeMoveValue: Zatoshi? {
+            guard pqReceived > Zatoshi(0), pqSpent == Zatoshi(0), let fee, value == Zatoshi(-fee.amount) else {
+                return nil
+            }
+            return pqReceived
+        }
     }
 
     public struct Output: Equatable, Identifiable {
@@ -273,6 +297,8 @@ extension ZcashTransaction.Overview {
         // (field, 2026-08-04). NULL decodes as "never evaluated" → untrusted.
         static let trustStatus = SQLite.Expression<Bool?>("trust_status")
         static let zip318Kind = SQLite.Expression<Int>("zip318_kind")
+        static let pqSpent = SQLite.Expression<Int64>("pq_spent")
+        static let pqReceived = SQLite.Expression<Int64>("pq_received")
     }
 
     init(row: Row) throws {
@@ -292,6 +318,8 @@ extension ZcashTransaction.Overview {
             self.spentNoteCount = try row.get(Column.spentNoteCount)
             self.isTrusted = (try row.get(Column.trustStatus)) ?? false
             self.zip318Kind = .init(rawValue: try row.get(Column.zip318Kind))
+            self.pqSpent = Zatoshi(try row.get(Column.pqSpent))
+            self.pqReceived = Zatoshi(try row.get(Column.pqReceived))
 
             if let poolCrossingValue = try row.get(Column.poolCrossingValue) {
                 self.poolCrossingValue = Zatoshi(poolCrossingValue)

@@ -10,6 +10,7 @@ pub(crate) mod http;
 pub(crate) mod startup;
 
 use std::convert::TryInto;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::{
     future::Future,
@@ -41,6 +42,9 @@ use zodl_ohttp_client::OhttpNetworks;
 
 use crate::ffi;
 use crate::ohttp_config::installed_networks;
+use crate::pq_history::tor_reply::{
+    AddressTransactions, FetchError, HistoryRequest, ReportedHeight, ServerTransaction,
+};
 
 pub struct TorRuntime {
     runtime: PreferredRuntime,
@@ -50,6 +54,9 @@ pub struct TorRuntime {
 impl TorRuntime {
     #[tracing::instrument]
     pub(crate) fn create(tor_dir: &Path, dangerously_trust_everyone: bool) -> anyhow::Result<Self> {
+        // Before the runtime and the client: `Client::create` installs ring as the process-wide
+        // provider when none is installed, and Arti's TLS would then stay classical.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = PreferredRuntime::create()?;
         let client = runtime.block_on(async {
             Client::create(tor_dir, |permissions: &mut fs_mistrust::MistrustBuilder| {
@@ -398,9 +405,51 @@ impl LwdConn {
     }
 }
 
+impl AddressTransactions for LwdConn {
+    type Error = FetchError;
+
+    fn read_address_transactions<P: consensus::Parameters>(
+        &mut self,
+        network: &P,
+        request: &HistoryRequest,
+        mut f: impl FnMut(ServerTransaction) -> ControlFlow<()>,
+    ) -> Result<(), FetchError> {
+        let filter = request.to_filter(network);
+        let conn = &mut self.conn;
+        let read = async move {
+            let mut transactions = conn.get_taddress_transactions(filter).await?.into_inner();
+            while let Some(transaction) = transactions.message().await? {
+                let transaction = ServerTransaction::from_parts(
+                    transaction.data,
+                    ReportedHeight::from_server(transaction.height),
+                );
+                if f(transaction).is_break() {
+                    // The stream is dropped on return, which resets it: the rest of the reply is
+                    // not read.
+                    break;
+                }
+            }
+            Ok::<(), tonic::Status>(())
+        };
+        // The reading runs where the connection's other calls run, so that a submission
+        // connection's executor polls its connection tasks and its deadline bounds the reading.
+        // The operation itself never fails, so that the server's failure keeps its code and
+        // `run_lwd` fails only for the connection's deadline.
+        run_lwd(&self.runtime, self.submission.as_ref(), async move {
+            Ok(read.await)
+        })
+        .map_err(|_| FetchError::DeadlinePassed)?
+        .map_err(FetchError::from)
+    }
+}
+
 #[cfg(test)]
 #[path = "tor/submission_tests.rs"]
 mod submission_tests;
+
+#[cfg(test)]
+#[path = "tor/lightd_info_tests.rs"]
+mod lightd_info_tests;
 
 #[cfg(test)]
 mod gateway_tests {

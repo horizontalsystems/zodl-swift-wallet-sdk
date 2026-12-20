@@ -26,6 +26,8 @@ struct LedgerFFIError: Error, Equatable {
         case malformedReply = 9
         case invalidInput = 10
         case cmdNotAccepted = 11
+        case userAddressRefused = 12
+        case outputNotReviewable = 13
     }
 
     let kind: Kind
@@ -101,7 +103,8 @@ enum ZcashLedgerBackend {
             major: versionPtr.pointee.major,
             minor: versionPtr.pointee.minor,
             patch: versionPtr.pointee.patch,
-            supportsPczt: versionPtr.pointee.supports_pczt
+            supportsPczt: versionPtr.pointee.supports_pczt,
+            supportsUserAddressExtension: versionPtr.pointee.supports_user_address_extension
         )
     }
 

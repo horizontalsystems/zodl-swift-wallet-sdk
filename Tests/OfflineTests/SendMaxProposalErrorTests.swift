@@ -36,8 +36,36 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(pcztProposalError(for: report(.proposalInvalid)), .rustCreatePCZTFromProposal("redacted"))
     }
 
+    func testAConsensusPCZTOverAZip218LimitIsTypedAsTheLimit() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.shieldedActionLimitExceeded), message: "full"),
+            .rustProposalShieldedActionLimitExceeded
+        )
+    }
+
+    func testAnyOtherConsensusPCZTFailureKeepsTheFullMessage() {
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.transactionTooLarge), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+        XCTAssertEqual(
+            consensusPcztProposalError(for: report(.unclassified), message: "full"),
+            .rustCreatePCZTFromProposal("full")
+        )
+    }
+
     func testSendMaxTransactionTooLarge() {
         XCTAssertEqual(sendMaxProposalError(for: report(.transactionTooLarge)), .rustProposalTransactionTooLarge)
+    }
+
+    func testTransparentMemoMapsToDedicatedCaseForEveryProposalCall() {
+        let memo = report(.transparentMemo)
+
+        XCTAssertEqual(
+            proposalError(for: memo, wrap: ZcashError.rustProposeTransfer),
+            .rustProposalTransparentMemo
+        )
+        XCTAssertEqual(pcztProposalError(for: memo), .rustProposalTransparentMemo)
     }
 
     func testSendMaxTransparentMemo() {
@@ -81,13 +109,32 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(proposalError(for: failure) { .rustCreateToAddress($0) }, .rustCreateToAddress(failure))
     }
 
-    /// The send-max-only categories stay with their call site's case elsewhere.
+    /// The send-max-only category stays with its call site's case elsewhere.
     func testSendMaxOnlyCategoriesAreNotTypedOnOtherPaths() {
-        for kind in [RustErrorKind.transparentMemo, .noSupportedReceivers] {
-            let failure = report(kind)
+        let failure = report(.noSupportedReceivers)
 
-            XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure), "\(kind)")
-        }
+        XCTAssertEqual(proposalError(for: failure) { .rustProposeTransfer($0) }, .rustProposeTransfer(failure))
+    }
+
+    // MARK: - ZIP 218 action limits
+
+    /// Every call that classifies a proposal types a transaction over a ZIP 218 limit, and the case
+    /// carries nothing of the transaction.
+    func testAShieldedActionLimitIsTypedOnEveryProposalCall() {
+        let failure = report(.shieldedActionLimitExceeded)
+
+        XCTAssertEqual(
+            proposalError(for: failure, wrap: ZcashError.rustProposeTransfer),
+            .rustProposalShieldedActionLimitExceeded
+        )
+        XCTAssertEqual(pcztProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(sendMaxProposalError(for: failure), .rustProposalShieldedActionLimitExceeded)
+        XCTAssertEqual(ZcashError.rustProposalShieldedActionLimitExceeded.code.rawValue, "ZRUST0207")
+        XCTAssertNil(ZcashError.rustProposalShieldedActionLimitExceeded.detail)
+    }
+
+    func testRustErrorKindDecodesTheShieldedActionLimit() {
+        XCTAssertEqual(RustErrorKind(ffiValue: 39), .shieldedActionLimitExceeded)
     }
 
     // MARK: - Codes and messages
@@ -110,6 +157,7 @@ final class SendMaxProposalErrorTests: XCTestCase {
         XCTAssertEqual(RustErrorKind(ffiValue: 21), .anchorNotFound)
         XCTAssertEqual(RustErrorKind(ffiValue: 22), .transactionTooLarge)
         XCTAssertEqual(RustErrorKind(ffiValue: 23), .transparentMemo)
-        XCTAssertEqual(RustErrorKind(ffiValue: 24), .unclassified)
+        // A value no kind will plausibly take, so this example does not move with every new kind.
+        XCTAssertEqual(RustErrorKind(ffiValue: 250), .unclassified)
     }
 }

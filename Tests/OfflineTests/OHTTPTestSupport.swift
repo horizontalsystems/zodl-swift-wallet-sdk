@@ -140,7 +140,22 @@ enum OHTTPTestSupport {
             bytes: Data([7]) + privateKey.publicKey.rawRepresentation, notAfter: UInt64.max, isTestnet: true
         )
         let sealed = try OHTTPNative.encapsulate(key: key, request: simpleRequest)
-        let request = sealed.body
+        let wire = try peerAnswer(to: sealed.body, privateKey: privateKey, status: status, trailer: trailer, complete: complete, corrupt: corrupt)
+        return (sealed.pending, wire)
+    }
+
+    /// The sealed answer of a controlled HPKE peer holding `privateKey` to the sealed `request`: see
+    /// ``grpcPeerResponse(status:trailer:complete:corrupt:)``.
+    @available(iOS 17, macOS 14, *)
+    static func peerAnswer(
+        to request: Data,
+        privateKey: Curve25519.KeyAgreement.PrivateKey,
+        status: String?,
+        trailer: String? = nil,
+        complete: Bool = false,
+        corrupt: Bool = false
+    ) throws -> Data {
+        let request = Data(request)
         let recipient = try HPKE.Recipient(
             privateKey: privateKey,
             ciphersuite: HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_128),
@@ -180,7 +195,7 @@ enum OHTTPTestSupport {
             wire += final.ciphertext + final.tag
         }
         if corrupt { wire[wire.count - 1] ^= 1 }
-        return (sealed.pending, wire)
+        return wire
     }
 
     /// The body of a gateway host list that names `hosts` (scope `all`).

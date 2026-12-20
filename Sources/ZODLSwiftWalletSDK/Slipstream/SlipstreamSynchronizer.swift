@@ -138,9 +138,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     // version compare this is the WHOLE emission rule.
     private var lastRevealRecovering = false
     // The fully scanned height the last read was taken at, and whether that read held a
-    // transaction a later scan can still change (unmined, not yet expired). A scan that records
-    // the mined height of a stored send bumps no `txSetVersion`, so the tick also re-reads when the
-    // scan advances past the last read while such a row exists (`needsTransactionReadOnScanAdvance`).
+    // transaction a later scan can still change (unmined, not yet expired). A send that expires
+    // unmined bumps no `txSetVersion`, so the tick also re-reads when the scan advances past the
+    // last read while such a row exists (`needsTransactionReadOnScanAdvance`).
     private var lastReadScannedHeight: BlockHeight = 0
     private var lastReadHadUnexpiredUnmined = false
 
@@ -534,6 +534,10 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // be prepared.
         if let initialisationError = initializer.urlsParsingError {
             throw initialisationError
+        }
+        // A custom network the Rust core refused is not registered: nothing can be prepared on it.
+        if let customNetworkRefusal = initializer.customNetworkRefusal {
+            throw customNetworkRefusal
         }
         torTransition.invalidate()
         torIntendedRunning = nil
@@ -1111,9 +1115,21 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             let fullyScannedHeight = summary?.fullyScannedHeight ?? latestState.fullyScannedHeight
             let balances = summary?.accountBalances ?? latestState.accountsBalances
 
+            // Read on every tick in the error state (a file of about a hundred bytes), so that each failed pass is
+            // attributed by the state as it is then, whatever happened between two ticks.
+            let envelopeState = snap.state == 2
+                ? OHTTPEndpoints.envelopeV2StateStatus(for: initializer.network.networkType)
+                : nil
             let newStatus: InternalSyncStatus = {
                 switch snap.state {
-                case 2: return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
+                case 2:
+                    // The engine reports every failed pass alike. A failing version 2 anti-rollback state is the one
+                    // the app can act on (it is shared with the SDK's own OHTTP requests), so it gets its own error.
+                    // The attribution is by the state's status, not by the engine's error (it reports none).
+                    if let envelopeState, envelopeState.isFailing {
+                        return .error(ZcashError.rustSlipstreamOhttpEnvelopeStateFailed(envelopeState))
+                    }
+                    return .error(ZcashError.rustSlipstreamSyncFailed(snap.chainTip))
                 default: return .disconnected
                 }
             }()
@@ -1152,11 +1168,11 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // Reading first and re-validating with `isCurrent()` after means a wipe in that window is
         // caught before either the mirrors move or anything is emitted; the version comparison
         // below still alone decides whether this tick has anything to report.
-        // The third edge is the scan itself: the block that mines a send the wallet already stores
-        // only sets its mined height, which bumps no version, and a send that is never mined expires
-        // only as the scan passes its expiry height. Both change the published states, so the rows
-        // are read again when the fully scanned height has moved past the last read while that read
-        // still held an unmined, unexpired transaction.
+        // The third edge is the scan itself: a send that is never mined expires only as the scan
+        // passes its expiry height, which bumps no version (the block that mines a stored send does
+        // bump it). The expiry changes the published state, so the rows are read again when the
+        // fully scanned height has moved past the last read while that read still held an unmined,
+        // unexpired transaction.
         let fullyScannedHeight = latestState.fullyScannedHeight
         let scanAdvanced = Self.needsTransactionReadOnScanAdvance(
             lastReadHadUnexpiredUnmined: lastReadHadUnexpiredUnmined,
@@ -2086,6 +2102,76 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        // A failed read, such as an account the wallet does not know, is `.notSupported`, never an error.
+        QuantumSafeGate.availability(
+            conditions: try? await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+        )
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        try await initializer.rustBackend.quantumSafeAddress(accountUUID: accountUUID)
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
+        // A failed read, such as an account the wallet does not know, propagates: this call throws, and
+        // reporting it as "not supported" would hide the failure behind the answer for an account, network
+        // or chain state in which no move can happen.
+        let conditions = try await initializer.rustBackend.quantumSafeConditions(accountUUID: accountUUID)
+        guard conditions.allHold else {
+            throw ZcashError.quantumSafeNotSupported
+        }
+        let balances = try await getAccountsBalances()
+        // `AccountBalance.unshielded` counts transparent outputs at any confirmation depth; a move can spend
+        // only those the transfer confirmations policy allows, the policy it selects every input under, so
+        // that is the policy this read applies. `spendable(in:transparent:)` caps this value at the balance,
+        // which the stale-tip mask zeroes, because this read is not masked.
+        let transparent = try await initializer.rustBackend.getTransferVerifiedTransparentBalance(accountUUID: accountUUID)
+        return QuantumSafeMovableFunds.spendable(in: balances[accountUUID], transparent: Zatoshi(transparent))
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> Zatoshi {
+        try await initializer.rustBackend.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        try await initializer.rustBackend.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) async throws -> QuantumSafeMoveProposal {
+        let proposal = try await initializer.rustBackend.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        return QuantumSafeMoveProposal(proposal: Proposal(inner: proposal), sources: sources)
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        // A proposal built by hand carries nothing the wallet could create a transaction from.
+        guard let proposal = proposal.proposal else {
+            throw ZcashError.quantumSafeMoveProposalNotSubmittable
+        }
+        return try await createProposedTransactions(proposal: proposal, spendingKey: spendingKey)
+    }
+
     public func proposeOrchardToIronwoodMigration(accountUUID: AccountUUID) async throws -> Proposal {
         // Parity with `start()`'s guard above and with `SDKSynchronizer.proposeOrchardToIronwoodMigration`'s
         // `throwIfUnprepared()`: the encoder path below never touches the engine handle, so
@@ -2175,6 +2261,23 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        ovkPolicy: OvkPolicy,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        let transactions = try await broadcaster.createProposedTransactions(
+            proposal: proposal,
+            spendingKey: spendingKey,
+            ovkPolicy: ovkPolicy,
+            sizeBound: sizeBound,
+            seed: seed
+        )
+        return submitTransactions(transactions)
+    }
+
     // ── PCZT ──────────────────────────────────────────────────────────────────
 
     public func createPCZTFromProposal(accountUUID: AccountUUID, proposal: Proposal) async throws -> Pczt {
@@ -2234,10 +2337,12 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return submitTransactions(transactions)
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func signPCZTWithLedger(
         pczt: Pczt,
         accountUUID: AccountUUID,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         transport: LedgerAPDUTransport,
         progress: (@Sendable (LedgerSigningProgress) -> Void)?
     ) async throws -> Pczt {
@@ -2245,6 +2350,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             pczt: pczt,
             accountUUID: accountUUID,
             binding: binding,
+            siblingAccounts: siblingAccounts,
             transport: transport,
             progress: progress
         )

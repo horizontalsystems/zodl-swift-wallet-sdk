@@ -1,6 +1,6 @@
 //! Characterization tests for the two migration lanes that share upstream's send-max with the
-//! user's Send Max, pinning that neither picked up Send Max's proposal-time size gate or its
-//! classification.
+//! user's Send Max, pinning that neither picked up Send Max's size bound, and that only the
+//! immediate lane's refusal of a sweep over the relay limit is classified as Send Max's is.
 //!
 //! - The immediate migration lane, [`crate::propose_orchard_only_send_max`], is what
 //!   `zcashlc_propose_send_max_transfer` runs with `orchard_only` true. The Swift SDK calls it
@@ -8,11 +8,12 @@
 //! - The turnstile, [`crate::migration_turnstile::propose_orchard_to_ironwood`], runs with
 //!   `Everything` behind its NU6.3 gate.
 //!
-//! Each lane must propose a sweep of more notes than fit in a block, as it always has, and
-//! report its failures as it always has; the user's Send Max over the same wallet is still
-//! refused as too large.
+//! Upstream holds every send-max, a lane's included, to the relay limit of ZIP 273, so neither
+//! lane proposes a sweep of more notes than one transaction can relay. The immediate lane reports
+//! that refusal as too large, as the user's Send Max over the same wallet is refused; the
+//! turnstile reports it as it reports its other failures. Within the relay limit, each lane
+//! proposes a sweep that a size bound would refuse.
 
-use zcash_client_backend::proposal::ProposalError;
 use zcash_protocol::consensus::NetworkUpgrade;
 
 use super::*;
@@ -22,16 +23,23 @@ use crate::migration_turnstile::propose_orchard_to_ironwood;
 /// receive, so the notes are ordinary pre-NU6.3 Orchard notes and the chain tip is past it.
 const NU6_3_HEIGHT: u32 = 100_030;
 
-/// The test harness's default network, with NU6 through NU6.3 active.
+/// The test harness's default network, with NU6 through NU6.2 active from NU5 and NU6.3 from
+/// [`NU6_3_HEIGHT`].
 fn ironwood_network() -> LocalNetwork {
     let base = TestBuilder::<(), ()>::DEFAULT_NETWORK;
-    LocalNetwork {
-        nu6: base.nu5,
-        nu6_1: base.nu5,
-        nu6_2: base.nu5,
-        nu6_3: Some(BlockHeight::from_u32(NU6_3_HEIGHT)),
-        ..base
-    }
+    let activation = |upgrade| {
+        base.activation_height(upgrade)
+            .expect("the test harness's default network activates every upgrade through NU5")
+    };
+    LocalNetwork::new(&[
+        (
+            NetworkUpgrade::Overwinter,
+            activation(NetworkUpgrade::Overwinter),
+        ),
+        (NetworkUpgrade::Nu6_2, activation(NetworkUpgrade::Nu5)),
+        (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(NU6_3_HEIGHT)),
+    ])
+    .expect("the heights do not go backwards")
 }
 
 /// An unscanned wallet on [`ironwood_network`].
@@ -82,11 +90,6 @@ fn ironwood_wallet_with_note_count(count: usize) -> TestWallet {
     let first = receive_many_orchard_notes(&mut st, count);
     scan_past_nu6_3(&mut st, first);
     st
-}
-
-/// An Ironwood-era wallet holding [`TOO_MANY_NOTES`] spendable Orchard notes.
-fn ironwood_wallet_with_too_many_notes() -> TestWallet {
-    ironwood_wallet_with_note_count(TOO_MANY_NOTES)
 }
 
 /// Receives one more Orchard note of [`NOTE_VALUE`] in a new block and scans it, so the wallet
@@ -140,45 +143,50 @@ fn assert_unclassified(e: &anyhow::Error) {
     assert!(e.downcast_ref::<ClassifiedError>().is_none(), "{e}");
 }
 
-// No size gate
+// The relay limit
 
-/// The immediate lane proposes a sweep of more notes than fit in a block, as it did before
-/// Send Max gained its size gate; the user's Send Max over the same wallet is refused.
+/// More Orchard notes than one transaction can spend within the relay limit of ZIP 273 (an
+/// Orchard action with its signature and its share of the proof is a little over 3 kB, so the
+/// limit of 320,000 bytes holds about 100 of them), though few enough to fit a block.
+const OVER_RELAY_LIMIT: usize = 150;
+
+/// The immediate lane refuses a sweep over the relay limit when it is proposed, as
+/// [`ErrorKind::TransactionTooLarge`] with the same message as the user's Send Max over the same
+/// wallet, so the wallet can tell the user why the sweep cannot go in one transaction.
 #[test]
-fn the_immediate_lane_is_not_size_gated_but_send_max_is() {
-    let mut st = wallet_with_too_many_notes();
+fn the_immediate_lane_refuses_a_sweep_over_the_relay_limit() {
+    let mut st = wallet_with_note_count(OVER_RELAY_LIMIT);
 
-    let sweep = propose_immediate(&mut st).expect("the immediate lane proposes the sweep");
-
-    assert_eq!(spent_note_count(&sweep), TOO_MANY_NOTES);
-    assert!(
-        sweep.check_transaction_size().is_err(),
-        "the sweep is oversized"
-    );
+    let lane = propose_immediate(&mut st).expect_err("the sweep is too large to relay");
+    assert_eq!(lane.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.amounts(), None);
 
     let recipient = external_recipient(&st);
-    let e = refusal(&mut st, user_send_max(recipient, None));
-    assert_eq!(e.kind(), ErrorKind::TransactionTooLarge);
+    let user = refusal(&mut st, user_send_max(recipient, None));
+    assert_eq!(user.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.message(), user.message());
 }
 
-/// The turnstile proposes a sweep of more notes than fit in a block, as it always has.
+/// The turnstile refuses a sweep over the relay limit when it is proposed, with upstream's text
+/// behind its original prefix, unclassified.
 #[test]
-fn the_turnstile_is_not_size_gated() {
-    let mut st = ironwood_wallet_with_too_many_notes();
+fn the_turnstile_refuses_a_sweep_over_the_relay_limit() {
+    let mut st = ironwood_wallet_with_note_count(OVER_RELAY_LIMIT);
 
-    let sweep = propose_turnstile(&mut st).expect("the turnstile proposes the sweep");
+    let e = propose_turnstile(&mut st).expect_err("the sweep is too large to relay");
 
-    assert_eq!(spent_note_count(&sweep), TOO_MANY_NOTES);
     assert!(
-        sweep.check_transaction_size().is_err(),
-        "the sweep is oversized"
+        e.to_string()
+            .starts_with("Error creating the migration proposal: "),
+        "{e}"
     );
+    assert_unclassified(&e);
 }
 
 // No size bound
 
-/// More notes than the phone bound of 75 shielded actions admits, but few enough to fit a
-/// block: the case a size bound changes for the user's Send Max and must not change for a
+/// More notes than the phone bound of 75 shielded actions admits, but few enough for the relay
+/// limit: the case a size bound changes for the user's Send Max and must not change for a
 /// migration.
 const OVER_PHONE_BOUND: usize = 80;
 
@@ -189,9 +197,9 @@ fn phone_bound() -> TransactionSizeBound {
         .with_max_shielded_actions(75)
 }
 
-/// The migration lanes take no size bound: a sweep of more notes than a phone bound admits
-/// proposes exactly as before, though the same bound refuses the user's Send Max over the same
-/// wallet.
+/// The migration lanes take no size bound: a sweep of more notes than a phone bound admits, within
+/// the relay limit, proposes exactly as before, though the same bound refuses the user's Send Max
+/// over the same wallet.
 #[test]
 fn neither_lane_is_size_bounded_but_send_max_is() {
     let mut st = wallet_with_note_count(OVER_PHONE_BOUND);
@@ -199,8 +207,10 @@ fn neither_lane_is_size_bounded_but_send_max_is() {
     let sweep = propose_immediate(&mut st).expect("the immediate lane proposes the sweep");
     assert_eq!(spent_note_count(&sweep), OVER_PHONE_BOUND);
     assert!(
-        sweep.check_transaction_size().is_ok(),
-        "the sweep fits a block"
+        sweep
+            .check_transaction_size(st.network(), MaxTransactionSize::ZIP_273_DEFAULT)
+            .is_ok(),
+        "the sweep is within the relay limit"
     );
     assert!(
         phone_bound().check(&sweep, st.network()).is_err(),
@@ -299,60 +309,6 @@ fn the_turnstile_reports_errors_as_before() {
     assert_unclassified(&e);
 }
 
-// Building
-
-/// Building the transaction of an oversized immediate sweep fails as it always has: upstream's
-/// own size check rejects it, `zcashlc_create_proposed_transactions` classifies that as an
-/// invalid proposal (kind 17, which the Swift SDK reports as `rustCreateToAddress`), and
-/// `zcashlc_create_pczt_from_proposal` reports upstream's text unclassified.
-#[test]
-fn building_an_oversized_immediate_sweep_reports_as_before() {
-    let mut st = wallet_with_too_many_notes();
-    let sweep = propose_immediate(&mut st).expect("the immediate lane proposes the sweep");
-    let usk = st.test_account().unwrap().usk().clone();
-    let account = st.test_account().unwrap().id();
-
-    let build = st
-        .create_proposed_transactions::<Infallible, _, Infallible, _>(
-            &usk,
-            zcash_client_backend::wallet::OvkPolicy::Sender,
-            &sweep,
-        )
-        .expect_err("the sweep is too large to build");
-    assert!(
-        matches!(
-            build,
-            DataApiError::Proposal(ProposalError::TransactionTooLarge { .. })
-        ),
-        "{build}"
-    );
-    // What `zcashlc_create_proposed_transactions` reports.
-    let e = ClassifiedError::classify("create_proposed_transactions", &build);
-    assert_eq!(e.kind(), ErrorKind::ProposalInvalid);
-    assert_eq!(e.kind() as u32, 17);
-    assert_eq!(
-        e.message(),
-        "the transaction proposal was rejected as invalid"
-    );
-    assert_eq!(e.amounts(), None);
-
-    let pczt = st
-        .create_pczt_from_proposal::<Infallible, _, Infallible>(
-            account,
-            zcash_client_backend::wallet::OvkPolicy::Sender,
-            &sweep,
-            None,
-        )
-        .expect_err("the sweep is too large for a PCZT");
-    assert!(
-        matches!(
-            pczt,
-            DataApiError::Proposal(ProposalError::TransactionTooLarge { .. })
-        ),
-        "{pczt}"
-    );
-}
-
 // The transaction id a sweep PCZT commits to
 
 /// The SDK keys an immediate sweep's "never rejected" mark on the id its PCZT commits to, read
@@ -403,7 +359,7 @@ fn an_immediate_sweep_pczt_has_a_stable_txid_from_creation() {
             .circuit_version(),
         )
     };
-    let mut prover = pczt::roles::prover::Prover::new(pczt);
+    let mut prover = pczt::roles::prover::Prover::new(pczt).expect("the built PCZT is valid");
     if prover.requires_orchard_proof() {
         prover = prover
             .create_orchard_proof(
@@ -428,7 +384,7 @@ fn an_immediate_sweep_pczt_has_a_stable_txid_from_creation() {
     );
 
     let usk = st.test_account().unwrap().usk().clone();
-    let mut signer = pczt::roles::signer::Signer::new(proved).unwrap();
+    let mut signer = pczt::roles::signer::Signer::new(proved, st.network().network_type()).unwrap();
     <zcash_client_backend::data_api::testing::orchard::OrchardPoolTester as zcash_client_backend::data_api::testing::pool::ShieldedPoolTester>::apply_signatures_to_pczt(&mut signer, &usk).unwrap();
     let extracted = st
         .extract_and_store_transaction_from_pczt(signer.finish())

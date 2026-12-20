@@ -81,6 +81,10 @@ final class RebindingLightWalletService: LightWalletService {
         try currentService.fetchUTXOs(for: tAddresses, height: height, mode: mode)
     }
 
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        try currentService.getAddressUtxos(request, mode: mode)
+    }
+
     func blockStream(startHeight: BlockHeight, endHeight: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<ZcashCompactBlock, Error> {
         try currentService.blockStream(startHeight: startHeight, endHeight: endHeight, mode: mode)
     }
@@ -99,6 +103,15 @@ final class RebindingLightWalletService: LightWalletService {
 
     func getTaddressTransactions(_ request: TransparentAddressBlockFilter, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error> {
         try currentService.getTaddressTransactions(request, mode: mode)
+    }
+
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        try currentService.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
     }
 
     func getMempoolStream() throws -> AsyncThrowingStream<RawTransaction, Error> {

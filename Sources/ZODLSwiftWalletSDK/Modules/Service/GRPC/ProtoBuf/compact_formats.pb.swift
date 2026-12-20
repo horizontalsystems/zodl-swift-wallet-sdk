@@ -103,6 +103,7 @@ struct CompactBlock: Sendable {
 /// is relevant to it (either pays to it or spends from it) via shielded elements. Additionally,
 /// it can optionally include the minimum necessary data to detect payments to transparent addresses
 /// related to your wallet.
+/// It can also include post-quantum (PQ) transparent inputs and outputs.
 struct CompactTx: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -118,10 +119,19 @@ struct CompactTx: Sendable {
   /// exclusively a textual representation of a txid.
   var txid: Data = Data()
 
-  /// The transaction fee: present if server can provide. In the case of a
-  /// stateless server and a transaction with transparent inputs, this will be
-  /// unset because the calculation requires reference to prior transactions.
-  /// If there are no transparent inputs, the fee will be calculable as:
+  /// The transaction fee, if the server can provide it.
+  ///
+  /// For a non-coinbase v7 transaction, the fee is the negated ZIP 248 fee
+  /// bundle delta (bundle type 5). If the fee-bundle entry is absent, the
+  /// fee is zero. If the fee exceeds uint32's maximum, leave this field at
+  /// zero (unreported); do not truncate or wrap it. A coinbase transaction
+  /// pays no fee, so its fee is zero even if its fee-bundle delta records
+  /// fees collected by the block. Zero also represents an unreported fee;
+  /// clients requiring an exact fee can decode the full transaction.
+  ///
+  /// For earlier versions, a stateless server leaves this unset when the
+  /// transaction has transparent inputs. If there are no transparent inputs,
+  /// the fee is:
   ///    valueBalanceSapling + valueBalanceOrchard + valueBalanceIronwood
   ///    + sum(vPubNew) - sum(vPubOld) - sum(tOut)
   var fee: UInt32 = 0
@@ -142,8 +152,23 @@ struct CompactTx: Sendable {
   /// first transaction in any block.
   var vin: [CompactTxIn] = []
 
-  /// A sequence of transparent outputs being created by the transaction.
+  /// Legacy transparent outputs (outpoint indices 0 to n - 1).
+  /// PQ outputs appear in `pqVout`.
   var vout: [TxOut] = []
+
+  /// PQ transparent inputs of a v7 transaction, in list order.
+  /// Included when the request selects `PoolType.PQ_TRANSPARENT` and
+  /// `LightdInfo.pqCompactSupport` is true, or in `GetBlock` when that flag
+  /// is true. Clients MUST check the flag before treating an empty list as
+  /// evidence that the transaction has no PQ inputs.
+  var pqVin: [CompactTxIn] = []
+
+  /// PQ transparent outputs of a v7 transaction, in list order.
+  /// Included when the request selects `PoolType.PQ_TRANSPARENT` and
+  /// `LightdInfo.pqCompactSupport` is true, or in `GetBlock` when that flag
+  /// is true. Clients MUST check the flag before treating an empty list as
+  /// evidence that the transaction has no PQ outputs.
+  var pqVout: [CompactPqTxOut] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -161,8 +186,8 @@ struct CompactTxIn: Sendable {
   /// hex-encoded.
   var prevoutTxid: Data = Data()
 
-  /// The index of the output being spent in the `vout` array of the
-  /// transaction referred to by `prevoutTxid`.
+  /// Output index in `prevoutTxid`: `vout` index for `vin`, or
+  /// `CompactPqTxOut.index` for `pqVin`.
   var prevoutIndex: UInt32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -184,6 +209,34 @@ struct TxOut: Sendable {
 
   /// The script pubkey that must be satisfied in order to spend this output.
   var scriptPubKey: Data = Data()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// A v7 post-quantum (PQ) transparent output (ZIP 273).
+struct CompactPqTxOut: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Output value in zatoshis.
+  var value: UInt64 = 0
+
+  /// Output format byte (0 for ZIP 273 format 0).
+  var format: UInt32 = 0
+
+  /// Signature scheme byte within `format` (1 for Bonsai).
+  var scheme: UInt32 = 0
+
+  /// Script body commitment bytes (32 bytes for format 0).
+  var commitment: Data = Data()
+
+  /// Shared outpoint index n + j: n is the count of legacy outputs in the
+  /// full creating transaction, even when `CompactTx.vout` is filtered out;
+  /// j is this output's zero-based position in `CompactTx.pqVout`.
+  var index: UInt32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -363,7 +416,7 @@ extension CompactBlock: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementat
 
 extension CompactTx: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CompactTx"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}index\0\u{1}txid\0\u{1}fee\0\u{1}spends\0\u{1}outputs\0\u{1}actions\0\u{1}vin\0\u{1}vout\0\u{1}ironwoodActions\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}index\0\u{1}txid\0\u{1}fee\0\u{1}spends\0\u{1}outputs\0\u{1}actions\0\u{1}vin\0\u{1}vout\0\u{1}ironwoodActions\0\u{1}pqVin\0\u{1}pqVout\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -380,6 +433,8 @@ extension CompactTx: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementation
       case 7: try { try decoder.decodeRepeatedMessageField(value: &self.vin) }()
       case 8: try { try decoder.decodeRepeatedMessageField(value: &self.vout) }()
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.ironwoodActions) }()
+      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.pqVin) }()
+      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.pqVout) }()
       default: break
       }
     }
@@ -413,6 +468,12 @@ extension CompactTx: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementation
     if !self.ironwoodActions.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.ironwoodActions, fieldNumber: 9)
     }
+    if !self.pqVin.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.pqVin, fieldNumber: 10)
+    }
+    if !self.pqVout.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.pqVout, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -426,6 +487,8 @@ extension CompactTx: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementation
     if lhs.ironwoodActions != rhs.ironwoodActions {return false}
     if lhs.vin != rhs.vin {return false}
     if lhs.vout != rhs.vout {return false}
+    if lhs.pqVin != rhs.pqVin {return false}
+    if lhs.pqVout != rhs.pqVout {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -496,6 +559,56 @@ extension TxOut: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase
   static func ==(lhs: TxOut, rhs: TxOut) -> Bool {
     if lhs.value != rhs.value {return false}
     if lhs.scriptPubKey != rhs.scriptPubKey {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension CompactPqTxOut: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CompactPqTxOut"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}value\0\u{1}format\0\u{1}scheme\0\u{1}commitment\0\u{1}index\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.value) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.format) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.scheme) }()
+      case 4: try { try decoder.decodeSingularBytesField(value: &self.commitment) }()
+      case 5: try { try decoder.decodeSingularUInt32Field(value: &self.index) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.value != 0 {
+      try visitor.visitSingularUInt64Field(value: self.value, fieldNumber: 1)
+    }
+    if self.format != 0 {
+      try visitor.visitSingularUInt32Field(value: self.format, fieldNumber: 2)
+    }
+    if self.scheme != 0 {
+      try visitor.visitSingularUInt32Field(value: self.scheme, fieldNumber: 3)
+    }
+    if !self.commitment.isEmpty {
+      try visitor.visitSingularBytesField(value: self.commitment, fieldNumber: 4)
+    }
+    if self.index != 0 {
+      try visitor.visitSingularUInt32Field(value: self.index, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: CompactPqTxOut, rhs: CompactPqTxOut) -> Bool {
+    if lhs.value != rhs.value {return false}
+    if lhs.format != rhs.format {return false}
+    if lhs.scheme != rhs.scheme {return false}
+    if lhs.commitment != rhs.commitment {return false}
+    if lhs.index != rhs.index {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

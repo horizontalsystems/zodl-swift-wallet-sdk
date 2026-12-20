@@ -115,12 +115,13 @@ use zcash_client_backend::wallet::{LockOwner, OutputRef};
 use zcash_client_sqlite::AccountUuid;
 use zcash_client_sqlite::error::SqliteClientError;
 use zcash_client_sqlite::pool_migration::orchard_ironwood::Error as PoolMigrationStoreError;
+use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::{BlockHeight, Network, NetworkUpgrade, Parameters};
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::{PoolType, ShieldedPool, TxId};
 
 use zcash_pool_migration::engine::{
-    self, MigrationBackend, MigrationPlan, MigrationState, MigrationTransaction,
+    self, BuiltTransaction, MigrationBackend, MigrationPlan, MigrationState, MigrationTransaction,
     MigrationTransferId, MigrationTxKind, MigrationTxState, PoolMigrationRead, PoolMigrationWrite,
 };
 use zcash_pool_migration::preparation::default_portfolio;
@@ -220,9 +221,8 @@ fn wakeup_infeasible(id: MigrationTransferId) -> anyhow::Error {
 }
 
 /// The stable prefix the Swift layer maps to a typed "scheduled migration is paused until the
-/// network upgrade" error carrying the activation height of the network upgrade. As with the
-/// wake-up prefix, the height follows the colon DIRECTLY (no space, no prose) so the Swift side can
-/// parse it back out:
+/// network upgrade" error carrying the activation height of the network upgrade. As with the wake-up prefix, the
+/// height follows the colon DIRECTLY (no space, no prose) so the Swift side can parse it back out:
 /// `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>`.
 const PAUSED_UNTIL_UPGRADE_PREFIX: &str = "MIGRATION_PAUSED_UNTIL_UPGRADE";
 
@@ -558,13 +558,40 @@ fn transaction_by_id(
         .ok_or_else(|| anyhow!("no migration transaction with id {}", u32::from(id)))
 }
 
+/// The transaction whose stored txid is `txid`, or the error a caller that was handed a txid the
+/// run does not carry gives. A row the engine has committed but not built yet
+/// ([`MigrationTxState::Planned`]) has no txid, so no txid finds it.
+fn transaction_by_txid(
+    state: &MigrationState,
+    txid: TxId,
+) -> anyhow::Result<&MigrationTransaction> {
+    state
+        .transactions()
+        .iter()
+        .find(|t| t.txid() == Some(txid))
+        .ok_or_else(|| anyhow!("no migration transaction with txid {txid}"))
+}
+
+/// The built artifact of `row`, its PCZT and txid, or the refusal a path that would submit or
+/// serve the row gives when the engine has committed it but not built it yet
+/// ([`MigrationTxState::Planned`]). Such a row has nothing to submit, so the refusal is the class
+/// for a stored artifact that cannot be turned into servable bytes ([`PROVING_UNAVAILABLE_PREFIX`]).
+fn built_artifact(row: &MigrationTransaction) -> anyhow::Result<&BuiltTransaction> {
+    row.built().ok_or_else(|| {
+        proving_unavailable(format!(
+            "migration transaction {} is not built yet",
+            u32::from(row.id())
+        ))
+    })
+}
+
 /// Refuses a migration transaction that cannot be valid in the next block, so that it is never
 /// handed to the network.
 ///
 /// A block accepts only transactions built for its own consensus branch and that have not expired,
 /// and the migration builds a whole run ahead of time and sends it over many blocks, so a
-/// transaction taken for submission may have been overtaken by the chain: by a network upgrade's
-/// activation that changes the branch, or by its own expiry height. This is the check every submission of a
+/// transaction taken for submission may have been overtaken by the chain: by the activation of a network upgrade
+/// that changes the branch, or by its own expiry height. This is the check every submission of a
 /// migration transaction passes. It runs BEFORE the store's broadcast seam
 /// ([`serve_for_broadcast`]), which records the transaction in the wallet, so a refused transaction
 /// is not recorded either.
@@ -579,6 +606,9 @@ fn transaction_by_id(
 /// A refusal of an active Proved row first persists testimony at the higher observed tip, so
 /// advance withholds that broadcast until scanning can adjudicate it. Only a successful write
 /// returns `MIGRATION_SUBMISSION_REFUSED:<code>` ([`SUBMISSION_REFUSED_PREFIX`]).
+///
+/// A row that is not built yet has no PCZT to judge, and is refused before anything else is read
+/// ([`built_artifact`]).
 fn refuse_unsubmittable(
     ctx: &mut CallCtx,
     state: &MigrationState,
@@ -587,9 +617,10 @@ fn refuse_unsubmittable(
     _bypass: bool,
 ) -> anyhow::Result<()> {
     let row = transaction_by_id(state, id)?;
+    let pczt = built_artifact(row)?.pczt();
     let observed_tip = ctx.tip()?.max(server_height);
     let target = submission_target(observed_tip, server_height)?;
-    let Some(branch) = pczt_consensus_branch_id(row.pczt()) else {
+    let Some(branch) = pczt_consensus_branch_id(pczt) else {
         return Err(proving_unavailable(format!(
             "the PCZT of migration transaction {} does not parse, so the consensus branch it is \
              built for cannot be read",
@@ -1201,6 +1232,24 @@ fn encode_schedule_from_state<P: Parameters>(
     })))
 }
 
+/// The error of [`usk_orchard`] for a spending key that holds no Orchard spending key.
+#[derive(Debug)]
+struct NoOrchardSpendingKey;
+
+impl std::fmt::Display for NoOrchardSpendingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the unified spending key has no Orchard spending key")
+    }
+}
+
+impl std::error::Error for NoOrchardSpendingKey {}
+
+/// The Orchard spending key of a key from [`crate::decode_usk`], which refuses a key without one,
+/// so the error is a guard rather than a path a caller can reach.
+fn usk_orchard(usk: &UnifiedSpendingKey) -> Result<&SpendingKey, NoOrchardSpendingKey> {
+    usk.orchard().ok_or(NoOrchardSpendingKey)
+}
+
 /// Returns the already-committed migration state if a non-terminal one exists (resume — never
 /// rebuild over pre-signed, possibly broadcast transactions), otherwise commits the cached plan
 /// that `plan_handle` identifies — erroring with the `MIGRATION_PLAN_STALE:` prefix when no plan
@@ -1233,12 +1282,13 @@ fn commit_or_resume(
             if !state.is_terminal() {
                 // Re-serve path: the row's own kind carries its action weight (the same weight
                 // the plan's now-consumed signing-rounds preview used), never re-derived from the
-                // PCZT bytes.
+                // PCZT bytes. An `AwaitingSignature` row is always built, so it has its PCZT; a
+                // planned row has none and is never in that state, so it is not re-served.
                 let unsigned = state
                     .transactions()
                     .iter()
                     .filter(|t| matches!(t.state(), MigrationTxState::AwaitingSignature))
-                    .map(|t| (t.id(), t.pczt().clone(), action_weight(t.kind())))
+                    .filter_map(|t| Some((t.id(), t.pczt()?.to_vec(), action_weight(t.kind()))))
                     .collect();
                 return Ok((state, unsigned));
             }
@@ -1339,13 +1389,16 @@ fn map_rebuild_err(e: engine::RebuildError<AdapterError>) -> anyhow::Error {
 ///
 /// This is the serve alone. A transaction that is about to be submitted is served through
 /// [`serve_for_submission`], which checks it can be valid in the next block first.
+///
+/// A row that is not built yet has no txid to serve under, and is refused before the seam is
+/// asked ([`built_artifact`]).
 fn serve_for_broadcast(
     rng: impl CryptoRng,
     ctx: &mut CallCtx,
     state: &MigrationState,
     id: MigrationTransferId,
 ) -> anyhow::Result<(Vec<u8>, [u8; 32])> {
-    let txid = <[u8; 32]>::from(transaction_by_id(state, id)?.txid());
+    let txid = <[u8; 32]>::from(built_artifact(transaction_by_id(state, id)?)?.txid());
     let mut store = account_store(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
     let tx = store
         .take_transaction_for_broadcast(rng, state, id)
@@ -1408,14 +1461,17 @@ fn prove_one(
         MigrationTxState::Proved => Ok(true),
         MigrationTxState::Signed => {
             // The preparation anchor is resolved LAZILY, only for the kind that proves against it:
-            // a transfer proves against its persisted boundary and must not fail just because the
-            // wallet's anchor height is not resolvable yet (a wallet with a chain tip but no
-            // scanned blocks — e.g. a restored wallet whose proving sweep runs before its first
-            // scan — has none, and `preparation_anchor_height` hard-errors there, without the
-            // proving-unavailable prefix).
+            // a transfer proves against its persisted boundary and must not wait just because the
+            // wallet's anchor height is not resolvable yet. A preparation with no anchor yet (a
+            // wallet before its first scan, or one whose scan trails the chain tip) is not
+            // provable yet, which is the same transient lane as a transfer whose anchor is not
+            // scanned: leave the row `Signed` and let a later sweep retry it.
             let preparation_anchor = match tx.kind() {
                 MigrationTxKind::Preparation { .. } => {
-                    Some(migration_finalize::preparation_anchor_height(&ctx.wallet)?)
+                    match migration_finalize::preparation_anchor_height(&ctx.wallet)? {
+                        Some(anchor) => Some(anchor),
+                        None => return Ok(false),
+                    }
                 }
                 MigrationTxKind::Transfer { .. } => None,
             };
@@ -1558,9 +1614,11 @@ fn prove_named_rows(
             // Preparations only — see [`ProveOutcome`]. The txid is the row's STORED one, the
             // identity [`serve_for_broadcast`] serves under and the engine keys `mark_broadcast`
             // on, so what the platform retrieves by is exactly what it submits and records under.
+            // A row that has just proved is built, so it has one.
             if let Some(txid) = row
                 .filter(|t| matches!(t.kind(), MigrationTxKind::Preparation { .. }))
-                .map(|t| <[u8; 32]>::from(t.txid()))
+                .and_then(MigrationTransaction::txid)
+                .map(<[u8; 32]>::from)
             {
                 outcome.preparation_txids.push(txid);
             }
@@ -1782,8 +1840,10 @@ impl ImmediateRunLookup {
 /// `(completed, total, next_transfer_ready_at_height)`: `completed` is the count of Transfer rows
 /// `Mined`, `total` the count of Transfer rows, and the next-ready height the minimum
 /// `scheduled_height` over transfers still AWAITING BROADCAST. Preparations count toward none of
-/// the three. Pure over the state so it unit-tests without a wallet database; the caller
-/// guarantees `!state.is_terminal()` (a terminal run reports NO progress — see
+/// the three. A transfer that is not built yet ([`MigrationTxState::Planned`]) is committed and
+/// scheduled, so it counts as scheduled: it is in `total`, and it awaits broadcast like a built
+/// one. Pure over the state so it unit-tests without a wallet database; the caller guarantees
+/// `!state.is_terminal()` (a terminal run reports NO progress — see
 /// [`zcashlc_migration_progress`]).
 fn active_run_progress(state: &MigrationState) -> (u32, u32, Option<BlockHeight>) {
     let transfers: Vec<&MigrationTransaction> = state
@@ -1795,16 +1855,18 @@ fn active_run_progress(state: &MigrationState) -> (u32, u32, Option<BlockHeight>
         .iter()
         .filter(|t| matches!(t.state(), MigrationTxState::Mined { .. }))
         .count() as u32;
-    // F6: min over transfers still AWAITING BROADCAST only (`AwaitingSignature`/`Signed`/
-    // `Proved`) — NOT merely "not yet mined". A `Broadcast` transfer is already in the mempool;
-    // there is nothing left for the platform to prepare for it, so its height must not surface
-    // here even when it is numerically the smallest (see `next_transfer_ready_at_height`'s doc).
+    // F6: min over transfers still AWAITING BROADCAST only (`Planned`/`AwaitingSignature`/
+    // `Signed`/`Proved`) — NOT merely "not yet mined". A `Broadcast` transfer is already in the
+    // mempool; there is nothing left for the platform to prepare for it, so its height must not
+    // surface here even when it is numerically the smallest (see `next_transfer_ready_at_height`'s
+    // doc).
     let next_ready = transfers
         .iter()
         .filter(|t| {
             matches!(
                 t.state(),
-                MigrationTxState::AwaitingSignature
+                MigrationTxState::Planned
+                    | MigrationTxState::AwaitingSignature
                     | MigrationTxState::Signed
                     | MigrationTxState::Proved
             )
@@ -1999,7 +2061,8 @@ pub struct FfiMigrationAdvanceStep {
     /// The kind of that upcoming work (see the `ZCASHLC_STEP_KIND_*` constants); meaningful only
     /// when `next_height >= 0`.
     pub next_kind: u32,
-    /// The activation height of the network upgrade the gate is waiting on, for
+    /// The activation height of the network upgrade the gate is waiting on (paused) or that
+    /// stranded the run (interrupted), for
     /// [`ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE`] and
     /// [`ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`]; `-1` for every other step.
     pub network_upgrade_height: i64,
@@ -2040,8 +2103,8 @@ impl FfiMigrationAdvanceStep {
 
     /// A step the network-upgrade gate answers in place of the engine's own: `step` is
     /// [`ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE`] or
-    /// [`ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`], and `activation` the activation
-    /// height the gate is waiting on. It names no transaction and carries no outlook: the engine's own
+    /// [`ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`], and `activation` the activation height of
+    /// the network upgrade the gate is waiting on or that stranded the run. It names no transaction and carries no outlook: the engine's own
     /// outlook describes work the platform is not to do.
     fn network_upgrade(step: u32, activation: BlockHeight) -> *mut Self {
         Box::into_raw(Box::new(FfiMigrationAdvanceStep {
@@ -2306,14 +2369,14 @@ pub struct FfiMigrationSchedule {
     pub preparations_len: usize,
 }
 
-/// What [`zcashlc_migration_restart_step`] came to: a fresh plan to re-confirm, or the activation
-/// height a new scheduled plan has to wait for.
+/// What [`zcashlc_migration_restart_step`] came to: a fresh plan to re-confirm, or the
+/// activation height of the upcoming network upgrade a new scheduled plan has to wait for.
 #[repr(C)]
 pub struct FfiMigrationRestartOutcome {
     /// The fresh plan to re-confirm, owned by this outcome and freed with it; null when the
     /// restart cancelled the run without planning.
     pub schedule: *mut FfiMigrationSchedule,
-    /// `-1` when `schedule` is set; otherwise the activation height a new scheduled plan waits
+    /// `-1` when `schedule` is set; otherwise the activation height of the upcoming network upgrade a new scheduled plan waits
     /// for.
     pub replan_after_height: i64,
 }
@@ -2323,10 +2386,10 @@ pub struct FfiMigrationRestartOutcome {
 /// network-upgrade gate ([`GatePhase`]) from the platform's side.
 ///
 /// Phase 0: both the scheduled and the immediate lane may start. The network has no gated network
-/// upgrade, the wallet's next block is at or past the last one already, or the host's bypass is on.
+/// upgrade, the wallet's next block is at or past the last one, or the host's bypass is on.
 pub const ZCASHLC_MIGRATION_AVAILABLE: u32 = 0;
-/// The scheduled lane is paused until the upcoming upgrade has activated and the immediate lane is
-/// open: the wallet's next height is before the activation.
+/// The scheduled lane is paused until the upcoming network upgrade has activated and the immediate lane is open:
+/// the wallet's next height is before the activation.
 pub const ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE: u32 = 1;
 
 /// What the migration may start at the wallet's next height (returned by
@@ -2347,9 +2410,8 @@ pub struct FfiMigrationAvailability {
 }
 
 impl FfiMigrationAvailability {
-    /// The availability for the gate's `phase`, reporting the gated `activation` height.
-    /// Exhaustive over the phases (no wildcard arm): a new phase must be assigned an explicit
-    /// number and an answer for the immediate lane here, not fall into the last arm.
+    /// The availability for the gate's `phase`, reporting the gated `activation` height. Exhaustive over the phases (no wildcard arm): a new phase must be assigned an
+    /// explicit number and an answer for the immediate lane here, not fall into the last arm.
     fn new(phase: GatePhase, activation: Option<BlockHeight>) -> Self {
         let (phase, immediate_available) = match phase {
             GatePhase::Open => (ZCASHLC_MIGRATION_AVAILABLE, true),
@@ -2875,7 +2937,7 @@ fn remaining_orchard(ctx: &mut CallCtx) -> anyhow::Result<Zatoshis> {
     let backend = account_migration(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
     use zcash_pool_migration::engine::MigrationBackend;
     let values = backend
-        .spendable_orchard_note_values()
+        .spendable_source_note_values()
         .map_err(|e| anyhow!("reading the account's spendable Orchard notes failed: {e}"))?;
     values
         .into_iter()
@@ -2907,8 +2969,8 @@ pub(crate) fn advance_config<P: Parameters>(params: &P, tip: BlockHeight) -> Adv
     )
 }
 
-/// The activation height of the network upgrade the gate pauses the engine's `step` until in
-/// `phase`, or `None` when the gate lets the step through.
+/// The activation height of the network upgrade the gate pauses the engine's `step` until in `phase`,
+/// or `None` when the gate lets the step through.
 ///
 /// Before activation ([`GatePhase::PausedUntil`]), new scheduled work is held back: a rebuild
 /// signs a replacement and a re-plan starts a new run. Valid committed transactions may still be
@@ -2983,8 +3045,8 @@ fn drive_advance(
 /// gate is judged at the wallet's own next height, `tip + 1`, and never at `estimated_tip`, which
 /// only brings scheduled work forward. On a network with no gated network upgrade it never applies.
 ///
-/// - A run the upgrade has stranded — once the next block is at or past a gated activation, an
-///   unmined transaction of it is built for another consensus branch — answers
+/// - A run the upgrade has stranded — once the next block is at or past a gated activation, an unmined transaction of
+///   it is built for another consensus branch — answers
 ///   [`ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`]. When every such transaction was
 ///   already sent, it may have been mined before the activation at a block the wallet's scan has
 ///   not reached; the answer is then [`ZCASHLC_ADVANCE_STEP_REEVALUATE`], to sync and ask again,
@@ -3067,10 +3129,7 @@ pub unsafe extern "C" fn zcashlc_migration_advance_step(
         // longer complete.
         match upgrade_verdict(
             &ctx.network,
-            state
-                .transactions()
-                .iter()
-                .map(|row| (row.state(), row.pczt().as_slice())),
+            upgrade_verdict_rows(&state),
             next_height,
             ctx.fully_scanned_height()?,
         ) {
@@ -3370,16 +3429,17 @@ pub unsafe extern "C" fn zcashlc_migration_block_rate_samples(
 
 /// What the migration may start at the wallet's next height, for the platform to decide which
 /// options to offer before anything is planned: the phase of the network-upgrade gate
-/// ([`crate::migration_gate`]) as [`FfiMigrationAvailability::phase`], the gated activation
-/// height, and whether the immediate lane is open.
+/// ([`crate::migration_gate`]) as [`FfiMigrationAvailability::phase`], the gated activation height
+/// ([`FfiMigrationAvailability::activation_height`]), and whether the immediate lane is open.
 ///
 /// The read is judged at the wallet's own next height, `tip + 1`, exactly as the calls the gate
 /// refuses are, and never at a server's height or a wall-clock estimate. It opens the wallet
 /// read-only, the way the read entry points do, and takes no account: the gate depends on the chain
 /// alone. A wallet with no chain tip, on a network that has a gated activation height, fails with
 /// the usual "sync first" error and returns NULL: the gate cannot be judged. The answer needs no
-/// tip when `upgrade_gate_bypass` is set or the network has no gated network upgrade, and then the
-/// phase is [`ZCASHLC_MIGRATION_AVAILABLE`] at every height.
+/// tip when `upgrade_gate_bypass` is set or the network has no gated upgrade, and then the phase is
+/// [`ZCASHLC_MIGRATION_AVAILABLE`] at every height. The reported height is the upcoming gated
+/// activation, else the last one; with no tip read it is the first gated activation.
 ///
 /// `upgrade_gate_bypass` is for internal builds: it opens the gate at every height, as it does for
 /// the calls the gate refuses.
@@ -3416,6 +3476,16 @@ pub unsafe extern "C" fn zcashlc_migration_availability(
     unwrap_exc_or_null(res)
 }
 
+/// The rows the network-upgrade gate judges ([`upgrade_verdict`]): each built row's lifecycle
+/// state and PCZT. A row that is not built yet ([`MigrationTxState::Planned`]) has no PCZT, so it
+/// commits to no branch the upgrade could strand, and it is left out.
+fn upgrade_verdict_rows(state: &MigrationState) -> impl Iterator<Item = (MigrationTxState, &[u8])> {
+    state
+        .transactions()
+        .iter()
+        .filter_map(|row| Some((row.state(), row.pczt()?)))
+}
+
 /// An empty transaction-statuses container: the "no stored run" / "stored run with no
 /// transactions" answer (mirrors [`encode_empty_schedule`]'s convention for the schedule DTO).
 fn encode_empty_transaction_statuses() -> *mut FfiMigrationTransactionStatuses {
@@ -3441,10 +3511,23 @@ fn unsatisfiable_kind_to_legacy_reason(kind: UnsatisfiableKind) -> i32 {
 /// [`MigrationTransaction`] rows, built ONCE per call (U2; `TransactionStatus` itself carries no
 /// boundary — only the stored row does) — see [`zcashlc_migration_transaction_statuses`] for the
 /// field-by-field contract.
+///
+/// `None` for a row that is not built yet ([`MigrationTxState::Planned`]): the DTO's lifecycle
+/// discriminant has no value for it, and reporting it under another state's would misdescribe it,
+/// so the caller leaves it out of the list.
 fn encode_transaction_status(
     ts: &TransactionStatus,
     stored_rows: &std::collections::HashMap<MigrationTransferId, &MigrationTransaction>,
-) -> FfiMigrationTransactionStatus {
+) -> Option<FfiMigrationTransactionStatus> {
+    // Decided first, before anything is allocated for the row.
+    let lifecycle = match ts.state() {
+        MigrationTxState::Planned => return None,
+        MigrationTxState::AwaitingSignature => 0,
+        MigrationTxState::Signed => 1,
+        MigrationTxState::Proved => 2,
+        MigrationTxState::Broadcast { .. } => 3,
+        MigrationTxState::Mined { .. } => 4,
+    };
     let (is_transfer, prep_layer, prep_index, crossing) = match ts.kind() {
         MigrationTxKind::Preparation { layer, index } => (false, layer as i64, index as i64, -1i64),
         MigrationTxKind::Transfer { crossing } => (true, -1i64, -1i64, crossing as i64),
@@ -3453,17 +3536,7 @@ fn encode_transaction_status(
         ts.blocked_on(),
         Some(Blocker::Unsatisfiable | Blocker::AwaitingReevaluation)
     );
-    let state = if needs_attention {
-        5
-    } else {
-        match ts.state() {
-            MigrationTxState::AwaitingSignature => 0,
-            MigrationTxState::Signed => 1,
-            MigrationTxState::Proved => 2,
-            MigrationTxState::Broadcast { .. } => 3,
-            MigrationTxState::Mined { .. } => 4,
-        }
-    };
+    let state = if needs_attention { 5 } else { lifecycle };
     // The Invalid state's payload, marshaled like the other per-state payloads (`mined_height`
     // for Mined, `txid` for Broadcast).
     let invalid_reason = ts
@@ -3499,7 +3572,7 @@ fn encode_transaction_status(
     let (depends_on, depends_on_len) = ptr_from_vec(depends_on);
     let anchor_boundary =
         height_opt_to_i64(stored_rows.get(&ts.id()).and_then(|t| t.anchor_boundary()));
-    FfiMigrationTransactionStatus {
+    Some(FfiMigrationTransactionStatus {
         id: u32::from(ts.id()),
         is_transfer,
         prep_layer,
@@ -3518,7 +3591,24 @@ fn encode_transaction_status(
         depends_on_len,
         anchor_boundary,
         invalid_reason,
-    }
+    })
+}
+
+/// The marshaled status of every row of `state` at `targets` that is built, in the engine's order
+/// (see [`encode_transaction_status`]). A row that is not built yet is left out.
+fn transaction_status_rows(
+    state: &MigrationState,
+    targets: DuenessTargets,
+) -> Vec<FfiMigrationTransactionStatus> {
+    // The id-keyed row map the per-status encoding joins `anchor_boundary` from — built once
+    // (U2), not re-searched linearly per row.
+    let stored_rows: std::collections::HashMap<MigrationTransferId, &MigrationTransaction> =
+        state.transactions().iter().map(|t| (t.id(), t)).collect();
+    state
+        .transaction_statuses(targets)
+        .iter()
+        .filter_map(|ts| encode_transaction_status(ts, &stored_rows))
+        .collect()
 }
 
 /// The LIVE status of every committed migration transaction, keyed by its stable id — a verbatim
@@ -3569,16 +3659,11 @@ pub unsafe extern "C" fn zcashlc_migration_transaction_statuses(
         if state.transactions().is_empty() {
             return Ok(encode_empty_transaction_statuses());
         }
-        let targets = DuenessTargets::at(ctx.target()?);
-        // The id-keyed row map the per-status encoding joins `anchor_boundary` from — built once
-        // (U2), not re-searched linearly per row.
-        let stored_rows: std::collections::HashMap<MigrationTransferId, &MigrationTransaction> =
-            state.transactions().iter().map(|t| (t.id(), t)).collect();
-        let rows: Vec<FfiMigrationTransactionStatus> = state
-            .transaction_statuses(targets)
-            .iter()
-            .map(|ts| encode_transaction_status(ts, &stored_rows))
-            .collect();
+        let rows = transaction_status_rows(&state, DuenessTargets::at(ctx.target()?));
+        // A run whose rows are all planned lists nothing, and answers as a run with no rows does.
+        if rows.is_empty() {
+            return Ok(encode_empty_transaction_statuses());
+        }
         let (ptr, len) = ptr_from_vec(rows);
         Ok(Box::into_raw(Box::new(FfiMigrationTransactionStatuses {
             ptr,
@@ -3865,7 +3950,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
         let (mut state, _) = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk_orchard(&usk)?),
             false,
             proposal_handle,
         )?;
@@ -4238,7 +4323,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
         commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk_orchard(&usk)?),
             false,
             proposal_handle,
         )?;
@@ -4516,6 +4601,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         let txid: [u8; 32] = unsafe { slice::from_raw_parts(txid_ptr, 32) }
             .try_into()
             .expect("length 32 by construction");
+        let txid = TxId::from_bytes(txid);
         // A plain load, NOT `reconcile_mined`: this is a retrieval against the run as the last
         // advance left it, and a row promoted since is simply no longer `Proved`, which the seam's
         // own refusal handles.
@@ -4527,7 +4613,7 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         }) else {
             return Err(anyhow!(
                 "no migration run is stored, so no preparation with txid {} can be served",
-                TxId::from_bytes(txid)
+                txid
             ));
         };
         // As on the delivery executor: a run that has ended serves nothing, whatever was
@@ -4536,19 +4622,10 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
             return Err(anyhow!(
                 "the stored migration run is already over, so no preparation with txid {} can be \
                  served",
-                TxId::from_bytes(txid)
+                txid
             ));
         }
-        let row = state
-            .transactions()
-            .iter()
-            .find(|t| <[u8; 32]>::from(t.txid()) == txid)
-            .ok_or_else(|| {
-                anyhow!(
-                    "no migration transaction with txid {}",
-                    TxId::from_bytes(txid)
-                )
-            })?;
+        let row = transaction_by_txid(&state, txid)?;
         let id = row.id();
         if !matches!(row.kind(), MigrationTxKind::Preparation { .. }) {
             return Err(anyhow!(
@@ -4569,6 +4646,30 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
         FfiPreparedTransfer::from_parts(id, served_txid, raw)
     });
     unwrap_exc_or_null(res)
+}
+
+/// Checks the txid a platform reports for a successful broadcast of transaction `id`.
+///
+/// The engine records the broadcast under the id it derived when it BUILT the transaction, so the
+/// reported one is no longer an input. It is still checked: the two can only differ if the
+/// platform submitted something other than the artifact the engine handed it, which is worth
+/// naming rather than silently recording a broadcast of a transaction that was never sent. A row
+/// that is not built yet has no transaction, so no reported txid is its own. An id the run does
+/// not carry passes, since nothing is recorded for it.
+fn check_reported_broadcast_txid(
+    state: &MigrationState,
+    id: MigrationTransferId,
+    txid: TxId,
+) -> anyhow::Result<()> {
+    if let Some(stored) = state.transactions().iter().find(|t| t.id() == id)
+        && stored.txid() != Some(txid)
+    {
+        return Err(anyhow!(
+            "the reported broadcast txid does not match transfer {}'s own transaction",
+            u32::from(id)
+        ));
+    }
+    Ok(())
 }
 
 /// Records a broadcast outcome for the identified transaction. `result_tag`: 0 = success (with
@@ -4617,19 +4718,7 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
                     .get_migration()
                     .map_err(|e| anyhow!("migration store read failed: {e}"))?
                     .ok_or_else(|| anyhow!("no migration is stored"))?;
-                // The engine records the broadcast under the id it derived when it BUILT the
-                // transaction, so the reported one is no longer an input. It is still checked:
-                // the two can only differ if the platform submitted something other than the
-                // artifact the engine handed it, which is worth naming rather than silently
-                // recording a broadcast of a transaction that was never sent.
-                if let Some(stored) = state.transactions().iter().find(|t| t.id() == id)
-                    && <[u8; 32]>::from(stored.txid()) != txid
-                {
-                    return Err(anyhow!(
-                        "the reported broadcast txid does not match transfer {}'s own transaction",
-                        u32::from(id)
-                    ));
-                }
+                check_reported_broadcast_txid(&state, id, TxId::from_bytes(txid))?;
                 state.mark_broadcast(id);
                 store
                     .replace_migration(&state)
@@ -4740,8 +4829,8 @@ fn cancel_pending_run(ctx: &mut CallCtx) -> anyhow::Result<()> {
 /// The cancel always happens. What follows depends on the gate ([`crate::migration_gate`]), judged
 /// at the wallet's own next height. Where it is open, the call plans as it always did, and the
 /// returned [`FfiMigrationRestartOutcome`] carries the fresh plan in `schedule` and `-1` in
-/// `replan_after_height`. Where it is closed — before the upcoming network upgrade activates — a
-/// plan made now would be built for the consensus branch the activation ends, so none is made: `schedule` is NULL and
+/// `replan_after_height`. Where it is closed — before the upcoming network upgrade activates — a plan made now would be
+/// built for the consensus branch the activation ends, so none is made: `schedule` is NULL and
 /// `replan_after_height` is the activation height a new scheduled plan waits for. That is a
 /// success, not an error, and records no last error. The plan cache is dropped as well, so a
 /// proposal previewed before the cancel cannot be committed afterwards.
@@ -4881,7 +4970,7 @@ pub unsafe extern "C" fn zcashlc_migration_cancel_run(
 /// builds and opens the gate.
 ///
 /// Like the other gated calls it needs the wallet's chain tip for the gate, so on a network that
-/// has a gated activation height, and without `upgrade_gate_bypass`, a wallet that has none fails
+/// has a gated network upgrade, and without `upgrade_gate_bypass`, a wallet that has none fails
 /// even where there is nothing to refresh.
 ///
 /// # Safety
@@ -4923,7 +5012,7 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
         // on-chain must count as Mined here, or it would look expired and be rebuilt into a
         // double spend of its own mined copy. The no-run and terminal answers come before this
         // call's own tip lookup, so they hold even before the wallet ever saw a chain tip wherever
-        // the gate above reads none: with the bypass on, or on a network with no gated upgrade.
+        // the gate above reads none: with the bypass on, or on a network with no gated network upgrade.
         let Some(mut state) = reconcile_mined(&mut ctx)? else {
             return Ok(encode_empty_schedule());
         };
@@ -4938,10 +5027,11 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
             return encode_schedule_from_state(&ctx.network, &state, tip);
         }
 
+        let sk = usk.as_ref().map(usk_orchard).transpose()?;
         let mut rng = system_rng();
         let mut backend = account_migration(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
         for id in &expired {
-            if let Some(sk) = usk.as_ref().map(|usk| usk.orchard()) {
+            if let Some(sk) = sk {
                 engine::rebuild_expired_transfer(
                     &ctx.network,
                     &backend,
@@ -5430,6 +5520,8 @@ pub unsafe extern "C" fn zcashlc_migration_keystone_decode_sign_batch_part(
 /// transaction before the transfers (MOB-1513 R8 finding 1, whose sentinel-prefixed ids the
 /// former decimal-string id decode rejected — there is no id parse left to fail).
 ///
+/// `network_id` is the wallet's network; a PCZT of another network's coin type is refused.
+///
 /// # Safety
 /// See [`decode_signed_pairs`]. `response` must be valid for reads of `response_len`
 /// bytes. Free the returned pointer with [`zcashlc_free_migration_unsigned_transfer_pczts`].
@@ -5441,12 +5533,14 @@ pub unsafe extern "C" fn zcashlc_migration_keystone_apply_batch_signatures(
     pczt_lens: *const usize,
     response: *const u8,
     response_len: usize,
+    network_id: u32,
 ) -> *mut FfiUnsignedTransferPczts {
     let res = catch_panic(|| {
+        let network = parse_network(network_id)?.network_type();
         let unsigned = unsafe { decode_signed_pairs(ids, ids_len, pczts, pczt_lens)? };
         let (ids, pczts): (Vec<MigrationTransferId>, Vec<Vec<u8>>) = unsigned.into_iter().unzip();
         let response = unsafe { slice_or_empty(response, response_len) };
-        let signed = crate::migration_keystone::apply_batch_signatures(&pczts, response)
+        let signed = crate::migration_keystone::apply_batch_signatures(&pczts, response, network)
             .map_err(|e| anyhow!("Error applying Keystone batch signatures: {e}"))?;
         // No stored `kind` at this position (this call takes no db/account — see the module
         // doc), so `actions` cannot be weighed here; `0` (see `FfiUnsignedTransferPczt::actions`).
@@ -5516,21 +5610,21 @@ mod tests {
         state: MigrationTxState,
         lock_owner: Option<MigrationLockOwner>,
     ) -> MigrationTransaction {
+        // The row's own id. Where the lifecycle state carries a copy, that IS this value: the
+        // engine writes one id per transaction, so a fixture stating two different ones would
+        // describe a row no store can represent.
+        let txid = match state {
+            MigrationTxState::Broadcast { txid } | MigrationTxState::Mined { txid, .. } => txid,
+            _ => TxId::from_bytes([u32::from(id) as u8; 32]),
+        };
         MigrationTransaction::from_parts(
             id,
             kind,
-            pczt,
+            Some(BuiltTransaction::from_parts(pczt, txid)),
             depends_on,
             scheduled_height,
             expiry_height,
             anchor_boundary,
-            // The row's own id. Where the lifecycle state carries a copy, that IS this value: the
-            // engine writes one id per transaction, so a fixture stating two different ones would
-            // describe a row no store can represent.
-            match state {
-                MigrationTxState::Broadcast { txid } | MigrationTxState::Mined { txid, .. } => txid,
-                _ => TxId::from_bytes([u32::from(id) as u8; 32]),
-            },
             state,
             lock_owner,
             None,
@@ -5540,7 +5634,37 @@ mod tests {
                 vec![[0u8; 32]]
             },
             None,
+            None,
         )
+        .unwrap()
+    }
+
+    /// A committed row that is not built yet: [`MigrationTxState::Planned`], with no PCZT and no
+    /// txid. Its spend-nullifier cache is empty, as the store writes such a row, because there is
+    /// no PCZT to read the nullifiers from.
+    fn test_planned_transaction(
+        id: MigrationTransferId,
+        kind: MigrationTxKind,
+        scheduled_height: BlockHeight,
+        expiry_height: BlockHeight,
+        anchor_boundary: Option<BlockHeight>,
+    ) -> MigrationTransaction {
+        MigrationTransaction::from_parts(
+            id,
+            kind,
+            None,
+            Vec::new(),
+            scheduled_height,
+            expiry_height,
+            anchor_boundary,
+            MigrationTxState::Planned,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     fn test_state_from_parts(
@@ -5593,6 +5717,7 @@ mod tests {
                 pczt_lens.as_ptr(),
                 response.as_ptr(),
                 response.len(),
+                crate::NETWORK_ID_TESTNET,
             )
         };
 
@@ -6906,7 +7031,7 @@ mod tests {
         use zcash_client_backend::proto::compact_formats::CompactOrchardAction;
         use zcash_note_encryption::Domain;
 
-        let fvk = FullViewingKey::from(usk.orchard());
+        let fvk = FullViewingKey::from(usk.orchard().expect("a seed-derived key holds Orchard"));
         let recipient = fvk.address_at(0u32, Scope::External);
 
         let mut rng = StdRng::seed_from_u64(0x1806_0002 + seed_offset);
@@ -7113,12 +7238,12 @@ mod tests {
 
         // The adapter's index space as the ENGINE addresses it: one entry per selected note, in
         // selection order, each read through BOTH public accessors — the value from
-        // `spendable_orchard_note_values` and the note itself from `resolve_wallet_note(i)`,
+        // `spendable_source_note_values` and the note itself from `resolve_wallet_note(i)`,
         // asserted to agree. That agreement is the index-space stability the engine's
         // `PrepInput::Wallet { index }` depends on.
         let snapshot = |backend: &AccountMigration<'_>| -> Vec<(u64, [u8; 32])> {
             let values = backend
-                .spendable_orchard_note_values()
+                .spendable_source_note_values()
                 .expect("selection must succeed");
             values
                 .iter()
@@ -7238,7 +7363,7 @@ mod tests {
         let (state, unsigned) = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle,
         )
@@ -7320,7 +7445,7 @@ mod tests {
         let err = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle1,
         )
@@ -7394,7 +7519,11 @@ mod tests {
         let err = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(foreign_usk.orchard()),
+            Some(
+                foreign_usk
+                    .orchard()
+                    .expect("a seed-derived key holds Orchard"),
+            ),
             false,
             handle,
         )
@@ -7772,6 +7901,7 @@ mod tests {
             let pczt = pczt::parse(pczt_bytes)
                 .unwrap_or_else(|e| panic!("{label} must parse as a PCZT: {e:?}"));
             pczt::roles::verifier::Verifier::new(pczt)
+                .expect("the PCZT parsed above passed validation")
                 .with_orchard::<core::convert::Infallible, _>(|bundle| {
                     check_bundle(
                         bundle,
@@ -8190,7 +8320,7 @@ mod tests {
     //
     // [`funded_fixture`] (below, alongside the run-estimate fixtures) is the shared harness for
     // both tests in this section: one account, tagged `key_source`, funded with a single Orchard
-    // note and brought to chain tip 3,600,000. `crate::change_split_policy`'s own unit coverage
+    // note and brought to chain tip [`PAST_NU8_TIP`]. `crate::change_split_policy`'s own unit coverage
     // (constructing `AccountSource` values directly, no FFI) lives in `lib.rs`'s `mod tests`; the
     // two tests here exercise it end to end, over the real `zcashlc_propose_transfer` FFI entry
     // point.
@@ -8991,6 +9121,7 @@ mod tests {
             None,
             None,
         )
+        .expect("an empty transaction balances")
         .freeze()
         .expect("the fixture transaction freezes");
         let mut raw = Vec::new();
@@ -9716,7 +9847,7 @@ mod tests {
         use orchard::note::{Note, NoteVersion, RandomSeed, Rho};
         use orchard::value::NoteValue;
         use rand::Rng;
-        use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
+        use zcash_primitives::transaction::fees::zip317::marginal_fee;
         use zcash_protocol::consensus::MAIN_NETWORK;
 
         let mut rng = StdRng::seed_from_u64(1806);
@@ -9743,7 +9874,10 @@ mod tests {
         // The builder enforces exact balance: the spent note carries the crossing value plus the
         // canonical ZIP 317 fee of the 3-logical-action transfer shape.
         let crossing = 100_000_000u64;
-        let fee = 3 * u64::from(MARGINAL_FEE);
+        let fee = 3 * u64::from(marginal_fee(
+            &MAIN_NETWORK,
+            BlockHeight::from_u32(target_height),
+        ));
         let note = Note::from_parts(
             fvk.address_at(0u32, Scope::External),
             NoteValue::from_raw(crossing + fee),
@@ -9857,7 +9991,7 @@ mod tests {
             },
             "chain-tip update must succeed"
         );
-        // Expiry 4_000_000 is above the 3_600_001 target: still valid, nothing to rebuild.
+        // Expiry 4_000_000 is above the 3_700_001 target: still valid, nothing to rebuild.
         let state = test_state(
             MigrationStatus::InProgress,
             &[],
@@ -9945,7 +10079,7 @@ mod tests {
             },
             "chain-tip update must succeed"
         );
-        // The stored transfer: expired at the tip (3_500_040 < 3_600_001), holding real
+        // The stored transfer: expired at the tip (3_500_040 < 3_700_001), holding real
         // transfer-PCZT bytes so the rebuild reaches the funding-note resolution.
         let pczt_bytes = fixture_transfer_pczt_bytes(3_500_000, 3_500_040);
         let base = test_state(
@@ -10027,7 +10161,7 @@ mod tests {
             .expect("the transfer row remains");
         assert_eq!(
             tx.pczt(),
-            &pczt_bytes,
+            Some(pczt_bytes.as_slice()),
             "the expired artifact must be untouched"
         );
         assert!(
@@ -10040,6 +10174,7 @@ mod tests {
     // ----- prove dispatch (kind routing + transient/hard error mapping) -----
 
     use zcash_pool_migration::engine::MigrationProver;
+    use zcash_pool_migration::pools::crossing::OrchardToIronwood;
     use zcash_pool_migration::wallet::WalletProveError;
     use zcash_protocol::consensus::BranchId;
 
@@ -10062,6 +10197,7 @@ mod tests {
 
     impl MigrationProver for RecordingProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10104,6 +10240,7 @@ mod tests {
 
     impl MigrationProver for FailingProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10153,7 +10290,7 @@ mod tests {
         preparation_anchor: Option<BlockHeight>,
     ) -> anyhow::Result<Option<()>>
     where
-        P: MigrationProver,
+        P: MigrationProver<Crossing = OrchardToIronwood>,
         P::Error: migration_finalize::ProveErrorClass + std::fmt::Display,
     {
         // The proof comes out as a value now (nothing says `Proved` until it is consumed); these
@@ -10196,6 +10333,7 @@ mod tests {
 
     impl MigrationProver for FirstFailsProver {
         type Error = TestProveError;
+        type Crossing = OrchardToIronwood;
 
         fn prove_transfer(
             &mut self,
@@ -10329,7 +10467,7 @@ mod tests {
             .expect("fixture pczt re-serializes");
         assert_eq!(
             tx.pczt(),
-            &expected,
+            Some(expected.as_slice()),
             "the stored artifact must be the proven PCZT the prover returned"
         );
     }
@@ -10545,6 +10683,63 @@ mod tests {
         );
     }
 
+    /// A wallet whose scan trails the chain tip by one block has no anchor height, and that is the
+    /// everyday state rather than an error: the preparation is left `Signed` for a later sweep.
+    #[test]
+    fn prove_one_defers_a_preparation_while_the_wallet_has_no_anchor() {
+        let path = init_fixture_db("zcashlc_prove_one_defers_no_anchor");
+        let account = create_fixture_account(&path);
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        assert!(
+            unsafe {
+                crate::zcashlc_update_chain_tip(
+                    path_bytes.as_ptr(),
+                    path_bytes.len(),
+                    99,
+                    NETWORK_ID_MAINNET,
+                )
+            },
+            "chain-tip update must succeed"
+        );
+        mark_fixture_scanned_through(&path, 98);
+        let mut ctx = unsafe {
+            open(
+                system_rng(),
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account.as_ptr(),
+                NETWORK_ID_MAINNET,
+            )
+        }
+        .expect("the fixture call context opens");
+        assert!(
+            ctx.wallet
+                .get_target_and_anchor_heights(std::num::NonZeroU32::MIN)
+                .expect("the anchor lookup succeeds")
+                .is_none(),
+            "precondition: a scan one block behind the tip has no anchor"
+        );
+
+        let mut state = provable_state(
+            &[MigrationTxState::Signed],
+            &[MigrationTxState::Signed],
+            Some(h(1440)),
+        );
+        let proved = prove_one(
+            system_rng(),
+            &mut system_rng(),
+            &mut ctx,
+            &mut state,
+            MigrationTransferId::new(0),
+        )
+        .expect("a preparation without an anchor is deferred, not an error");
+        assert!(!proved, "the preparation must not report as proved");
+        assert!(
+            matches!(state.transactions()[0].state(), MigrationTxState::Signed),
+            "the preparation must stay Signed"
+        );
+    }
+
     // ----- the delivery lane's Signed -> Proved drive (C1) -----
 
     use crate::migration_finalize::ProveErrorClass;
@@ -10614,7 +10809,7 @@ mod tests {
         id: MigrationTransferId,
     ) -> anyhow::Result<bool>
     where
-        P: MigrationProver,
+        P: MigrationProver<Crossing = OrchardToIronwood>,
         P::Error: ProveErrorClass + std::fmt::Display,
     {
         let tx_state = state
@@ -12696,7 +12891,7 @@ mod tests {
         );
     }
 
-    // ----- advance step: the NU7 network-upgrade gate -----
+    // ----- advance step: the network-upgrade gate -----
     //
     // `zcashlc_migration_advance_step` answers PAUSED_FOR_NETWORK_UPGRADE or
     // INTERRUPTED_BY_NETWORK_UPGRADE in place of the engine's own step where `crate::migration_gate`
@@ -12906,8 +13101,11 @@ mod tests {
 
     /// A funded fixture wallet holding a REAL run, committed at the wallet tip `commit_tip`: the
     /// pattern of [`commit_or_resume_succeeds_with_the_cached_plans_own_handle`], which calls
-    /// `commit_or_resume` directly and so passes through no gate. Every transaction of the run is
-    /// built for the consensus branch of the block after `commit_tip`.
+    /// `commit_or_resume` directly and so passes through no gate. Its preparation is built for the
+    /// consensus branch of the block after `commit_tip`, and each transfer for the branch of the
+    /// block it is scheduled for, which comes later: a run committed shortly before the NU7
+    /// activation can have transfers built for NU7 beside a preparation built for NU6.3. For a run
+    /// built for NU6.3 throughout, see [`nu6_3_run_fixture`].
     fn committed_run_fixture(tag: &str, commit_tip: u32) -> (PathBuf, [u8; 16]) {
         let (path, account, _plan) = committed_run_and_plan_fixture(tag, commit_tip);
         (path, account)
@@ -12944,12 +13142,35 @@ mod tests {
         commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            Some(usk.orchard().expect("a seed-derived key holds Orchard")),
             false,
             handle,
         )
         .expect("the fixture run commits");
         (path, account, plan)
+    }
+
+    /// The wallet tip [`nu6_3_run_fixture`] commits its run at. The run's transfers are scheduled
+    /// within a few thousand blocks of the commit (six of them, each at most 576 blocks after the
+    /// one before), so at this distance from the NU7 activation at 3,543,405 every one of them is
+    /// scheduled, and so built, under NU6.3.
+    const NU6_3_RUN_COMMIT_TIP: u32 = 3_530_000;
+
+    /// [`committed_run_fixture`] for a run built for NU6.3 throughout, committed at
+    /// [`NU6_3_RUN_COMMIT_TIP`]. The wallet's tip stays there.
+    fn nu6_3_run_fixture(tag: &str) -> (PathBuf, [u8; 16]) {
+        let (path, account) = committed_run_fixture(tag, NU6_3_RUN_COMMIT_TIP);
+        for row in read_fixture_state(&path, &account).transactions() {
+            assert_eq!(
+                crate::migration_gate::pczt_consensus_branch_id(
+                    row.pczt().expect("a committed fixture row is built")
+                ),
+                Some(u32::from(BranchId::Nu6_3)),
+                "row {} of the fixture run must be built for NU6.3",
+                u32::from(row.id())
+            );
+        }
+        (path, account)
     }
 
     /// The step discriminants are an ABI hosts may match on by number: 8 and 9 are new, and 5 is
@@ -13144,12 +13365,12 @@ mod tests {
 
     /// A run built before the activation is built for the old branch, so once the next block is the
     /// activation block no transaction of it that is not mined can be mined any more: the run is
-    /// over. The run here is REAL, committed at 3,543,000 and so built for NU6.3, with every
+    /// over. The run here is REAL, from [`nu6_3_run_fixture`] and so built for NU6.3, with every
     /// transaction of it still unmined. The block before the activation is still under NU6.3 and
     /// can hold them, so the run stands until the wallet's tip is that block.
     #[test]
     fn advance_step_interrupts_an_nu6_3_built_run_at_activation() {
-        let (path, account) = committed_run_fixture("interrupts", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("interrupts");
         let path_bytes = path.to_str().unwrap().as_bytes();
 
         // The next block, 3,543,404, is still under NU6.3.
@@ -13347,16 +13568,22 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    // ----- the scheduled lane's refusals before NU7 -----
+    // ----- the scheduled lane's refusals before a network upgrade -----
     //
     // The entry points that plan, build, sign, store or rebuild a scheduled run refuse with
-    // `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>` while the NU7 gate is closed at the
+    // `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>` while the network-upgrade gate is closed at the
     // WALLET's next height, and `zcashlc_migration_restart_step` reports the upgrade it waits for
-    // instead of planning. Mainnet fixtures: NU7 activates at 3,543,405, so every tip through
-    // 3,543,403 leaves new scheduled work paused; 3,543,404, whose next block is the activation, opens it.
+    // instead of planning. Mainnet fixtures: NU7 activates at 3,543,405 and NU8 at 3,685,000, so
+    // every tip through 3,543,403 leaves new scheduled work paused until NU7, every tip from
+    // 3,543,404 through 3,684,998 leaves it paused until NU8, and 3,684,999, whose next block is
+    // NU8's activation, opens it.
 
-    /// What the mainnet refusal says, exactly: the Swift layer parses the height off the end of it.
+    /// What the mainnet refusal says before NU7, exactly: the Swift layer parses the height off the
+    /// end of it.
     const MAINNET_PAUSED_ERROR: &str = "MIGRATION_PAUSED_UNTIL_UPGRADE:3543405";
+
+    /// What the mainnet refusal says between NU7 and NU8.
+    const MAINNET_PAUSED_UNTIL_NU8_ERROR: &str = "MIGRATION_PAUSED_UNTIL_UPGRADE:3685000";
 
     /// The value [`pre_activation_fixture`] funds the wallet with, and [`committed_run_fixture`]
     /// before it: the figure a cancelled run must hand back to the spendable balance.
@@ -13618,17 +13845,23 @@ mod tests {
 
     /// Before the activation every entry point that plans, builds, signs, stores or rebuilds a
     /// scheduled run is refused, with the activation height in the error: under the pause (the
-    /// next height is 3,543,001) and close to activation (3,543,357) alike.
+    /// next height is 3,543,001) and close to activation (3,543,357) alike. From NU7's activation
+    /// block until NU8's they are refused again, with NU8's height.
     #[test]
     fn gated_entry_points_refuse_before_activation() {
         let (path, account, usk) = pre_activation_fixture("refuse", 3_543_000);
         let path_bytes = path.to_str().unwrap().as_bytes();
-        for tip in [3_543_000, 3_543_356] {
+        for (tip, expected) in [
+            (3_543_000, MAINNET_PAUSED_ERROR),
+            (3_543_356, MAINNET_PAUSED_ERROR),
+            (3_543_404, MAINNET_PAUSED_UNTIL_NU8_ERROR),
+            (3_684_998, MAINNET_PAUSED_UNTIL_NU8_ERROR),
+        ] {
             set_fixture_tip_at(path_bytes, tip);
             for entry in GATED_ENTRIES {
                 let refusal = call_gated_entry(entry, &path, &account, &usk, false)
                     .expect_err(&format!("{entry:?} at tip {tip} must be refused"));
-                assert_eq!(refusal, MAINNET_PAUSED_ERROR, "{entry:?} at tip {tip}");
+                assert_eq!(refusal, expected, "{entry:?} at tip {tip}");
             }
         }
         let _ = std::fs::remove_file(&path);
@@ -13674,8 +13907,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// From the activation block on, the gate is open without the bypass: the last tip before it,
-    /// 3,543,404, makes the next block the activation block.
+    /// From NU8's activation block on, the last gated upgrade mainnet has, the gate is open without
+    /// the bypass: the last tip before it, 3,684,999, makes the next block the activation block.
     #[test]
     fn gated_entry_points_pass_the_gate_at_activation() {
         let (path, account, usk) = pre_activation_fixture("activation", 3_684_999);
@@ -13752,29 +13985,16 @@ mod tests {
         use zcash_protocol::consensus::NetworkType;
         use zcash_protocol::local_consensus::LocalNetwork;
 
-        let one = Some(h(1));
         NetworkParams::Custom {
             base: NetworkType::Main,
-            local: LocalNetwork {
-                overwinter: one,
-                sapling: one,
-                blossom: one,
-                heartwood: one,
-                canopy: one,
-                nu5: one,
-                nu6: one,
-                nu6_1: one,
-                nu6_2: one,
-                nu6_3: one,
-                nu7: None,
-                nu8: None,
-            },
+            local: LocalNetwork::new(&[(NetworkUpgrade::Nu6_3, h(1))])
+                .expect("one step activates every upgrade through NU6.3"),
         }
     }
 
-    /// Without the bypass, and on a network that has an NU7 height, the gate needs the wallet's
+    /// Without the bypass, and on a network that has a gated network upgrade, the gate needs the wallet's
     /// tip, and fails the way every tip read does when there is none. The bypass, and a network
-    /// with no NU7 height, are answered without reading it.
+    /// with no gated network upgrade, are answered without reading it.
     #[test]
     fn the_gate_reads_no_tip_with_the_bypass_or_on_a_network_without_nu7() {
         let path = init_fixture_db("zcashlc_gate_entry_no_tip");
@@ -13807,12 +14027,17 @@ mod tests {
     }
 
     /// A restart before the activation is not an error: it cancels the run, as it always does,
-    /// plans nothing, and reports the activation height a new plan waits for. It is judged at the
-    /// wallet's own tip, throughout the preactivation pause, and the cancelled
-    /// run leaves the funded balance spendable for the plan that follows the upgrade.
+    /// plans nothing, and reports the activation height a new plan waits for: NU7's, and between
+    /// NU7 and NU8 NU8's. It is judged at the wallet's own tip, throughout the preactivation pause,
+    /// and the cancelled run leaves the funded balance spendable for the plan that follows the
+    /// upgrade.
     #[test]
     fn restart_before_activation_cancels_and_reports_the_upgrade() {
-        for tip in [3_543_000, 3_543_356] {
+        for (tip, activation) in [
+            (3_543_000, 3_543_405),
+            (3_543_356, 3_543_405),
+            (3_600_000, 3_685_000),
+        ] {
             let (path, account) = committed_run_fixture(&format!("restart_closed_{tip}"), tip);
 
             let (plan, replan_after_height) = restart_fixture_run(&path, &account, false);
@@ -13821,7 +14046,7 @@ mod tests {
                 plan, None,
                 "tip {tip}: a restart before the upgrade plans nothing"
             );
-            assert_eq!(replan_after_height, 3_543_405, "tip {tip}");
+            assert_eq!(replan_after_height, activation, "tip {tip}");
             assert_eq!(
                 crate::zcashlc_last_error_length(),
                 0,
@@ -13873,9 +14098,10 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// With the bypass, at the activation block, or after it, a restart plans anew, as it did
-    /// before the gate existed: the outcome carries the fresh plan and no height to wait for, the
-    /// plan is cached under its handle, and the old run is cancelled.
+    /// With the bypass, at NU8's activation block, the last gated upgrade mainnet has, or after it,
+    /// a restart plans anew, as it did before the gate existed: the outcome carries the fresh plan
+    /// and no height to wait for, the plan is cached under its handle, and the old run is
+    /// cancelled.
     #[test]
     fn restart_with_the_bypass_or_after_activation_replans() {
         for (tag, tip, bypass) in [
@@ -13910,7 +14136,7 @@ mod tests {
     // ----- the cancel-only entry point -----
     //
     // `zcashlc_migration_cancel_run` ends the account's pending run and nothing more: where a
-    // restart goes on to plan a fresh one, it plans none, and it is never refused by the NU7
+    // restart goes on to plan a fresh one, it plans none, and it is never refused by the
     // network-upgrade gate, which stops what starts a run, not what ends one. Mainnet fixtures.
 
     /// Cancels the fixture wallet's run over the FFI and answers what the call returned. The last
@@ -13998,7 +14224,10 @@ mod tests {
         let pczts: Vec<(MigrationTransferId, Vec<u8>)> = state
             .transactions()
             .iter()
-            .map(|tx| (tx.id(), tx.pczt().clone()))
+            .map(|tx| {
+                let pczt = tx.pczt().expect("a committed fixture row is built");
+                (tx.id(), pczt.to_vec())
+            })
             .collect();
         for (id, pczt) in pczts {
             state.set_transaction_proved(id, pczt, Some(MigrationLockOwner::from_bytes(token)));
@@ -14135,11 +14364,11 @@ mod tests {
     /// The host's flow for a run the upgrade interrupted is to cancel it and crank again. The
     /// cancelled run is terminal, and the terminal check comes before the upgrade's verdict, so the
     /// crank after the cancel answers COMPLETE and not INTERRUPTED once more: a host that cancelled
-    /// has nothing left to be told, and the bypass changes neither answer. The run is REAL,
-    /// committed at 3,543,000 and so built for NU6.3, with every transaction of it unmined.
+    /// has nothing left to be told, and the bypass changes neither answer. The run is REAL, from
+    /// [`nu6_3_run_fixture`] and so built for NU6.3, with every transaction of it unmined.
     #[test]
     fn advance_step_reports_complete_for_a_run_cancelled_after_activation() {
-        let (path, account) = committed_run_fixture("cancelled_after_activation", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("cancelled_after_activation");
         let path_bytes = path.to_str().unwrap().as_bytes();
 
         // The next block is the activation block, which the run was not built for.
@@ -14171,11 +14400,12 @@ mod tests {
 
     // ----- the availability read -----
     //
-    // `zcashlc_migration_availability` reports the NU7 gate's phase at the wallet's next height to
+    // `zcashlc_migration_availability` reports the network-upgrade gate's phase at the wallet's next height to
     // the platform, which decides from it what to offer. It takes no account, opens the wallet
     // read-only, and judges the wallet's own chain tip alone. Mainnet fixtures: NU7 activates at
-    // 3,543,405, so new scheduled work pauses through tip 3,543,403. Tip 3,543,404, whose next
-    // block is the activation, opens the gate. Testnet activates NU7 at 4,465,026.
+    // 3,543,405 and NU8 at 3,685,000, so new scheduled work pauses until NU7 and then until NU8,
+    // through tip 3,684,998. Tip 3,684,999, whose next block is NU8's activation, opens the gate.
+    // Testnet activates NU7 at 4,465,026 and NU8 at 4,726,000.
 
     /// What one availability read hands back, copied out of the DTO before it is freed.
     #[derive(Debug, PartialEq, Eq)]
@@ -14216,9 +14446,9 @@ mod tests {
     }
 
     /// The availability follows the wallet's tip through the gate's phases, on a wallet that has
-    /// no account at all: the immediate lane stays open, while new scheduled work waits for
-    /// the activation block. The activation height is the network's, in every
-    /// phase.
+    /// no account at all: the immediate lane stays open, while new scheduled work waits for NU7's
+    /// activation block and then for NU8's, which mainnet activates at 3,685,000. The activation
+    /// height is the upcoming gated upgrade's, else the last one's.
     #[test]
     fn availability_reports_each_phase_at_the_wallet_tip() {
         let path = init_fixture_db("zcashlc_availability_phases");
@@ -14285,31 +14515,113 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// The gate takes the network's own activation height: testnet is past its NU8 at 4,800,000,
-    /// so everything is open there, and the height reported is testnet's.
+    /// On testnet the migration waits for both NU7 and NU8: the scheduled lane stays paused between them, until
+    /// NU8, and the height reported is the upcoming gated upgrade's (else the last one's). The
+    /// bypass reports the first gated activation.
     #[test]
-    fn availability_is_open_on_testnet_after_activation() {
+    fn availability_on_testnet_pauses_until_nu8_between_nu7_and_nu8() {
         let path = init_fixture_db_on("zcashlc_availability_testnet", NETWORK_ID_TESTNET);
         let path_bytes = path.to_str().unwrap().as_bytes();
-        assert!(
-            unsafe {
-                crate::zcashlc_update_chain_tip(
+        for (tip, bypass, phase, activation_height) in [
+            (
+                4_465_024,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_465_026,
+            ),
+            (
+                4_465_025,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (
+                4_500_000,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (
+                4_725_998,
+                false,
+                ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE,
+                4_726_000,
+            ),
+            (4_725_999, false, ZCASHLC_MIGRATION_AVAILABLE, 4_726_000),
+            (4_800_000, false, ZCASHLC_MIGRATION_AVAILABLE, 4_726_000),
+            (4_500_000, true, ZCASHLC_MIGRATION_AVAILABLE, 4_465_026),
+        ] {
+            assert!(
+                unsafe {
+                    crate::zcashlc_update_chain_tip(
+                        path_bytes.as_ptr(),
+                        path_bytes.len(),
+                        tip,
+                        NETWORK_ID_TESTNET,
+                    )
+                },
+                "chain-tip update must succeed"
+            );
+            assert_eq!(
+                read_availability(path_bytes, NETWORK_ID_TESTNET, bypass),
+                Ok(ReadAvailability {
+                    phase,
+                    activation_height,
+                    immediate_available: true,
+                }),
+                "tip {tip}, bypass {bypass}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// New scheduled work is refused between testnet's NU7 and NU8, at NU8's height, and no longer
+    /// from the block before NU8 is the wallet's next.
+    #[test]
+    fn scheduled_work_is_refused_until_testnet_nu8() {
+        let path = init_fixture_db_on("zcashlc_refused_until_nu8", NETWORK_ID_TESTNET);
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        let account = [7u8; 16];
+        let propose = |tip: i32| -> Option<String> {
+            assert!(
+                unsafe {
+                    crate::zcashlc_update_chain_tip(
+                        path_bytes.as_ptr(),
+                        path_bytes.len(),
+                        tip,
+                        NETWORK_ID_TESTNET,
+                    )
+                },
+                "chain-tip update must succeed"
+            );
+            crate::zcashlc_clear_last_error();
+            let ptr = unsafe {
+                zcashlc_migration_propose_transfers(
                     path_bytes.as_ptr(),
                     path_bytes.len(),
-                    4_800_000,
+                    account.as_ptr(),
                     NETWORK_ID_TESTNET,
+                    false,
                 )
-            },
-            "chain-tip update must succeed"
-        );
+            };
+            if ptr.is_null() {
+                ffi_helpers::error_handling::error_message()
+            } else {
+                unsafe { zcashlc_free_migration_schedule(ptr) };
+                None
+            }
+        };
 
         assert_eq!(
-            read_availability(path_bytes, NETWORK_ID_TESTNET, false),
-            Ok(ReadAvailability {
-                phase: ZCASHLC_MIGRATION_AVAILABLE,
-                activation_height: 4_726_000,
-                immediate_available: true,
-            })
+            propose(4_500_000),
+            Some(format!("{PAUSED_UNTIL_UPGRADE_PREFIX}:4726000"))
+        );
+        let at_nu8 = propose(4_725_999);
+        assert!(
+            !at_nu8
+                .as_deref()
+                .is_some_and(|error| error.starts_with(PAUSED_UNTIL_UPGRADE_PREFIX)),
+            "the gate is open when NU8 is the next block: {at_nu8:?}"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -14376,7 +14688,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A network with no NU7 activation height is never gated, so its availability needs no chain
+    /// A network with no gated network upgrade is never gated, so its availability needs no chain
     /// tip, is open, and reports `-1` where it would name the activation height. No network id the
     /// FFI takes names such a network without registering a custom one process-wide, so this is
     /// asserted on the two pieces the read is made of.
@@ -16043,11 +16355,11 @@ mod tests {
     // block is the one after the HIGHER of the wallet's chain tip and the submission server's
     // height, and a server height that is unknown fails closed.
     //
-    // The fixtures are REAL runs, committed by [`committed_run_fixture`] at 3,543,000 (every row
-    // built for NU6.3) or at 3,600,000 (NU7), so a row's branch and expiry are the engine's own. Their
-    // rows are `Signed`, which the seam itself refuses as not proved: a refusal of any other kind can
-    // only have come from the check before it, and one that is the seam's shows the check let the
-    // row through. Mainnet activates NU7 at 3,543,405.
+    // The fixtures are REAL runs, from [`nu6_3_run_fixture`] (every row built for NU6.3) or
+    // committed by [`committed_run_fixture`] at 3,600,000 (NU7), so a row's branch and expiry are
+    // the engine's own. Their rows are `Signed`, which the seam itself refuses as not proved: a
+    // refusal of any other kind can only have come from the check before it, and one that is the
+    // seam's shows the check let the row through. Mainnet activates NU7 at 3,543,405.
 
     /// What the seam says of a row that is not `Proved`.
     const SEAM_NOT_PROVED: &str = "is not proved";
@@ -16077,7 +16389,7 @@ mod tests {
             .expect("the fixture run has a row of the kind");
         FixtureRow {
             id: u32::from(row.id()),
-            txid: <[u8; 32]>::from(row.txid()),
+            txid: <[u8; 32]>::from(row.txid().expect("a committed fixture row is built")),
             expiry: u32::from(row.expiry_height()),
         }
     }
@@ -16374,7 +16686,11 @@ mod tests {
         );
         store_fixture_state(&path, &account, &state);
         let records_before = wallet_transaction_records(&path);
-        let txid = <[u8; 32]>::from(state.transactions()[0].txid());
+        let txid = <[u8; 32]>::from(
+            state.transactions()[0]
+                .txid()
+                .expect("the fixture row is built"),
+        );
         assert_eq!(
             take_preparation_error_at(path_bytes, &account, txid, 3_543_404, false),
             WRONG_BRANCH_ERROR
@@ -16398,7 +16714,7 @@ mod tests {
     /// lifts this.
     #[test]
     fn take_broadcast_refuses_an_old_branch_transaction_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_old_branch", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_old_branch");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let spendable = spendable_fixture_orchard(&path, &account);
@@ -16428,9 +16744,10 @@ mod tests {
     /// short of it. (A wallet's tip only moves forward, so the cases run in that order.)
     #[test]
     fn take_broadcast_uses_the_higher_of_wallet_and_server_heights() {
-        let (path, account) = committed_run_fixture("take_higher_height", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_higher_height");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
+        set_fixture_tip_at(path_bytes, 3_543_000);
 
         // Neither reaches the activation: the check lets the row through to the seam.
         let error = take_broadcast_error_at(path_bytes, &account, row.id, 3_543_000, false);
@@ -16455,11 +16772,10 @@ mod tests {
 
     /// A transaction can still be mined in the block at its expiry height, so a server that stands
     /// on the block before is fine and one that stands on the expiry height itself is not, whether
-    /// or not the bypass is on.
+    /// or not the bypass is on. The run is committed past mainnet's NU8, so the block at its expiry
+    /// height is under the branch its rows are built for.
     #[test]
     fn take_broadcast_refuses_an_expired_transaction() {
-        // The commit tip is past NU8's mainnet activation at 3,685,000, so the transaction commits
-        // to NU8, the branch the server's height selects at the expiry.
         let (path, account) = committed_run_fixture("take_expired", 3_700_000);
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
@@ -16488,7 +16804,7 @@ mod tests {
     /// Valid committed work reaches the broadcast executor throughout the preactivation interval.
     #[test]
     fn take_broadcast_passes_valid_work_until_activation() {
-        let (path, account) = committed_run_fixture("take_preactivation", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_preactivation");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
@@ -16597,7 +16913,7 @@ mod tests {
     /// wrong branch and an unknown server height are refused for a preparation's txid.
     #[test]
     fn take_preparation_checks_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_prep_check", 3_543_000);
+        let (path, account) = nu6_3_run_fixture("take_prep_check");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let preparation = fixture_run_row(&path, &account, true);
 
@@ -16886,5 +17202,440 @@ mod tests {
         };
         assert!(wakeups.is_null(), "error path reports null");
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ----- planned rows: committed, not yet built -----
+    //
+    // A committed run may hold rows the engine has not built yet (`MigrationTxState::Planned`):
+    // they carry no PCZT and no txid. A store hands them back like any other row, so every path
+    // that reads stored rows must treat one as not built: left out where rows are collected,
+    // refused where one is named for submission, and never matched by a txid. None of them may
+    // panic on one or read its absent artifact.
+
+    /// The upgrade gate judges the branch each row's PCZT is built for. A planned row has no PCZT
+    /// and commits to no branch, so it is not among the rows the verdict judges at all.
+    #[test]
+    fn planned_rows_are_left_out_of_the_upgrade_verdict() {
+        let pczt = minimal_pczt_bytes();
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    MigrationTransferId::new(0),
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    pczt.clone(),
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    MigrationTransferId::new(1),
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        let rows: Vec<(MigrationTxState, &[u8])> = upgrade_verdict_rows(&state).collect();
+        assert_eq!(
+            rows,
+            vec![(MigrationTxState::AwaitingSignature, pczt.as_slice())],
+            "only the built row is judged"
+        );
+    }
+
+    /// Resuming a stored run re-serves the PCZTs still awaiting an external signature. A planned
+    /// row has none to serve, so the resume hands back the built row alone and leaves the planned
+    /// one in the returned state untouched.
+    #[test]
+    fn commit_or_resume_skips_planned_rows() {
+        let path = init_fixture_db("zcashlc_migration_commit_resume_skips_planned");
+        let account = create_fixture_account(&path);
+        let built = MigrationTransferId::new(0);
+        let planned = MigrationTransferId::new(1);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        store_fixture_state(&path, &account, &state);
+
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        let mut ctx = unsafe {
+            open(
+                system_rng(),
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account.as_ptr(),
+                NETWORK_ID_MAINNET,
+            )
+        }
+        .expect("the fixture context opens");
+        // The resume branch never consults the handle (see
+        // `commit_or_resume_resumes_a_stored_non_terminal_run_without_consulting_the_handle`).
+        let (resumed, unsigned) = commit_or_resume(
+            &mut system_rng(),
+            &mut ctx,
+            None,
+            true,
+            0xDEAD_BEEF_DEAD_BEEF,
+        )
+        .expect("a stored run holding a planned row resumes");
+
+        let ids: Vec<MigrationTransferId> = unsigned.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(ids, vec![built], "only the built row is re-served");
+        assert!(
+            resumed
+                .transactions()
+                .iter()
+                .any(|t| t.id() == planned && matches!(t.state(), MigrationTxState::Planned)),
+            "the planned row stays in the resumed state, still planned"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A prove instruction that names a planned row proves nothing for it and is not an error:
+    /// the row is passed over like any row that is not `Signed`, and the sweep goes on to the
+    /// rows behind it.
+    #[test]
+    fn prove_named_rows_skips_a_planned_row() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_sweep_skips_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let signed = MigrationTransferId::new(1);
+        let mut state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    h(6_000),
+                    h(10_000),
+                    Some(h(1440)),
+                ),
+                test_transaction_from_parts(
+                    signed,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    minimal_pczt_bytes(),
+                    Vec::new(),
+                    h(6_000),
+                    h(10_000),
+                    Some(h(1440)),
+                    MigrationTxState::Signed,
+                    None,
+                ),
+            ],
+        );
+
+        let mut asked = Vec::new();
+        let outcome = prove_named_rows(
+            &mut ctx,
+            &mut state,
+            &[planned, signed],
+            None,
+            |_ctx, _state, id| {
+                asked.push(id);
+                // Not witnessable yet: the row stays `Signed` and nothing is recorded.
+                Ok(false)
+            },
+        )
+        .expect("naming a planned row must not be an error");
+
+        assert_eq!(
+            asked,
+            vec![signed],
+            "the prover is consulted for the Signed row only"
+        );
+        assert_eq!(outcome.total_proved, 0, "nothing was proved");
+        assert!(
+            outcome.preparation_txids.is_empty(),
+            "no txid is reported for a row that has none"
+        );
+        assert!(
+            matches!(
+                state
+                    .transactions()
+                    .iter()
+                    .find(|t| t.id() == planned)
+                    .expect("the planned row remains")
+                    .state(),
+                MigrationTxState::Planned
+            ),
+            "the planned row is left as it was"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The status list marshals built rows only. A planned row has no lifecycle discriminant in
+    /// the status ABI, so it is left out rather than reported under another state's number; a run
+    /// of planned rows alone lists nothing.
+    #[test]
+    fn status_list_omits_planned_rows() {
+        let built = MigrationTransferId::new(0);
+        let planned = MigrationTransferId::new(1);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::Signed,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        let rows = transaction_status_rows(&state, DuenessTargets::at(h(100)));
+        let ids: Vec<u32> = rows.iter().map(|row| row.id).collect();
+        for row in rows {
+            free_ptr_from_vec(row.depends_on, row.depends_on_len);
+        }
+        assert_eq!(ids, vec![u32::from(built)], "only the built row is listed");
+
+        let only_planned = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Transfer { crossing: 0 },
+                h(60),
+                h(10_000),
+                Some(h(60)),
+            )],
+        );
+        assert!(
+            transaction_status_rows(&only_planned, DuenessTargets::at(h(100))).is_empty(),
+            "a run of planned rows alone lists nothing"
+        );
+    }
+
+    /// A planned transfer is committed and scheduled, just not built yet, so progress counts it as
+    /// scheduled: it is in the total, and its height is the next one ready when it is the lowest
+    /// still awaiting broadcast. It is never completed, since it has not been mined.
+    #[test]
+    fn progress_counts_planned_transfers_as_scheduled() {
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    MigrationTransferId::new(0),
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MINED,
+                    None,
+                ),
+                test_transaction_from_parts(
+                    MigrationTransferId::new(1),
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(150),
+                    h(10_000),
+                    Some(h(150)),
+                    MigrationTxState::AwaitingSignature,
+                    None,
+                ),
+                test_planned_transaction(
+                    MigrationTransferId::new(2),
+                    MigrationTxKind::Transfer { crossing: 2 },
+                    h(40),
+                    h(10_000),
+                    Some(h(40)),
+                ),
+            ],
+        );
+        let (completed, total, next_ready) = active_run_progress(&state);
+        assert_eq!(completed, 1, "only the mined transfer is completed");
+        assert_eq!(total, 3, "the planned transfer is in the schedule");
+        assert_eq!(
+            next_ready,
+            Some(h(40)),
+            "the planned transfer's lower height is the next one ready"
+        );
+    }
+
+    /// A planned row named for submission is refused before anything is read about it: it has no
+    /// PCZT, so there is no branch to check and nothing to submit. The refusal is the
+    /// proving-unavailable kind, saying the row is not built yet.
+    #[test]
+    fn submitting_a_planned_row_is_refused_as_not_built() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_submit_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Preparation { layer: 0, index: 0 },
+                h(50),
+                h(10_000),
+                None,
+            )],
+        );
+        let err = refuse_unsubmittable(&mut ctx, &state, planned, h(4_999), false)
+            .expect_err("a planned row cannot be submitted");
+        let message = err.to_string();
+        assert!(
+            message.starts_with(PROVING_UNAVAILABLE_PREFIX),
+            "the refusal is the proving-unavailable kind, got: {message}"
+        );
+        assert!(
+            message.contains("not built yet"),
+            "the refusal says the row is not built yet, got: {message}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The broadcast serve refuses a planned row the same way, before the store's seam is asked
+    /// for anything: it has no txid to serve the transaction under.
+    #[test]
+    fn broadcasting_a_planned_row_is_refused_as_not_built() {
+        let (path, _account, mut ctx) = sweep_fixture_ctx("zcashlc_broadcast_planned", 5_000);
+        let planned = MigrationTransferId::new(0);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![test_planned_transaction(
+                planned,
+                MigrationTxKind::Transfer { crossing: 0 },
+                h(50),
+                h(10_000),
+                Some(h(50)),
+            )],
+        );
+        let err = serve_for_broadcast(system_rng(), &mut ctx, &state, planned)
+            .expect_err("a planned row cannot be served for broadcast");
+        let message = err.to_string();
+        assert!(
+            message.starts_with(PROVING_UNAVAILABLE_PREFIX),
+            "the refusal is the proving-unavailable kind, got: {message}"
+        );
+        assert!(
+            message.contains("not built yet"),
+            "the refusal says the row is not built yet, got: {message}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A planned row has no txid, so no txid finds it: neither the all-zero one an absent id
+    /// would read as if it were defaulted, nor the one the fixtures would have given the row had
+    /// it been built. A built row is still found by its own.
+    #[test]
+    fn take_preparation_by_txid_never_matches_a_planned_row() {
+        let built = MigrationTransferId::new(1);
+        let planned = MigrationTransferId::new(2);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Preparation { layer: 0, index: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    None,
+                    MigrationTxState::Proved,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Preparation { layer: 0, index: 1 },
+                    h(50),
+                    h(10_000),
+                    None,
+                ),
+            ],
+        );
+        assert_eq!(
+            transaction_by_txid(&state, TxId::from_bytes([1u8; 32]))
+                .expect("the built row is found by its own txid")
+                .id(),
+            built
+        );
+        for txid in [[0u8; 32], [2u8; 32]] {
+            let err = transaction_by_txid(&state, TxId::from_bytes(txid))
+                .expect_err("no txid matches the planned row");
+            assert!(
+                err.to_string()
+                    .contains("no migration transaction with txid"),
+                "the existing no-match error is kept, got: {err}"
+            );
+        }
+    }
+
+    /// A broadcast success reported for a planned row cannot be its own transaction, which does
+    /// not exist yet, so the reported txid is rejected with the existing mismatch error. A
+    /// matching report for a built row is still accepted.
+    #[test]
+    fn record_transfer_result_rejects_a_txid_for_a_planned_row() {
+        let built = MigrationTransferId::new(1);
+        let planned = MigrationTransferId::new(2);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![
+                test_transaction_from_parts(
+                    built,
+                    MigrationTxKind::Transfer { crossing: 0 },
+                    vec![0u8],
+                    Vec::new(),
+                    h(50),
+                    h(10_000),
+                    Some(h(50)),
+                    MigrationTxState::Proved,
+                    None,
+                ),
+                test_planned_transaction(
+                    planned,
+                    MigrationTxKind::Transfer { crossing: 1 },
+                    h(60),
+                    h(10_000),
+                    Some(h(60)),
+                ),
+            ],
+        );
+        check_reported_broadcast_txid(&state, built, TxId::from_bytes([1u8; 32]))
+            .expect("a built row's own txid is accepted");
+        for txid in [[0u8; 32], [2u8; 32]] {
+            let err = check_reported_broadcast_txid(&state, planned, TxId::from_bytes(txid))
+                .expect_err("no txid is a planned row's own");
+            assert!(
+                err.to_string().contains("does not match"),
+                "the existing mismatch error is kept, got: {err}"
+            );
+        }
     }
 }

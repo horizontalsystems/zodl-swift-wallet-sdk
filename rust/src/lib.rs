@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![recursion_limit = "256"]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::{Infallible, TryFrom, TryInto};
 use std::error::Error;
 use std::ffi::{CStr, CString, OsStr};
@@ -33,24 +33,25 @@ use uuid::Uuid;
 use transparent::{
     address::TransparentAddress,
     bundle::{OutPoint, TxOut},
-    keys::TransparentKeyScope,
 };
 use zcash_address::ZcashAddress;
 use zcash_client_backend::{
-    address::Address,
+    address::{Address, TransparentReceiver},
     data_api::{
         Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
-        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionStatus,
-        TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
+        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionExpiry, TransactionStatus,
+        TransparentBalances, TransparentKeyOrigin, WalletCommitmentTrees, WalletRead,
+        WalletSummary, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
+        error::Error as WalletError,
         scanning::ScanPriority,
         wallet::{
-            self, SignerView, SpendingKeys, create_pczt_from_proposal,
+            self, SignerView, SpendPurpose, create_pczt_from_proposal,
             create_proposed_transactions, decrypt_and_store_transaction,
             extract_and_store_transaction_from_pczt,
-            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy, SpendPolicy},
-            propose_send_max_transfer, propose_shielding, propose_transfer, redact_pczt_for_signer,
+            input_selection::{GreedyInputSelector, LockFilter, LockedInputPolicy},
+            propose_send_max_transfer, propose_shielding, redact_pczt_for_signer,
         },
     },
     encoding::AddressCodec,
@@ -60,19 +61,20 @@ use zcash_client_backend::{
     },
     keys::{
         DecodingError, Era, ReceiverRequirement, ReceiverRequirementError, UnifiedAddressRequest,
-        UnifiedFullViewingKey, UnifiedSpendingKey,
+        UnifiedFullViewingKey, UnifiedSpendingKey, transparent::TransparentKeyScope,
     },
+    proposal::{MaxTransactionSize, ProposalError},
     proto::{proposal::Proposal, service::TreeState},
     tor::http::{HttpError, cryptex},
-    wallet::{Exposure, GapMetadata, NoteId, OvkPolicy, WalletTransparentOutput},
-    zip321::{Payment, TransactionRequest},
+    wallet::{Exposure, NoteId, OvkPolicy, WalletTransparentOutput},
+    zip321::TransactionRequest,
 };
 use zcash_client_sqlite::{
     AccountUuid, FsBlockDb, WalletDb,
     chain::{BlockMeta, init::init_blockmeta_db},
     error::SqliteClientError,
     util::SystemClock,
-    wallet::init::{WalletMigrationError, WalletMigrator},
+    wallet::init::WalletMigrationError,
 };
 use zcash_primitives::{
     block::BlockHash,
@@ -96,6 +98,7 @@ use zcash_script::script;
 use zip32::fingerprint::SeedFingerprint;
 
 mod block_spacing;
+mod custom_network;
 /// cbindgen:ignore
 #[cfg(target_vendor = "apple")]
 mod darwin_qos;
@@ -124,16 +127,40 @@ mod migration_plan_cache;
 mod migration_turnstile;
 mod ohttp;
 mod ohttp_config;
+mod ohttp_engine;
+#[cfg(any(test, feature = "device-benchmarks"))]
+mod ohttp_envelope_bench;
 mod ohttp_health;
 mod ohttp_hosts;
+mod ohttp_pq;
+mod ohttp_relay_sources;
+mod ohttp_state_files;
+mod ohttp_weights_v2;
 mod payment_uri;
+mod pczt_errors;
+#[cfg(test)]
+mod pczt_pq_tests;
 mod pczt_txid;
+#[cfg(test)]
+mod pczt_validation_tests;
+mod pool_selection;
+mod pq_history;
+mod pq_recipient;
+mod pq_utxo;
+mod quantum_safe;
 mod retained_marks;
 mod sapling_prover;
 mod send_max;
+mod single_use_address;
 mod size_bound;
 mod tor;
 use tor::startup::*;
+#[cfg(test)]
+mod test_networks;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod transparent_balance_tests;
 mod voting;
 mod zip317;
 
@@ -142,6 +169,7 @@ mod os_log;
 
 use crate::error_report::{ClassifiedError, ErrorKind};
 use crate::migration_gate::{SubmissionRefusal, check_submittable};
+use crate::pq_history::tor_reply;
 use crate::tor::{TorRuntime, http::with_http_timeout};
 
 fn unwrap_exc_or<T>(exc: Result<T, ()>, def: T) -> T {
@@ -409,6 +437,10 @@ fn log_targets(host: LevelFilter) -> tracing_subscriber::filter::Targets {
 
 /// Initializes global Rust state, such as the logging infrastructure and threadpools.
 ///
+/// It also installs the process-wide rustls crypto provider: the Slipstream engine's (aws-lc-rs,
+/// with the hybrid post-quantum key exchange X25519MLKEM768 offered first), unless the host
+/// installed one before. Call it before anything in the process starts TLS.
+///
 /// `log_level` defines how the Rust layer logs its events. These values are supported,
 /// each level logging more information in addition to the earlier levels:
 /// - `off`: The logs are completely disabled.
@@ -463,6 +495,13 @@ pub unsafe extern "C" fn zcashlc_init_on_load(log_level: *const c_char) {
     #[cfg(target_vendor = "apple")]
     let registry = registry.with(log_layer).with(signpost_layer);
     registry.with(log_filter).init();
+
+    // The process-wide rustls provider, before anything in the process can start TLS: the
+    // engine's (aws-lc-rs, X25519MLKEM768 first), so that Arti's TLS to Tor relays and
+    // `zcash_client_backend`'s Tor HTTP client offer the hybrid key exchange too. Right after the
+    // subscriber, so that its outcome is logged. The Tor and voting paths call it again before
+    // they create a TLS client, in case one of them runs first (`ohttp_engine`).
+    ohttp_engine::install_tls_provider();
 
     // Freshness marker for the FFI layer itself (the engine's ENGINE_BUILD
     // can't see rust/ changes — this line is the slice-staleness truth for
@@ -578,8 +617,7 @@ pub unsafe extern "C" fn zcashlc_init_data_database(
             ))
         };
 
-        let migrator =
-            WalletMigrator::new().with_external_migrations(ext_schema::external_migrations());
+        let migrator = ext_schema::wallet_migrator();
         let migrator = match seed {
             Some(seed) => migrator.with_seed(seed),
             None => migrator,
@@ -677,6 +715,325 @@ pub unsafe extern "C" fn zcashlc_get_account(
                     ffi::Account::from_account(&account, &network)
                 })?,
         )))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Returns the conditions for Move to Quantum Safe to be available for the account: whether it is
+/// derived from the wallet's seed, and whether NU8 is active at the block after the wallet's chain
+/// tip (never, for a wallet that has not scanned). On mainnet both can hold once NU8 activates.
+///
+/// Returns null on error, including an `account_uuid_bytes` that is not an account of the wallet;
+/// the error is available through `zcashlc_last_error_message`.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`ffi::zcashlc_free_quantum_safe_conditions`] to free the memory associated with the
+///   returned pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quantum_safe_conditions(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut ffi::QuantumSafeConditions {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+
+        let conditions = quantum_safe::quantum_safe_conditions(&db_data, &network, account_uuid)?;
+        Ok(Box::into_raw(Box::new(ffi::QuantumSafeConditions::from(
+            conditions,
+        ))))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Sets up the account's post-quantum P2SH receiver from its seed, as specified in ZIP 333, for a
+/// wallet opened without the seed.
+///
+/// librustzcash sets up the receivers itself: whenever [`zcashlc_init_data_database`] is given the
+/// seed, for every account the seed derives, and when [`zcashlc_create_account`] creates an
+/// account. It stores the receiver each account requests, key index 0 under ZIP 333's window of
+/// one, so that the wallet can issue the account's post-quantum address, and registers the
+/// receiver's public key, so that the wallet can spend the coins it receives. This call asks it to
+/// do the same, once `seed` is known to be the account's, by opening the wallet with the seed
+/// through the same migrator as [`zcashlc_init_data_database`], and then checks that the account
+/// holds its receiver at key index 0 with its key. A second call changes nothing.
+///
+/// `seed` must be the seed the account was derived from; it is checked against the account before
+/// librustzcash is given it, and it never enters an error message or a log line.
+///
+/// Returns `true` on success. Returns `false` on failure, with the error report's kind set to:
+/// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
+/// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] for an account not derived from a seed (a
+///   Ledger, Keystone or view-only account);
+/// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
+///   nothing was set up;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash opened the wallet with the seed
+///   but the account still holds no receiver with a registered key at key index 0;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or librustzcash fails to set up
+///   the receivers, including when it cannot derive a key.
+///
+/// The wallet database is never created by this call: a missing one is refused.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `seed` must be non-null and valid for reads for `seed_len` bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `seed` must not be mutated for the duration of the function call.
+/// - The total size `seed_len` must be no larger than `isize::MAX`. See the safety documentation
+///   of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_provision_pq_receivers(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    seed: *const u8,
+    seed_len: usize,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let seed = Secret::new((unsafe { slice::from_raw_parts(seed, seed_len) }).to_vec());
+        // `wallet_db` opens read-write, which creates a missing database file. Setup that was still
+        // waiting for the database when a wipe deleted it must not leave an empty one behind.
+        let db_path = Path::new(OsStr::from_bytes(unsafe {
+            slice::from_raw_parts(db_data, db_data_len)
+        }));
+        require_wallet_db(db_path, "provisioning post-quantum receivers")?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        quantum_safe::provision_pq_receivers(&mut db_data, account_uuid, seed)
+            .map_err(quantum_safe::ProvisionReceiversError::into_ffi_error)?;
+        debug!("provision_pq_receivers: the account's post-quantum receiver is set up");
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Returns the account's post-quantum P2SH address: a Unified Address whose only receiver is a
+/// post-quantum P2SH receiver, encoded for the network. When the wallet has issued none for the
+/// account, it issues one now, from the account's stored receivers, and records it as issued at the
+/// wallet's chain tip. Once one is issued, every call returns that same address, whether or not it
+/// has been paid: this call never issues a second one. No seed is needed:
+/// the receivers are read from the wallet. The wallet finds payments to this address through the
+/// post-quantum history requests of [`zcashlc_transaction_data_requests`], once the caller answers
+/// them from a server that supports post-quantum transparent addresses.
+///
+/// Returns null on failure, with the error report's kind set to:
+/// - [`ErrorKind::AccountNotFound`] when the wallet has no such account;
+/// - [`ErrorKind::ScanRequired`] when the wallet knows no chain tip yet, as before its first scan;
+/// - [`ErrorKind::QuantumSafeReceiversNotProvisioned`] when the wallet has no stored receiver of the
+///   account left to issue, as for an account whose receivers are not set up yet: set them up (see
+///   `zcashlc_provision_pq_receivers`), then call again;
+/// - [`ErrorKind::QuantumSafeAddressWindowFull`] when every receiver of the account's issue window
+///   is already used, so the wallet has none left to issue. This can happen only before the
+///   account's address is issued;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read or written.
+///
+/// Nothing is written when the call fails. The wallet database is never created by this call: a
+/// missing one is refused.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`zcashlc_string_free`] to free the memory associated with the returned pointer when done
+///   using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_get_quantum_safe_address(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut c_char {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        // `wallet_db` opens read-write, which creates a missing database file. A call still waiting
+        // for the database when a wipe deleted it must not leave an empty one behind.
+        let db_path = Path::new(OsStr::from_bytes(unsafe {
+            slice::from_raw_parts(db_data, db_data_len)
+        }));
+        require_wallet_db(db_path, "issuing a post-quantum address")?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        let address = quantum_safe::quantum_safe_address(&mut db_data, account_uuid)
+            .map_err(quantum_safe::QuantumSafeAddressError::into_ffi_error)?;
+        Ok(CString::new(address.encode(&network))?.into_raw())
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// The result of [`zcashlc_quote_quantum_safe_move`] when it fails. The fee of a move is never
+/// negative, so the result cannot be mistaken for one.
+const QUOTE_QUANTUM_SAFE_MOVE_FAILED: i64 = -1;
+
+/// Prices the move of the account's funds to its post-quantum receiver: the fee, in zatoshis, of the
+/// transaction `zcashlc_propose_quantum_safe_move` proposes for the same `sources`. The move pays
+/// the account's post-quantum receiver at external index 0, which librustzcash stores when it sets
+/// up the account's receivers, and it deducts the fee from the payment. The quote is returned even
+/// when the selected value would pay only the fee. Nothing is written.
+///
+/// Returns `-1` on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as for an account whose receivers are not set up yet;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs;
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// The quote does not fail with [`ErrorKind::PqPaymentBelowDustThreshold`] or
+/// [`ErrorKind::InsufficientFunds`]: only the proposal does, when what the move pays after the fee
+/// is below the smallest amount a post-quantum output may carry or does not cover it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_quote_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> i64 {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        let fee = quantum_safe::quote_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+        Ok(i64::from(ZatBalance::from(fee)))
+    });
+    unwrap_exc_or(res, QUOTE_QUANTUM_SAFE_MOVE_FAILED)
+}
+
+/// Proposes the move of the account's funds to its post-quantum receiver: one version 7 transaction
+/// that pays the account's post-quantum receiver at external index 0, which librustzcash stores
+/// when it sets up the account's receivers, from the pools `sources` chooses. The fee is deducted
+/// from the payment, and change returns as one internal Ironwood note. The proposal is returned as
+/// `zcashlc_propose_transfer` returns one, and can be authorized and made ready for submission to
+/// the network with `zcashlc_create_proposed_transaction`. The wallet is not modified.
+///
+/// Returns null on failure, with the error report's kind set to one of:
+/// - [`ErrorKind::PqTransferNoReceiver`] when the account's post-quantum receiver at external index
+///   0 is not stored, as for an account whose receivers are not set up yet;
+/// - [`ErrorKind::PqTransferNoIronwoodReceiver`] when the move leaves change and the account has no
+///   Ironwood receiver to return it to;
+/// - [`ErrorKind::PqPaymentBelowDustThreshold`] when what the move pays, after the fee, is below the
+///   smallest amount a post-quantum output may carry;
+/// - [`ErrorKind::PqTransferInsufficientSource`] when a shielded source cannot give the requested
+///   value, or, for a source that takes everything, holds notes that are not spendable yet;
+/// - [`ErrorKind::PqTransferExactLegacyUnsupported`] when `sources` takes legacy transparent funds
+///   in an exact amount, which cannot be done;
+/// - [`ErrorKind::ShieldingIncomplete`] when the move would leave worthwhile legacy transparent
+///   funds behind;
+/// - [`ErrorKind::IncompatibleTxVersion`] when NU8 is not active at the next block;
+/// - [`ErrorKind::InsufficientFunds`] when the selected value does not cover the fee and a positive
+///   payment, with its amounts;
+/// - [`ErrorKind::ScanRequired`] when the wallet has not scanned far enough to select inputs.
+/// - [`ErrorKind::Unclassified`] when the wallet cannot be read.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `sources` is read by value; see [`ffi::QuantumSafeMoveSources`] for what it may hold.
+/// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
+///   pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_propose_quantum_safe_move(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    sources: ffi::QuantumSafeMoveSources,
+    confirmations_policy: ffi::ConfirmationsPolicy,
+) -> *mut ffi::BoxedSlice {
+    let res = catch_panic(|| {
+        let sources = quantum_safe::move_sources(&sources)?;
+        let network = parse_network(network_id)?;
+        let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
+
+        let proposal = quantum_safe::propose_move(
+            &db_data,
+            &network,
+            account_uuid,
+            sources,
+            confirmations_policy,
+        )?;
+
+        let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
+
+        Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
 }
@@ -1186,7 +1543,7 @@ pub(crate) unsafe fn decode_usk(
     let usk_bytes = unsafe { slice::from_raw_parts(usk_ptr, usk_len) };
 
     // The remainder of the function is safe.
-    UnifiedSpendingKey::from_bytes(Era::Orchard, usk_bytes).map_err(|e| match e {
+    let usk = UnifiedSpendingKey::from_bytes(Era::Orchard, usk_bytes).map_err(|e| match e {
         DecodingError::EraMismatch(era) => anyhow!(
             "Spending key was from era {:?}, but {:?} was expected.",
             era,
@@ -1196,7 +1553,24 @@ pub(crate) unsafe fn decode_usk(
             "An error occurred decoding the provided unified spending key: {:?}",
             e
         ),
-    })
+    })?;
+
+    // The encoding also carries a key for any non-empty subset of the protocols, but every key
+    // `zcashlc_create_account` and `zcashlc_derive_spending_key` return holds all three, and the
+    // callers of this function rely on it.
+    let missing = [
+        ("transparent", usk.transparent().is_none()),
+        ("Sapling", usk.sapling().is_none()),
+        ("Orchard", usk.orchard().is_none()),
+    ]
+    .into_iter()
+    .find_map(|(protocol, missing)| missing.then_some(protocol));
+    match missing {
+        Some(protocol) => Err(anyhow!(
+            "The provided unified spending key has no {protocol} spending key"
+        )),
+        None => Ok(usk),
+    }
 }
 
 /// Returns the most-recently-generated unified payment address for the specified account.
@@ -1248,6 +1622,11 @@ pub unsafe extern "C" fn zcashlc_get_current_address(
 /// Generates and returns an ephemeral address for one-time use, such as when receiving a swap from
 /// a decentralized exchange.
 ///
+/// A reservation never expires: an unpaid single-use address keeps counting toward the gap
+/// limit, and a paid one frees the window only after its payment has 100 confirmations. When the
+/// account has reached the gap limit, the call returns null and the error report carries
+/// [`ErrorKind::GapLimitReached`].
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -1274,36 +1653,15 @@ pub unsafe extern "C" fn zcashlc_get_single_use_taddr(
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        match db_data.reserve_next_n_ephemeral_addresses(account_uuid, 1) {
-            Ok(addrs) => {
-                if let Some((addr, meta)) = addrs.first() {
-                    match meta.exposure() {
-                        Exposure::Exposed {
-                            gap_metadata:
-                                GapMetadata::InGap {
-                                    gap_position,
-                                    gap_limit,
-                                },
-                            ..
-                        } => Ok(ffi::SingleUseTaddr::from_rust(
-                            &network,
-                            addr,
-                            gap_position,
-                            gap_limit,
-                        )),
-                        _ => Err(anyhow!(
-                            "Exposure metadata invalid for a newly generated address."
-                        )),
-                    }
-                } else {
-                    Err(anyhow!("Unable to reserve a new one-time-use address"))
-                }
-            }
-            Err(e) => Err(anyhow!(
-                "Error while generating one-time-use address: {}",
-                e
-            )),
-        }
+        let (addr, gap_position, gap_limit) =
+            single_use_address::reserve_single_use_address(&mut db_data, account_uuid)
+                .map_err(single_use_address::SingleUseAddressError::into_ffi_error)?;
+        Ok(ffi::SingleUseTaddr::from_rust(
+            &network,
+            &addr,
+            gap_position,
+            gap_limit,
+        ))
     });
     unwrap_exc_or_null(res)
 }
@@ -1443,8 +1801,11 @@ pub unsafe extern "C" fn zcashlc_list_transparent_receivers(
         // Zashi does not support standalone keys, so we do not request standalone receivers.
         match db_data.get_transparent_receivers(account_uuid, true, false) {
             Ok(receivers) => {
+                // Only legacy receivers are listed: a post-quantum receiver has no transparent
+                // address encoding.
                 let keys = receivers
                     .keys()
+                    .filter_map(TransparentReceiver::legacy)
                     .map(|receiver| {
                         let address_str = receiver.encode(&network);
                         ffi::EncodedKey::new(account_uuid, &address_str)
@@ -1459,8 +1820,29 @@ pub unsafe extern "C" fn zcashlc_list_transparent_receivers(
     unwrap_exc_or_null(res)
 }
 
+/// The height a transparent balance is read at: the block after the chain tip.
+///
+/// The wallet's `get_target_and_anchor_heights` also resolves an anchor, and returns nothing until
+/// every block from the newest checkpoint up to the policy depth is scanned. A balance never uses
+/// the anchor, so asking for it would fail every read while the scan trails the tip, which is the
+/// everyday case. This takes the same chain tip plus one that the wallet uses for its target.
+fn transparent_target_height<DbT>(db: &DbT) -> anyhow::Result<wallet::TargetHeight>
+where
+    DbT: WalletRead,
+    DbT::Error: std::fmt::Display,
+{
+    db.chain_height()
+        .map_err(|e| anyhow!("Error while fetching chain height: {}", e))?
+        .map(|tip| wallet::TargetHeight::from(tip + 1))
+        .context("Target height not available; scan required.")
+}
+
 /// Returns the verified transparent balance for `address`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
+///
+/// Spendable means spendable in a payment ([`SpendPurpose::Payment`]), the rule a Quantum Safe move
+/// selects its transparent inputs under: each output needs the policy's trusted or untrusted
+/// confirmations, and the policy's zero-confirmation shielding allowance does not apply.
 ///
 /// # Safety
 ///
@@ -1484,24 +1866,22 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
-        let taddr = TransparentAddress::decode(&network, addr)?;
+        let taddr = TransparentReceiver::from(TransparentAddress::decode(&network, addr)?);
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(confirmations_policy.untrusted())
-            .map_err(|e| anyhow!("Error while fetching target height: {}", e))?
-            .context("Target height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         let utxos = db_data
             .get_spendable_transparent_outputs(
                 &taddr,
                 target,
                 confirmations_policy,
+                SpendPurpose::Payment,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
             )
             .map_err(|e| anyhow!("Error while fetching verified transparent balance: {}", e))?;
         let amount = utxos
             .iter()
-            .map(|utxo| utxo.txout().value())
+            .map(|utxo| utxo.value())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
         Ok(ZatBalance::from(amount).into())
@@ -1509,8 +1889,79 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
     unwrap_exc_or(res, -1)
 }
 
+/// A block height of a wallet summary that does not fit the `i32` the Swift bridge reads it as.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum SummaryHeightError {
+    /// The height is above `i32::MAX`, which no chain this wallet syncs reaches.
+    #[error("A wallet summary height does not fit the FFI height type.")]
+    OutOfRange,
+}
+
+/// A height of a wallet summary, as the `i32` the Swift bridge reads.
+fn ffi_summary_height(height: BlockHeight) -> Result<i32, SummaryHeightError> {
+    i32::try_from(u32::from(height)).map_err(|_| SummaryHeightError::OutOfRange)
+}
+
+/// Why [`verified_legacy_transparent_value`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum VerifiedBalanceError<E: std::fmt::Debug + std::fmt::Display> {
+    /// The wallet could not list the account's receivers or their spendable outputs.
+    #[error("Error while fetching the verified transparent balance: {0}")]
+    Source(E),
+    /// The outputs' values sum to more than `MAX_MONEY`.
+    #[error("Balance overflowed MAX_MONEY.")]
+    Overflow,
+}
+
+/// The value of the account's spendable outputs at its legacy transparent receivers.
+///
+/// An output counts once a payment may spend it ([`SpendPurpose::Payment`]): with the trusted or
+/// untrusted confirmations `confirmations_policy` requires of it, whatever its zero-confirmation
+/// shielding allowance. That is the rule a Quantum Safe move selects its transparent inputs under.
+///
+/// A post-quantum coin is not part of the transparent balance: it is spent only by a user's
+/// payment, and only when the shielded funds fall short, so `get_transparent_receivers`' watched
+/// post-quantum receivers are left out.
+fn verified_legacy_transparent_value<DbT>(
+    db: &DbT,
+    account: <DbT as WalletRead>::AccountId,
+    target: wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<Zatoshis, VerifiedBalanceError<<DbT as WalletRead>::Error>>
+where
+    DbT: WalletRead + InputSource<Error = <DbT as WalletRead>::Error>,
+    <DbT as WalletRead>::Error: std::fmt::Debug + std::fmt::Display,
+{
+    // Zashi does not support standalone keys, so we do not request standalone receivers.
+    let receivers = db
+        .get_transparent_receivers(account, true, false)
+        .map_err(VerifiedBalanceError::Source)?;
+    let mut total = Zatoshis::ZERO;
+    for receiver in receivers.keys().filter(|receiver| receiver.is_legacy()) {
+        let outputs = db
+            .get_spendable_transparent_outputs(
+                receiver,
+                target,
+                confirmations_policy,
+                SpendPurpose::Payment,
+                CoinbaseFilter::AllTransparentOutputs,
+                LockFilter::Policy(&LockedInputPolicy::Exclude),
+            )
+            .map_err(VerifiedBalanceError::Source)?;
+        for output in outputs {
+            total = (total + output.value()).ok_or(VerifiedBalanceError::Overflow)?;
+        }
+    }
+    Ok(total)
+}
+
 /// Returns the verified transparent balance for `account`, which ignores utxos that have been
 /// received too recently and are not yet deemed spendable according to `confirmations_policy`.
+///
+/// Spendable means spendable in a payment, as for [`zcashlc_get_verified_transparent_balance`]:
+/// the policy's zero-confirmation shielding allowance does not apply.
 ///
 /// # Safety
 ///
@@ -1537,42 +1988,14 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))?
-            .context("Target height not available; scan required.")?;
-        // Zashi does not support standalone keys, so we do not request standalone receivers.
-        let receivers = db_data
-            .get_transparent_receivers(account_uuid, true, false)
-            .map_err(|e| {
-                anyhow!(
-                    "Error while fetching transparent receivers for {:?}: {}",
-                    account_uuid,
-                    e,
-                )
-            })?;
+        let target = transparent_target_height(&db_data)?;
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-        let amount = receivers
-            .keys()
-            .map(|taddr| {
-                db_data
-                    .get_spendable_transparent_outputs(
-                        taddr,
-                        target,
-                        confirmations_policy,
-                        CoinbaseFilter::AllTransparentOutputs,
-                        LockFilter::Policy(&LockedInputPolicy::Exclude),
-                    )
-                    .map_err(|e| {
-                        anyhow!("Error while fetching verified transparent balance: {}", e)
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .iter()
-            .flatten()
-            .map(|utxo| utxo.txout().value())
-            .sum::<Option<Zatoshis>>()
-            .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
+        let amount = verified_legacy_transparent_value(
+            &db_data,
+            account_uuid,
+            target,
+            confirmations_policy,
+        )?;
 
         Ok(ZatBalance::from(amount).into())
     });
@@ -1602,22 +2025,22 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
-        let taddr = TransparentAddress::decode(&network, addr)?;
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching target height: {}", e))?
-            .context("Target height not available; scan required.")?;
+        let taddr = TransparentReceiver::from(TransparentAddress::decode(&network, addr)?);
+        let target = transparent_target_height(&db_data)?;
+        // The zero-confirmation allowance applies only to a shielding transaction's inputs, so the
+        // outputs are read for one, which counts every output, mined or not.
         let amount = db_data
             .get_spendable_transparent_outputs(
                 &taddr,
                 target,
                 wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true),
+                SpendPurpose::Shielding,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
             )
             .map_err(|e| anyhow!("Error while fetching total transparent balance: {}", e))?
             .iter()
-            .map(|utxo| utxo.txout().value())
+            .map(|utxo| utxo.value())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
 
@@ -1652,10 +2075,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        let (target, _) = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))?
-            .context("height not available; scan required.")?;
+        let target = transparent_target_height(&db_data)?;
         let confirmations_policy =
             wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true);
         let balances = db_data
@@ -1667,9 +2087,11 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
                     e,
                 )
             })?;
+        // Post-quantum coins are not part of the transparent balance.
         let amount = balances
-            .values()
-            .map(|(_, balance)| balance.total())
+            .iter()
+            .filter(|(receiver, _)| receiver.is_legacy())
+            .map(|(_, (_, balance))| balance.total())
             .sum::<Option<Zatoshis>>()
             .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
 
@@ -2200,6 +2622,33 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
     unwrap_exc_or_null(res)
 }
 
+// The priority codes below mirror the raw values of `ScanRange.Priority` in
+// `Sources/ZODLSwiftWalletSDK/Model/ScanRange.swift`, which stops on a code it does not know, so
+// they must change together with it.
+const SCAN_PRIORITY_IGNORED: u8 = 0;
+const SCAN_PRIORITY_SCANNED: u8 = 10;
+const SCAN_PRIORITY_HISTORIC: u8 = 20;
+const SCAN_PRIORITY_OPEN_ADJACENT: u8 = 30;
+const SCAN_PRIORITY_FOUND_NOTE: u8 = 40;
+const SCAN_PRIORITY_CHAIN_TIP: u8 = 50;
+const SCAN_PRIORITY_VERIFY: u8 = 60;
+
+// The priority code of a suggested scan range, as the Swift layer's `ScanRange.Priority` reads
+// it. That type stops on a code it does not know, so `Anchor`, which the wallet gives the queued
+// ranges of the chain-tip pruning window and orders between `ChainTip` and `Verify`, takes the
+// `ChainTip` code. The Swift layer only logs the code and scans ranges in the order returned.
+fn scan_priority_code(priority: ScanPriority) -> u8 {
+    match priority {
+        ScanPriority::Ignored => SCAN_PRIORITY_IGNORED,
+        ScanPriority::Scanned => SCAN_PRIORITY_SCANNED,
+        ScanPriority::Historic => SCAN_PRIORITY_HISTORIC,
+        ScanPriority::OpenAdjacent => SCAN_PRIORITY_OPEN_ADJACENT,
+        ScanPriority::FoundNote => SCAN_PRIORITY_FOUND_NOTE,
+        ScanPriority::ChainTip | ScanPriority::Anchor => SCAN_PRIORITY_CHAIN_TIP,
+        ScanPriority::Verify => SCAN_PRIORITY_VERIFY,
+    }
+}
+
 /// Returns a list of suggested scan ranges based upon the current wallet state.
 ///
 /// This method should only be used in cases where the `CompactBlock` data that will be
@@ -2237,21 +2686,35 @@ pub unsafe extern "C" fn zcashlc_suggest_scan_ranges(
             .map(|scan_range| ffi::ScanRange {
                 start: u32::from(scan_range.block_range().start) as i32,
                 end: u32::from(scan_range.block_range().end) as i32,
-                priority: match scan_range.priority() {
-                    ScanPriority::Ignored => 0,
-                    ScanPriority::Scanned => 10,
-                    ScanPriority::Historic => 20,
-                    ScanPriority::OpenAdjacent => 30,
-                    ScanPriority::FoundNote => 40,
-                    ScanPriority::ChainTip => 50,
-                    ScanPriority::Verify => 60,
-                },
+                priority: scan_priority_code(scan_range.priority()),
             })
             .collect::<Vec<_>>();
 
         Ok(ffi::ScanRanges::ptr_from_vec(ffi_ranges))
     });
     unwrap_exc_or_null(res)
+}
+
+/// The stable prefix the Swift layer reads as "rewind and rescan" (see `ScanAction`).
+///
+/// Swift cannot classify a scan failure from its text without drifting from upstream, which
+/// already knows which `ScanError` variants are continuity failures, so the classification is
+/// made here and carried at the very start of the message.
+const SCAN_CONTINUITY_PREFIX: &str = "SCAN_CONTINUITY";
+
+/// Builds the error `zcashlc_scan_blocks` reports, marking continuity failures with
+/// [`SCAN_CONTINUITY_PREFIX`].
+fn scan_blocks_error<E: std::fmt::Display, B: std::fmt::Display>(
+    e: zcash_client_backend::data_api::chain::error::Error<E, B>,
+) -> anyhow::Error {
+    use zcash_client_backend::data_api::chain::error::Error as ChainError;
+
+    match e {
+        ChainError::Scan(ref scan_error) if scan_error.is_continuity_error() => {
+            anyhow!("{SCAN_CONTINUITY_PREFIX}: Error while scanning blocks: {e}")
+        }
+        e => anyhow!("Error while scanning blocks: {}", e),
+    }
 }
 
 /// Scans new blocks added to the cache for any transactions received by the tracked
@@ -2316,7 +2779,7 @@ pub unsafe extern "C" fn zcashlc_scan_blocks(
             limit,
         ) {
             Ok(scan_summary) => Ok(ffi::ScanSummary::new(scan_summary)),
-            Err(e) => Err(anyhow!("Error while scanning blocks: {}", e)),
+            Err(e) => Err(scan_blocks_error(e)),
         }
     });
     unwrap_exc_or_null(res)
@@ -2395,6 +2858,172 @@ pub unsafe extern "C" fn zcashlc_put_utxo(
         }
     });
     unwrap_exc_or(res, false)
+}
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is a post-quantum coin that answers the query, and
+/// it is stored.
+pub const PQ_UTXO_STORED: i32 = 0;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because the coin is mined below the
+/// height the query starts at. Nothing is stored.
+pub const PQ_UTXO_REJECTED_BELOW_START_HEIGHT: i32 = 1;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because it carries post-quantum output
+/// data and also a script. Nothing is stored.
+pub const PQ_UTXO_REJECTED_SCRIPT: i32 = 2;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because its post-quantum output is not
+/// of format 0. Nothing is stored.
+pub const PQ_UTXO_REJECTED_UNKNOWN_FORMAT: i32 = 3;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because the coin pays a receiver the
+/// query did not ask about, as a coin without post-quantum output data does. Nothing is stored.
+pub const PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT: i32 = 4;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because its address is not the
+/// canonical lookup address of the receiver the coin pays. Nothing is stored.
+pub const PQ_UTXO_REJECTED_ADDRESS_MISMATCH: i32 = 5;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the reply is refused, because a field holds no valid value: a
+/// height, transaction id, output index, value, scheme or commitment out of range. Nothing is
+/// stored.
+pub const PQ_UTXO_REJECTED_MALFORMED: i32 = 6;
+
+/// Result of [`zcashlc_put_pq_utxo`]: the call failed, and the last error is set. Nothing is stored.
+pub const PQ_UTXO_FAILED: i32 = -1;
+
+/// Returns the query for the unspent coins of the post-quantum receivers that an account watches,
+/// as librustzcash's own sync asks for them: an encoded lightwalletd `GetAddressUtxosArg` that
+/// names the lookup address of each post-quantum receiver the wallet watches for the account
+/// (change and standalone receivers included, legacy receivers left out) and starts at the later
+/// of the account's birthday and NU8 activation, since no post-quantum coin can exist before NU8.
+///
+/// Ask it only of a server that advertises `LightdInfo.pq_transparent_support`, and pass each reply
+/// to [`zcashlc_put_pq_utxo`] with the request as sent. Storing a coin can make the wallet watch
+/// more receivers, so call this again after the replies are stored, and ask about the receivers
+/// not asked about yet in this pass, from the same start, until none is new.
+///
+/// Returns a slice with a null `ptr` when there is nothing to ask: NU8 does not activate on the
+/// network, or the account watches no post-quantum receiver. Returns null on error, with the last
+/// error set: the wallet cannot be read or does not know the account.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - Call [`zcashlc_free_boxed_slice`](ffi::zcashlc_free_boxed_slice) to free the memory associated
+///   with the returned pointer when done using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_pq_utxo_query(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+) -> *mut ffi::BoxedSlice {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account = account_uuid_from_bytes(account_uuid_bytes)?;
+        let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        match pq_utxo::plan_for_account(&network, &db_data, account)? {
+            pq_utxo::PqCoinPlan::Query(query) => Ok(ffi::BoxedSlice::some(
+                query.to_request(&network).encode_to_vec(),
+            )),
+            pq_utxo::PqCoinPlan::NoQuery(_) => Ok(ffi::BoxedSlice::none()),
+        }
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Checks a server's reply to a query for post-quantum coins and stores the coin it reports for an
+/// account, as librustzcash's own sync does.
+///
+/// `query` is the encoded `GetAddressUtxosArg` the caller sent, which [`zcashlc_pq_utxo_query`]
+/// returned, or that request with fewer of its addresses. `reply` is one encoded
+/// `GetAddressUtxosReply` of the server's answer. The reply is refused, and nothing is stored,
+/// unless the coin is mined at or above the query's start, carries post-quantum output data of
+/// format 0 and no script, pays a receiver the query names, and the reply names that receiver's
+/// canonical lookup address. A refused reply means that the server misbehaves.
+///
+/// Returns [`PQ_UTXO_STORED`] when the coin is stored, one of the `PQ_UTXO_REJECTED_*` codes when the
+/// reply is refused, and [`PQ_UTXO_FAILED`] on error, with the last error set: `query` or `reply`
+/// is not an encoding of its message, an address of `query` is not the lookup address of a
+/// post-quantum receiver, or the wallet fails to store the coin, as it does for a receiver it does
+/// not know.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `account_uuid_bytes` must be non-null and valid for reads for 16 bytes, and it must have an
+///   alignment of `1`.
+/// - The memory referenced by `account_uuid_bytes` must not be mutated for the duration of the
+///   function call.
+/// - `query` must be valid for reads for `query_len` bytes, and it must have an alignment of `1`;
+///   it may be null when `query_len` is zero. The same holds for `reply` and `reply_len`.
+/// - The memory referenced by `query` and `reply` must not be mutated for the duration of the
+///   function call.
+/// - The total sizes `query_len` and `reply_len` must be no larger than `isize::MAX`. See the
+///   safety documentation of pointer::offset.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the wallet and account, then the query and the reply
+pub unsafe extern "C" fn zcashlc_put_pq_utxo(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    account_uuid_bytes: *const u8,
+    query: *const u8,
+    query_len: usize,
+    reply: *const u8,
+    reply_len: usize,
+) -> i32 {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let account = account_uuid_from_bytes(account_uuid_bytes)?;
+        let query: &[u8] = if query_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(query, query_len) }
+        };
+        let reply: &[u8] = if reply_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(reply, reply_len) }
+        };
+        // Both are read before the wallet is opened, so that a caller's mistake touches nothing.
+        let query = pq_utxo::read_query(&network, query)?;
+        let reply = pq_utxo::read_reply(reply)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        match pq_utxo::store(&network, &mut db_data, account, &query, reply) {
+            Ok(()) => Ok(PQ_UTXO_STORED),
+            Err(pq_utxo::StoreError::Rejected(rejection)) => Ok(pq_utxo_rejected(rejection)),
+            Err(pq_utxo::StoreError::Wallet(e)) => Err(anyhow::Error::from(e)),
+        }
+    });
+    unwrap_exc_or(res, PQ_UTXO_FAILED)
+}
+
+/// The result code of [`zcashlc_put_pq_utxo`] for a reply refused for `rejection`.
+fn pq_utxo_rejected(rejection: pq_utxo::Rejection) -> i32 {
+    match rejection {
+        pq_utxo::Rejection::BelowStartHeight => PQ_UTXO_REJECTED_BELOW_START_HEIGHT,
+        pq_utxo::Rejection::PqCoinWithScript => PQ_UTXO_REJECTED_SCRIPT,
+        pq_utxo::Rejection::UnknownFormat => PQ_UTXO_REJECTED_UNKNOWN_FORMAT,
+        pq_utxo::Rejection::UnrequestedRecipient => PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT,
+        pq_utxo::Rejection::AddressMismatch => PQ_UTXO_REJECTED_ADDRESS_MISMATCH,
+        pq_utxo::Rejection::Malformed => PQ_UTXO_REJECTED_MALFORMED,
+    }
 }
 
 //
@@ -2755,6 +3384,9 @@ fn zip317_helper<DbT>(
             StandardFeeRule::Zip317,
             change_memo,
             ShieldedPool::Orchard,
+            // Rejecting dust is also what makes upstream refuse a post-quantum payment below the
+            // post-quantum dust threshold instead of proposing it (pinned in `pool_selection`'s
+            // tests).
             DustOutputPolicy::default(),
             split_policy,
         ),
@@ -2765,6 +3397,11 @@ fn zip317_helper<DbT>(
 /// Select transaction inputs, compute fees, and construct a proposal for a transaction
 /// that can then be authorized and made ready for submission to the network with
 /// `zcashlc_create_proposed_transaction`.
+///
+/// The inputs come from the account's shielded funds first. When those do not cover the payment and
+/// its fee, the account's post-quantum transparent coins cover the rest, and creating the
+/// transaction then needs the account's seed (see [`zcashlc_create_proposed_transactions`]). Legacy
+/// transparent funds are never spent: they are shielded first.
 ///
 /// # Safety
 ///
@@ -2805,82 +3442,25 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
-
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
         let to = unsafe { CStr::from_ptr(to) }.to_str()?;
-        let value = Zatoshis::from_nonnegative_i64(value).map_err(|_| {
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidAmount,
-                "the requested amount is negative or out of range",
-            )
-        })?;
-
-        let to: ZcashAddress = to.parse().map_err(|e| {
-            debug!("{CONTEXT}: recipient address did not parse: {e}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidRecipient,
-                "the recipient address could not be parsed",
-            )
-        })?;
-
-        let memo = if memo.is_null() {
-            Ok(None)
-        } else {
-            MemoBytes::from_bytes(unsafe { slice::from_raw_parts(memo, 512) })
-                .map(Some)
-                .map_err(|e| {
-                    debug!("{CONTEXT}: memo rejected: {e}");
-                    ClassifiedError::new(CONTEXT, ErrorKind::InvalidMemo, "the memo was rejected")
-                })
-        }?;
-
+        let payments = unsafe { pool_selection::payment_request(to, value, memo, CONTEXT) }?;
         let account = db_data.get_account(account_uuid)?;
-        let (change_strategy, input_selector) = zip317_helper(
-            None,
-            change_split_policy(account.as_ref().map(|a| a.source())),
-        );
 
-        let req = TransactionRequest::new(vec![
-            Payment::new(to, Some(value), memo, None, None, vec![]).map_err(|e| {
-                debug!("{CONTEXT}: payment could not be constructed: {e}");
-                ClassifiedError::new(
-                    CONTEXT,
-                    ErrorKind::InvalidPaymentRequest,
-                    "the payment could not be constructed",
-                )
-            })?,
-        ])
-        .map_err(|e| {
-            debug!("{CONTEXT}: transaction request could not be constructed: {e:?}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidPaymentRequest,
-                "the transaction request could not be constructed",
-            )
-        })?;
-
-        let spend_policy = SpendPolicy::default();
-        let lock_inputs = None;
-        let proposed_version = None;
-        let proposal = propose_transfer::<_, _, _, _, Infallible>(
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: pool_selection::user_send_spend_policy(),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
             &mut db_data,
             &network,
             account_uuid,
-            &input_selector,
-            &change_strategy,
-            req,
-            wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
-            &spend_policy,
-            lock_inputs,
-            proposed_version,
-        )
-        .map_err(|e| {
-            debug!("{CONTEXT} failed: {e}");
-            ClassifiedError::classify_proposing(CONTEXT, &e)
-        })?;
-        size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
+            request,
+            CONTEXT,
+        )?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
 
@@ -2937,34 +3517,12 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
         let to = unsafe { CStr::from_ptr(to) }.to_str()?;
-
-        let to: ZcashAddress = to.parse().map_err(|e| {
-            debug!("{CONTEXT}: recipient address did not parse: {e}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidRecipient,
-                "the recipient address could not be parsed",
-            )
-        })?;
-
-        let memo = if memo.is_null() {
-            Ok(None)
-        } else {
-            MemoBytes::from_bytes(unsafe { slice::from_raw_parts(memo, 512) })
-                .map(Some)
-                .map_err(|e| {
-                    debug!("{CONTEXT}: memo rejected: {e}");
-                    ClassifiedError::new(CONTEXT, ErrorKind::InvalidMemo, "the memo was rejected")
-                })
-        }?;
-
-        let mode = match mode {
-            ffi::MaxSpendMode::MaxSpendable => MaxSpendMode::MaxSpendable,
-            ffi::MaxSpendMode::Everything => MaxSpendMode::Everything,
-        };
-
+        let to = pool_selection::recipient(to, CONTEXT)?;
+        let memo = unsafe { pool_selection::memo(memo, CONTEXT) }?;
+        let mode = pool_selection::max_spend_mode(mode);
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
+        // UPSTREAM(lrz): send-max cannot spend post-quantum coins: propose_send_max_transfer takes only shielded pools
         let proposal = if orchard_only {
             propose_orchard_only_send_max(
                 &mut db_data,
@@ -3000,9 +3558,11 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 /// `orchard_only` true.
 ///
 /// The lane sweeps what the turnstile is for, and must not drag Sapling value (or value already
-/// sitting in Ironwood) along with it. It keeps its original proposal exactly: no size check at
-/// proposal time and no send-max classification, so a migration behaves as it always has. It is
-/// generic only so the synthetic test wallet can drive it.
+/// sitting in Ironwood) along with it. It takes no size bound and no send-max classification.
+/// Upstream holds the sweep to the relay limit of ZIP 273
+/// ([`MaxTransactionSize::ZIP_273_DEFAULT`]), above which nodes do not relay it, and a sweep over
+/// it fails as [`ErrorKind::TransactionTooLarge`], as the user's Send Max does, so the wallet can
+/// tell the user why. It is generic only so the synthetic test wallet can drive it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn propose_orchard_only_send_max<DbT, P>(
     db_data: &mut DbT,
@@ -3021,6 +3581,7 @@ where
     P: Parameters + Clone,
 {
     let locked_input_policy = LockedInputPolicy::Exclude;
+    let max_transaction_size = MaxTransactionSize::ZIP_273_DEFAULT;
     let lock_inputs = None;
     let spend_pools: &[ShieldedPool] = &[ShieldedPool::Orchard];
 
@@ -3035,11 +3596,17 @@ where
         mode,
         confirmation_policy,
         &locked_input_policy,
+        max_transaction_size,
         lock_inputs,
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
-        ClassifiedError::classify(context, &e)
+        match &e {
+            WalletError::Proposal(too_large @ ProposalError::TransactionTooLarge { .. }) => {
+                ClassifiedError::classify_proposal(context, too_large)
+            }
+            other => ClassifiedError::classify(context, other),
+        }
     })
 }
 
@@ -3089,6 +3656,9 @@ pub unsafe extern "C" fn zcashlc_propose_orchard_to_ironwood_migration(
 /// from a ZIP-321 payment URI that can then be authorized and made ready for submission to the
 /// network with `zcashlc_create_proposed_transaction`.
 ///
+/// The inputs are selected as for [`zcashlc_propose_transfer`]: shielded funds first, then the
+/// account's post-quantum transparent coins.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -3129,40 +3699,26 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
         let payment_uri_str = unsafe { CStr::from_ptr(payment_uri) }.to_str()?;
 
         let account = db_data.get_account(account_uuid)?;
-        let (change_strategy, input_selector) = zip317_helper(
-            None,
-            change_split_policy(account.as_ref().map(|a| a.source())),
-        );
 
-        let req = TransactionRequest::from_uri(payment_uri_str).map_err(|e| {
+        let payments = TransactionRequest::from_uri(payment_uri_str).map_err(|e| {
             debug!("{CONTEXT}: payment URI did not parse: {e:?}");
-            ClassifiedError::new(
-                CONTEXT,
-                ErrorKind::InvalidPaymentRequest,
-                "the payment URI could not be parsed",
-            )
+            ClassifiedError::from_zip321_error(CONTEXT, &e, "the payment URI could not be parsed")
         })?;
 
-        let spend_policy = SpendPolicy::default();
-        let lock_inputs = None;
-        let proposed_version = None;
-        let proposal = propose_transfer::<_, _, _, _, Infallible>(
+        let request = pool_selection::TransferRequest {
+            payments,
+            spend_policy: pool_selection::user_send_spend_policy(),
+            split_policy: change_split_policy(account.as_ref().map(|a| a.source())),
+            confirmations_policy: wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
+            size_bound,
+        };
+        let proposal = pool_selection::propose_transfer(
             &mut db_data,
             &network,
             account_uuid,
-            &input_selector,
-            &change_strategy,
-            req,
-            wallet::ConfirmationsPolicy::try_from(confirmations_policy)?,
-            &spend_policy,
-            lock_inputs,
-            proposed_version,
-        )
-        .map_err(|e| {
-            debug!("{CONTEXT} failed: {e}");
-            ClassifiedError::classify_proposing(CONTEXT, &e)
-        })?;
-        size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
+            request,
+            CONTEXT,
+        )?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
 
@@ -3411,7 +3967,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
                         // Zashi does not support standalone keys, so we do not request standalone receivers.
                         if db_data
                             .get_transparent_receivers(account_uuid, true, false)?
-                            .contains_key(&addr)
+                            .contains_key(&TransparentReceiver::from(addr))
                         {
                             Ok(Some(addr))
                         } else {
@@ -3424,65 +3980,32 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
 
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
+        // The target is the block after the chain tip, which includes unconfirmed funds. It needs
+        // no anchor, so a call with nothing to shield returns no proposal while the scan trails the
+        // tip. Upstream `propose_shielding` still refuses when there are funds to shield.
+        let target_height = transparent_target_height(&db_data)?;
         let account_receivers = db_data
-            .get_target_and_anchor_heights(NonZeroU32::MIN)
-            .map_err(|e| anyhow!("Error while fetching anchor height: {}", e))
-            .and_then(|opt| {
-                opt.map(|(target, _)| target) // Include unconfirmed funds.
-                    .ok_or_else(|| anyhow!("height not available; scan required."))
-            })
-            .and_then(|target_height| {
-                db_data
-                    .get_transparent_balances(account_uuid, target_height, confirmations_policy)
-                    .map_err(|e| {
-                        anyhow!(
-                            "Error while fetching transparent balances for {:?}: {}",
-                            account_uuid,
-                            e,
-                        )
-                    })
+            .get_transparent_balances(account_uuid, target_height, confirmations_policy)
+            .map_err(|e| {
+                anyhow!(
+                    "Error while fetching transparent balances for {:?}: {}",
+                    account_uuid,
+                    e,
+                )
             })?;
 
-        // If a specific address is specified, or balance only exists for one address, select the
-        // value for that address.
-        //
-        // Otherwise, if there are any non-ephemeral addresses, select value for all those
-        // addresses. See the warnings associated with the documentation of the
-        // `transparent_receiver` argument in the method documentation for privacy considerations.
-        //
-        // Finally, if there are only ephemeral addresses, select value for exactly one of those
-        // addresses.
-        let from_addrs: Vec<TransparentAddress> = match transparent_receiver {
-            Some(addr) => account_receivers
-                .get(&addr)
-                .and_then(|(_, balance)| {
-                    (balance.spendable_value() >= shielding_threshold).then_some(addr)
-                })
-                .into_iter()
-                .collect(),
-            None => {
-                let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
-                    .into_iter()
-                    .filter(|(_, (_, balance))| balance.spendable_value() >= shielding_threshold)
-                    .partition(|(_, (origin, _))| {
-                        matches!(
-                            origin,
-                            TransparentKeyOrigin::Derived { scope } if *scope
-                                == TransparentKeyScope::EPHEMERAL
-                        )
-                    });
-
-                if non_ephemeral.is_empty() {
-                    ephemeral
-                        .into_iter()
-                        .take(1)
-                        .map(|(addr, _)| addr)
-                        .collect()
-                } else {
-                    non_ephemeral.into_iter().map(|(addr, _)| addr).collect()
-                }
-            }
-        };
+        let shieldable = shieldable_values(
+            &db_data,
+            &account_receivers,
+            target_height,
+            confirmations_policy,
+        )?;
+        let from_addrs = legacy_receivers(&shielding_sources(
+            account_receivers,
+            &shieldable,
+            transparent_receiver,
+            shielding_threshold,
+        ));
 
         if from_addrs.is_empty() {
             return Ok(ffi::BoxedSlice::none());
@@ -3504,6 +4027,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
             account_uuid,
             confirmations_policy,
             CoinbaseFilter::AllTransparentOutputs,
+            MaxTransactionSize::ZIP_273_DEFAULT,
             lock_inputs,
         )
         .map_err(|e| anyhow!("Error while shielding transaction: {}", e))?;
@@ -3513,6 +4037,125 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
         Ok(ffi::BoxedSlice::some(encoded))
     });
     unwrap_exc_or_null(res)
+}
+
+/// The receivers `propose_shielding` takes for `addresses`: legacy ones, because a shielding
+/// transaction never spends a post-quantum coin.
+fn legacy_receivers(addresses: &[TransparentAddress]) -> Vec<TransparentReceiver> {
+    addresses
+        .iter()
+        .copied()
+        .map(TransparentReceiver::Legacy)
+        .collect()
+}
+
+/// Why [`shieldable_values`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+enum ShieldableValueError<E: std::fmt::Debug + std::fmt::Display> {
+    /// The wallet could not list the outputs a shielding transaction may spend.
+    #[error("Error while fetching the transparent outputs to shield: {0}")]
+    Source(E),
+    /// A receiver's outputs sum to more than `MAX_MONEY`.
+    #[error("Balance overflowed MAX_MONEY.")]
+    Overflow,
+}
+
+/// The value each legacy receiver of `account_receivers` holds that a shielding transaction may
+/// spend at `target`: the outputs `propose_shielding` selects, read under `confirmations_policy`
+/// for [`SpendPurpose::Shielding`], so the policy's zero-confirmation shielding allowance applies.
+/// A receiver with no such output is absent.
+///
+/// The balances themselves count an output as spendable only once a payment may spend it, which
+/// can take confirmations that shielding does not need.
+fn shieldable_values<DbT>(
+    db: &DbT,
+    account_receivers: &TransparentBalances,
+    target: wallet::TargetHeight,
+    confirmations_policy: wallet::ConfirmationsPolicy,
+) -> Result<HashMap<TransparentReceiver, Zatoshis>, ShieldableValueError<<DbT as InputSource>::Error>>
+where
+    DbT: InputSource,
+    <DbT as InputSource>::Error: std::fmt::Debug + std::fmt::Display,
+{
+    let legacy: Vec<TransparentReceiver> = account_receivers
+        .keys()
+        .filter(|receiver| receiver.is_legacy())
+        .copied()
+        .collect();
+    let outputs = db
+        .get_spendable_transparent_outputs_for_addresses(
+            &legacy,
+            target,
+            confirmations_policy,
+            SpendPurpose::Shielding,
+            CoinbaseFilter::AllTransparentOutputs,
+            LockFilter::Policy(&LockedInputPolicy::Exclude),
+        )
+        .map_err(ShieldableValueError::Source)?;
+    let mut values = HashMap::new();
+    for output in outputs {
+        let value = values.entry(output.recipient()).or_insert(Zatoshis::ZERO);
+        *value = (*value + output.value()).ok_or(ShieldableValueError::Overflow)?;
+    }
+    Ok(values)
+}
+
+/// Selects the legacy transparent addresses a shielding transaction spends from.
+///
+/// An address qualifies when the value it may shield now, its entry in `shieldable` (see
+/// [`shieldable_values`]), is at least `shielding_threshold`. If a specific address is requested,
+/// or only one address qualifies, that address is selected. Otherwise, if any non-ephemeral
+/// addresses qualify, all of them are selected, see the warnings associated with the documentation
+/// of the `transparent_receiver` argument of `zcashlc_propose_shielding` for the privacy
+/// considerations. Finally, if only ephemeral addresses qualify, exactly one of them is selected.
+///
+/// Post-quantum receivers are never shielded: a shielding input is a legacy transparent address.
+fn shielding_sources(
+    account_receivers: TransparentBalances,
+    shieldable: &HashMap<TransparentReceiver, Zatoshis>,
+    requested: Option<TransparentAddress>,
+    shielding_threshold: Zatoshis,
+) -> Vec<TransparentAddress> {
+    let qualifies = |receiver: &TransparentReceiver| {
+        shieldable
+            .get(receiver)
+            .is_some_and(|value| *value >= shielding_threshold)
+    };
+    match requested {
+        Some(addr) => {
+            let receiver = TransparentReceiver::from(addr);
+            (account_receivers.contains_key(&receiver) && qualifies(&receiver))
+                .then_some(addr)
+                .into_iter()
+                .collect()
+        }
+        None => {
+            let (ephemeral, non_ephemeral): (Vec<_>, Vec<_>) = account_receivers
+                .into_iter()
+                .filter(|(receiver, _)| qualifies(receiver))
+                .filter_map(|(receiver, value)| {
+                    receiver.legacy().copied().map(|addr| (addr, value))
+                })
+                .partition(|(_, (origin, _))| {
+                    matches!(
+                        origin,
+                        TransparentKeyOrigin::Derived { scope } if *scope
+                            == TransparentKeyScope::EPHEMERAL
+                    )
+                });
+
+            if non_ephemeral.is_empty() {
+                ephemeral
+                    .into_iter()
+                    .take(1)
+                    .map(|(addr, _)| addr)
+                    .collect()
+            } else {
+                non_ephemeral.into_iter().map(|(addr, _)| addr).collect()
+            }
+        }
+    }
 }
 
 /// The expiry height the transaction-building FFIs ask librustzcash for, as a rule over plain
@@ -3598,6 +4241,12 @@ where
 /// double-spend the same notes.
 ///
 /// # Parameters
+/// - `seed`: the seed the spending key's account was derived from, which signs the proposal's
+///   post-quantum transparent inputs, or null when it has none. A proposal from
+///   [`zcashlc_propose_transfer`] or [`zcashlc_propose_transfer_from_uri`] spends post-quantum coins
+///   once the account's shielded funds run out. The seed is checked against the account before
+///   anything is derived from it. It is used for this call only: it is never stored, and it never
+///   enters an error message or a log line.
 /// - `spend_params`: A pointer to a buffer containing the operating system path of the Sapling
 ///   spend proving parameters, in the operating system's preferred path representation.
 /// - `spend_params_len`: the length of the `spend_params` buffer.
@@ -3612,6 +4261,19 @@ where
 /// The Sapling parameters are only loaded when the proposal has a Sapling input, payment, change
 /// or dummy output (see `zcashlc_proposal_requires_sapling_params`). For any other proposal,
 /// `spend_params` and `output_params` may be null and the files they name need not exist.
+///
+/// Besides the kinds a transaction-building failure is classified as, the error report's kind is:
+/// - [`ErrorKind::QuantumSafeSeedRequired`] when the proposal spends a post-quantum coin and `seed`
+///   is null; nothing is stored;
+/// - [`ErrorKind::QuantumSafeSeedMismatch`] when `seed` is not the account's seed, in which case
+///   nothing was derived;
+/// - [`ErrorKind::QuantumSafeAccountNotSeedDerived`] when a seed is given for an account that is not
+///   derived from a seed;
+/// - [`ErrorKind::QuantumSafeDerivationRefused`] when librustzcash refuses the derivation, which
+///   it does only for a seed outside the ZIP 32 length range, and that seed is refused as a
+///   mismatch first, so this kind is not expected here in practice;
+/// - [`ErrorKind::AccountNotFound`] when a seed is given and no account of the wallet matches the
+///   spending key.
 ///
 /// # Safety
 ///
@@ -3647,6 +4309,11 @@ where
 ///   function call.
 /// - The total size `output_params_len` must be no larger than `isize::MAX`. See the safety
 ///   documentation of pointer::offset.
+/// - `seed` must be null, or non-null and valid for reads for `seed_len` bytes, with an alignment
+///   of `1`.
+/// - The memory referenced by `seed` must not be mutated for the duration of the function call.
+/// - The total size `seed_len` must be no larger than `isize::MAX`. See the safety documentation
+///   of pointer::offset.
 ///
 /// `size_bound` is checked before anything is built, as for [`zcashlc_propose_transfer`]; all
 /// `-1` checks consensus only, which the builder does regardless.
@@ -3666,12 +4333,17 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
     network_id: u32,
     ovk_policy: u32,
     size_bound: ffi::FfiTransactionSizeBound,
+    seed: *const u8,
+    seed_len: usize,
 ) -> *mut ffi::TxIds {
     const CONTEXT: &str = "create_proposed_transactions";
 
     let res = catch_panic(|| {
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
+        // The seed is copied into a value that erases it when dropped, at the end of this call.
+        let seed = (!seed.is_null())
+            .then(|| Secret::new((unsafe { slice::from_raw_parts(seed, seed_len) }).to_vec()));
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
         let ovk_policy = parse_ovk_policy(ovk_policy)?;
@@ -3699,6 +4371,8 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
         let proposal = proposal_proto.try_into_standard_proposal(&network, &db_data)?;
         size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
         let usk = unsafe { decode_usk(usk_ptr, usk_len) }?;
+        let spending_keys = quantum_safe::spending_keys(&db_data, usk, seed)
+            .map_err(|e| e.into_ffi_error(CONTEXT))?;
         let expiry_height = requested_expiry_height(&network, &db_data, &proposal);
 
         let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -3708,7 +4382,7 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
             &mut system_rng(),
             &prover,
             &prover,
-            &SpendingKeys::from_unified_spending_key(usk),
+            &spending_keys,
             ovk_policy,
             &proposal,
             expiry_height,
@@ -3856,7 +4530,8 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
                 target_expiry_height,
                 orchard_pool_padding,
             )
-            .map_err(|e| anyhow!("Error creating PCZT from single-step proposal: {}", e))?;
+            .and_then(pczt_errors::refuse_post_quantum_outputs)
+            .map_err(|e| pczt_errors::pczt_creation_error(e).into_ffi_error())?;
 
             Ok(ffi::BoxedSlice::some(pczt.serialize().map_err(|e| {
                 anyhow!("Failed to serialize PCZT: {:?}", e)
@@ -3939,7 +4614,7 @@ pub unsafe extern "C" fn zcashlc_pczt_requires_sapling_proofs(
         let pczt_bytes = unsafe { slice::from_raw_parts(pczt_ptr, pczt_len) };
         let pczt = Pczt::parse(pczt_bytes).map_err(|e| anyhow!("Invalid PCZT: {:?}", e))?;
 
-        let prover = Prover::new(pczt);
+        let prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         Ok(prover.requires_sapling_proofs())
     });
@@ -4007,7 +4682,7 @@ pub unsafe extern "C" fn zcashlc_add_proofs_to_pczt(
         let pczt_branch_id = BranchId::try_from(*pczt.global().consensus_branch_id())
             .map_err(|_| anyhow!("PCZT has an invalid consensus branch id"))?;
 
-        let mut prover = Prover::new(pczt);
+        let mut prover = Prover::new(pczt).map_err(pczt_errors::InvalidPcztError::from)?;
 
         // Orchard and Ironwood share the Orchard-family proving system. The circuit
         // governing each pool under this PCZT's consensus branch selects the proving
@@ -4341,6 +5016,9 @@ where
 
 /// Returns a list of transaction data requests that the network client should satisfy.
 ///
+/// A `TransactionsInvolvingAddress` request names the lookup address of its receiver and the kind
+/// of receiver it is: see [`ffi::TransparentReceiverKind`].
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -4367,16 +5045,18 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
                 .into_iter()
                 .map(|req| match req {
                     TransactionDataRequest::GetStatus(txid) => {
-                        ffi::TransactionDataRequest::GetStatus(txid.into())
+                        Ok(ffi::TransactionDataRequest::GetStatus(txid.into()))
                     }
                     TransactionDataRequest::Enhancement(txid) => {
-                        ffi::TransactionDataRequest::Enhancement(txid.into())
+                        Ok(ffi::TransactionDataRequest::Enhancement(txid.into()))
                     }
                     TransactionDataRequest::TransactionsInvolvingAddress(v) => {
-                        ffi::TransactionDataRequest::TransactionsInvolvingAddress {
-                            address: CString::new(v.address().encode(&network))
-                                .unwrap()
-                                .into_raw(),
+                        // A server is asked about every receiver by its lookup address, which for
+                        // a post-quantum receiver is a Unified Address holding only that receiver.
+                        let address = CString::new(v.lookup_address(&network).encode())?;
+                        Ok(ffi::TransactionDataRequest::TransactionsInvolvingAddress {
+                            address: address.into_raw(),
+                            receiver_kind: ffi::TransparentReceiverKind::of(&v.address()),
                             block_range_start: v.block_range_start().into(),
                             block_range_end: v
                                 .block_range_end()
@@ -4394,13 +5074,172 @@ pub unsafe extern "C" fn zcashlc_transaction_data_requests(
                             output_status_filter: ffi::OutputStatusFilter::from_rust(
                                 v.output_status_filter().clone(),
                             ),
-                        }
+                        })
                     }
                 })
-                .collect(),
+                .collect::<anyhow::Result<Vec<_>>>()?,
         ))
     });
     unwrap_exc_or_null(res)
+}
+
+/// Records that the caller checked the transactions involving the receiver of a
+/// `TransactionsInvolvingAddress` request through `as_of_height`, the last height of the request's
+/// range.
+///
+/// The request is rebuilt from the fields `zcashlc_transaction_data_requests` returned for it:
+/// `address`, `block_range_start`, `block_range_end` and `request_at` (both `-1` when absent),
+/// `tx_status_filter` and `output_status_filter`. `address` must be the request's lookup address
+/// exactly as returned.
+///
+/// For a post-quantum receiver, call it only after the server's whole reply to the request is
+/// stored with [`zcashlc_store_pq_history`], even when the reply was empty, with `as_of_height`
+/// the request's `block_range_end - 1`. The request may be passed back with a smaller
+/// `block_range_end`, covering the first part of the listed range: its receiver, start, request
+/// time and filters stay the same, `as_of_height` is then its end - 1, and the wallet's next
+/// request for the receiver starts after it. Never call it after a request the server cannot
+/// serve, a partial or failed reply, or a failed store.
+///
+/// Returns `true` on success. Returns `false`, with the last error set, when the fields are not
+/// those of a request (an address that is not a lookup address, an end or a request time out of
+/// range), or when the wallet refuses the notification, as it does for an `as_of_height` other
+/// than the last height of a request that has an end (for a request without one, `block_range_end`
+/// of `-1`, its `as_of_height` is not compared with an end), or fails to record it.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `address` must be non-null and must point to a null-terminated UTF-8 string.
+/// - The memory referenced by `address` must not be mutated for the duration of the function call.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the wallet, then the fields of the request it names
+pub unsafe extern "C" fn zcashlc_notify_address_checked(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    address: *const c_char,
+    block_range_start: u32,
+    block_range_end: i64,
+    request_at: i64,
+    tx_status_filter: ffi::TransactionStatusFilter,
+    output_status_filter: ffi::OutputStatusFilter,
+    as_of_height: u32,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let address = unsafe { CStr::from_ptr(address) }.to_str()?;
+        let fields = pq_history::RequestFields::from_ffi(
+            block_range_start,
+            block_range_end,
+            request_at,
+            tx_status_filter.into_rust(),
+            output_status_filter.into_rust(),
+        )?;
+        let as_of_height = BlockHeight::from_u32(as_of_height);
+        let request = pq_history::address_request(&network, address, fields)?;
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+
+        db_data.notify_address_checked(request, as_of_height)?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
+}
+
+/// Stores the server's reply to a post-quantum history request, each transaction the way
+/// [`zcashlc_decrypt_and_store_transaction`] stores one, in the order librustzcash requires for
+/// post-quantum history: increasing mined height, transactions with no mined height last, and
+/// within one block each transaction after the transactions of the reply whose outputs it spends.
+/// The server chooses the order of its reply, and ordering it takes O(n log n) time for its `n`
+/// transactions and their inputs, whatever that order.
+///
+/// The reply is passed as one buffer, `tx_bytes`, holding the encodings of its transactions one
+/// after the other, and `txs`, one entry per transaction in the same order, giving the length of
+/// its encoding and its mined height. Every transaction is parsed before any is stored, so a reply
+/// with a transaction that cannot be parsed stores nothing. An empty reply stores nothing and
+/// succeeds.
+///
+/// Nothing is recorded as checked: on success, call [`zcashlc_notify_address_checked`] for the
+/// request. The caller bounds the reply before calling this.
+///
+/// Returns `true` on success. Returns `false` on error, with the last error set; the error report's
+/// kind is:
+/// - [`ErrorKind::PqHistoryTransactionInvalid`](error_report::ErrorKind::PqHistoryTransactionInvalid)
+///   when a transaction of the reply cannot be parsed or is longer than the largest block.
+/// - `Unclassified` when the lengths in `txs` do not add up to `tx_bytes_len`, a mined height is
+///   above the largest block height, or storing a transaction fails.
+///
+/// In every case nothing of the reply is stored: the reply is parsed whole before the wallet is
+/// opened, and stored in one database transaction.
+///
+/// # Safety
+///
+/// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
+///   alignment of `1`. Its contents must be a string representing a valid system path in the
+///   operating system's preferred representation.
+/// - The memory referenced by `db_data` must not be mutated for the duration of the function call.
+/// - The total size `db_data_len` must be no larger than `isize::MAX`. See the safety
+///   documentation of pointer::offset.
+/// - `tx_bytes` must be valid for reads for `tx_bytes_len` bytes, and it must have an alignment of
+///   `1`; it may be null when `tx_bytes_len` is zero.
+/// - `txs` must be valid for reads for `txs_len` values of [`ffi::PqHistoryTransaction`], and it
+///   must be properly aligned; it may be null when `txs_len` is zero.
+/// - The memory referenced by `tx_bytes` and `txs` must not be mutated for the duration of the
+///   function call.
+/// - The total sizes `tx_bytes_len` and `txs_len * mem::size_of::<PqHistoryTransaction>()` must be
+///   no larger than `isize::MAX`. See the safety documentation of pointer::offset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_store_pq_history(
+    db_data: *const u8,
+    db_data_len: usize,
+    network_id: u32,
+    tx_bytes: *const u8,
+    tx_bytes_len: usize,
+    txs: *const ffi::PqHistoryTransaction,
+    txs_len: usize,
+) -> bool {
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        let tx_bytes: &[u8] = if tx_bytes_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(tx_bytes, tx_bytes_len) }
+        };
+        let txs: &[ffi::PqHistoryTransaction] = if txs_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(txs, txs_len) }
+        };
+        let txs = txs
+            .iter()
+            .map(|tx| {
+                Ok((
+                    tx.tx_len,
+                    pq_history::mined_height_from_ffi(tx.mined_height)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, pq_history::ReplyError>>()
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+
+        // Parsed in full before the wallet is opened, so that a malformed reply touches nothing.
+        let reply = pq_history::read_reply(tx_bytes, &txs)
+            .map_err(pq_history::ReplyError::into_ffi_error)?;
+        if reply.is_empty() {
+            return Ok(true);
+        }
+        let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        // One database transaction for the whole reply, so that a failure partway stores none of
+        // it, and the reply is written once instead of once per transaction.
+        db_data.transactionally::<_, _, SqliteClientError>(|wdb| {
+            pq_history::store_history(&network, wdb, reply)
+        })?;
+        Ok(true)
+    });
+    unwrap_exc_or(res, false)
 }
 
 /// Detects notes with corrupt witnesses, and adds the block ranges corresponding to the corrupt
@@ -6502,6 +7341,95 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_update_transparent_address_transac
     unwrap_exc_or_null(res)
 }
 
+/// The `max_transactions` of [`zcashlc_tor_lwd_conn_fetch_pq_history`] that sets no count limit.
+pub const PQ_HISTORY_NO_COUNT_LIMIT: u32 = 0;
+
+/// Fetches a server's reply to a post-quantum history request over the Tor connection, read no
+/// further than the caller reads such a reply.
+///
+/// Asks the server for the transactions involving the post-quantum receiver whose canonical lookup
+/// address on the network is `lookup_address`, from `start_height` through `end_height`, both
+/// included, as the SDK asks `GetTaddressTransactions` over plain gRPC. A legacy transparent
+/// address is refused. The reply is read until its first transaction that passes one of the limits
+/// the caller applies to such a reply, which it passes in: the transaction is one more than
+/// `max_transactions` (no count limit applies when that is [`PQ_HISTORY_NO_COUNT_LIMIT`]), it is
+/// longer than `max_transaction_bytes`, or it takes the bytes charged for the reply past
+/// `byte_budget`, each transaction charged its length but no less than `min_transaction_bytes`.
+/// That transaction is kept and the rest of the reply is not read, so that a caller that applies
+/// the same limits to what this returns, as it applies them to a stream, meets that transaction and
+/// decides on it. Nothing else is decided here: the transactions are returned in the order the
+/// server sent them, each as the server sent it, with the height the server reports for it.
+///
+/// Returns null on error, with the last error set, which names no address: `lookup_address` is not
+/// the lookup address of a post-quantum receiver on the network, `end_height` is below
+/// `start_height`, `min_transaction_bytes` is zero, `lwd_conn` is null, the server fails the
+/// request, or the deadline of a connection that has one passes before the reply is read.
+///
+/// # Safety
+///
+/// - `lwd_conn` must be a non-null pointer returned by a `zcashlc_*` method with
+///   return type `*mut tor::LwdConn` that has not previously been freed.
+/// - `lwd_conn` must not be passed to two FFI calls at the same time.
+/// - `lookup_address` must be non-null and must point to a null-terminated string that is not
+///   mutated for the duration of the function call.
+/// - Call [`zcashlc_free_pq_history_raw_transactions`](ffi::zcashlc_free_pq_history_raw_transactions)
+///   to free the memory associated with the returned pointer when done using it.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // the connection and network, the request, then the limits
+pub unsafe extern "C" fn zcashlc_tor_lwd_conn_fetch_pq_history(
+    lwd_conn: *mut tor::LwdConn,
+    network_id: u32,
+    lookup_address: *const c_char,
+    start_height: u32,
+    end_height: u32,
+    max_transactions: u32,
+    byte_budget: u64,
+    max_transaction_bytes: u64,
+    min_transaction_bytes: u64,
+) -> *mut ffi::PqHistoryRawTransactions {
+    // SAFETY: We ensure unwind safety by:
+    // - using `*mut tor::LwdConn` and respecting mutability rules on the Swift side, to
+    //   avoid observing the effects of a panic in another thread.
+    // - discarding the `tor::LwdConn` whenever we get an error that is due to a panic.
+    let lwd_conn = AssertUnwindSafe(lwd_conn);
+
+    let res = catch_panic(|| {
+        let network = parse_network(network_id)?;
+        // A string that is not UTF-8 is not a lookup address either.
+        let lookup_address = if lookup_address.is_null() {
+            Err(tor_reply::RequestError::NotALookupAddress)
+        } else {
+            unsafe { CStr::from_ptr(lookup_address) }
+                .to_str()
+                .map_err(|_| tor_reply::RequestError::NotALookupAddress)
+        }
+        .map_err(tor_reply::FetchError::from)?;
+        let request = tor_reply::HistoryRequest::new(
+            &network,
+            lookup_address,
+            BlockHeight::from_u32(start_height),
+            BlockHeight::from_u32(end_height),
+        )
+        .map_err(tor_reply::FetchError::from)?;
+        let max_transactions = match max_transactions {
+            PQ_HISTORY_NO_COUNT_LIMIT => None,
+            limit => NonZeroU32::new(limit),
+        };
+        let limits = tor_reply::ReplyLimits::new(
+            max_transactions,
+            tor_reply::ByteCount::new(byte_budget),
+            tor_reply::ByteCount::new(max_transaction_bytes),
+            tor_reply::ByteCount::new(min_transaction_bytes),
+        )
+        .map_err(tor_reply::FetchError::from)?;
+        let lwd_conn = unsafe { lwd_conn.as_mut() }.ok_or(tor_reply::FetchError::NoConnection)?;
+
+        let reply = tor_reply::read_bounded(lwd_conn, &network, &request, limits)?;
+        Ok(ffi::PqHistoryRawTransactions::ptr_from_vec(reply))
+    });
+    unwrap_exc_or_null(res)
+}
+
 /// Checks to find any UTXOs associated with the given transparent address.
 ///
 /// This check will cover the block range starting at the exposure height for that address, if
@@ -6550,7 +7478,9 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_fetch_utxos_by_address(
         let addr = TransparentAddress::decode(&network, addr_str)?;
 
         let mut found = None;
-        if let Some(meta) = db_data.get_transparent_address_metadata(account_uuid, &addr)? {
+        if let Some(meta) = db_data
+            .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
+        {
             lwd_conn.with_taddress_utxos(
                 &network,
                 addr,
@@ -6693,7 +7623,7 @@ pub unsafe extern "C" fn zcashlc_tor_lwd_conn_check_single_use_taddr(
                 let offset_blocks = blocks_since_exposure.log2();
                 let offset_seconds =
                     single_use_taddr_check_offset_seconds(&network, cur_height, offset_blocks);
-                db_data.schedule_next_check(&addr, offset_seconds)?;
+                db_data.schedule_next_check(&TransparentReceiver::from(addr), offset_seconds)?;
             }
         }
 
@@ -6835,7 +7765,7 @@ unsafe fn schedule_single_use_taddr_check_with_rng(
         .chain_height()?
         .ok_or(SqliteClientError::ChainHeightUnknown)?;
     let meta = db_data
-        .get_transparent_address_metadata(account_uuid, &addr)?
+        .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
         .ok_or_else(|| anyhow!("{addr_str} is not an address of the account"))?;
 
     let blocks_since_exposure = match meta.exposure() {
@@ -6848,7 +7778,7 @@ unsafe fn schedule_single_use_taddr_check_with_rng(
     // log2(blocks_since_exposure) additional blocks.
     let offset_blocks = blocks_since_exposure.log2();
     let offset_seconds = single_use_taddr_check_offset_seconds(&network, cur_height, offset_blocks);
-    db_data.schedule_next_check(&addr, offset_seconds)?;
+    db_data.schedule_next_check(&TransparentReceiver::from(addr), offset_seconds)?;
 
     Ok(true)
 }
@@ -6887,7 +7817,9 @@ pub unsafe extern "C" fn zcashlc_transparent_address_utxo_start_height(
         let addr_str = unsafe { CStr::from_ptr(address).to_str()? };
         let addr = TransparentAddress::decode(&network, addr_str)?;
 
-        let Some(meta) = db_data.get_transparent_address_metadata(account_uuid, &addr)? else {
+        let Some(meta) = db_data
+            .get_transparent_address_metadata(account_uuid, &TransparentReceiver::from(addr))?
+        else {
             return Ok(-1);
         };
         let start = match meta.exposure() {
@@ -7015,19 +7947,36 @@ fn network_type_for_id(network_id: u32) -> Option<NetworkType> {
     }
 }
 
+/// Result of [`zcashlc_set_custom_network`]: the custom network is registered, either fresh or
+/// identical to the registration already in place.
+pub const CUSTOM_NETWORK_REGISTERED: i32 = 0;
+
+/// Result of [`zcashlc_set_custom_network`]: the custom network is registered and replaced a
+/// different registration, which is a host configuration bug.
+pub const CUSTOM_NETWORK_REPLACED: i32 = 1;
+
+/// Result of [`zcashlc_set_custom_network`]: the custom network is refused and nothing is
+/// registered. The heights go backwards (an upgrade's height is below the height of an earlier
+/// upgrade), the base network is invalid, or the lock is poisoned.
+pub const CUSTOM_NETWORK_REFUSED: i32 = -1;
+
 /// Registers the **custom network** resolved for `network_id` [`NETWORK_ID_REGTEST`], which every
 /// subsequent `zcashlc_*` call resolves through [`parse_network`]. `base_network_id` selects the base
 /// identity — address encoding and `chainName` — as mainnet (1), testnet (0), or regtest (2); the
-/// activation heights are custom regardless. Each height argument is a block height, or a negative value
-/// meaning "not activated on this network"; set them to mirror the `nuparams` of the node /
-/// `lightwalletd` being connected to. Idempotent; intended to be called once at init.
+/// activation heights are custom regardless. Each height argument is a block height, or a negative
+/// value for an upgrade without a height of its own; set them to mirror the `nuparams` of the node /
+/// `lightwalletd` being connected to. Network upgrades activate in order: an upgrade without a height
+/// activates together with the next upgrade that has one, and an upgrade after the last one with a
+/// height does not activate on this network. Idempotent; intended to be called once at init.
 ///
-/// Returns `true` on a fresh registration or an identical re-registration. Returns `false` on an
-/// invalid `base_network_id`, a poisoned lock, or when the call **replaced a different existing
-/// configuration** — the replacement is still applied (last writer wins, since per-instance state
-/// such as checkpoint sources follows the newest `Initializer`), but the caller should treat a
-/// conflicting re-registration as a host configuration bug: the parameters are process-global, so
-/// two live instances with different custom networks cannot both be honored.
+/// Returns [`CUSTOM_NETWORK_REGISTERED`] on a fresh registration or an identical re-registration,
+/// [`CUSTOM_NETWORK_REPLACED`] when the call replaced a different existing configuration, and
+/// [`CUSTOM_NETWORK_REFUSED`], registering nothing, on an invalid `base_network_id`, on heights that
+/// go backwards (an upgrade's height below the height of an earlier upgrade) or on a poisoned lock.
+/// A replacement is still applied (last writer wins, since per-instance state such as checkpoint
+/// sources follows the newest `Initializer`), but the caller should treat a conflicting
+/// re-registration as a host configuration bug: the parameters are process-global, so two live
+/// instances with different custom networks cannot both be honored.
 #[unsafe(no_mangle)]
 pub extern "C" fn zcashlc_set_custom_network(
     base_network_id: u32,
@@ -7042,37 +7991,45 @@ pub extern "C" fn zcashlc_set_custom_network(
     nu6_2: i64,
     nu6_3: i64,
     nu7: i64,
-) -> bool {
+    nu8: i64,
+) -> i32 {
     fn height(value: i64) -> Option<BlockHeight> {
         u32::try_from(value).ok().map(BlockHeight::from_u32)
     }
 
     let Some(base) = network_type_for_id(base_network_id) else {
-        return false;
+        return CUSTOM_NETWORK_REFUSED;
     };
+    let heights = [
+        (NetworkUpgrade::Overwinter, height(overwinter)),
+        (NetworkUpgrade::Sapling, height(sapling)),
+        (NetworkUpgrade::Blossom, height(blossom)),
+        (NetworkUpgrade::Heartwood, height(heartwood)),
+        (NetworkUpgrade::Canopy, height(canopy)),
+        (NetworkUpgrade::Nu5, height(nu5)),
+        (NetworkUpgrade::Nu6, height(nu6)),
+        (NetworkUpgrade::Nu6_1, height(nu6_1)),
+        (NetworkUpgrade::Nu6_2, height(nu6_2)),
+        (NetworkUpgrade::Nu6_3, height(nu6_3)),
+        (NetworkUpgrade::Nu7, height(nu7)),
+        (NetworkUpgrade::Nu8, height(nu8)),
+    ];
 
-    let local = LocalNetwork {
-        overwinter: height(overwinter),
-        sapling: height(sapling),
-        blossom: height(blossom),
-        heartwood: height(heartwood),
-        canopy: height(canopy),
-        nu5: height(nu5),
-        nu6: height(nu6),
-        nu6_1: height(nu6_1),
-        nu6_2: height(nu6_2),
-        nu6_3: height(nu6_3),
-        nu7: height(nu7),
-        nu8: None,
+    let Ok(local) = custom_network::local_network_from_heights(&heights) else {
+        return CUSTOM_NETWORK_REFUSED;
     };
 
     match CUSTOM_PARAMS.write() {
         Ok(mut guard) => {
             let replaced_different = matches!(*guard, Some(existing) if existing != (base, local));
             *guard = Some((base, local));
-            !replaced_different
+            if replaced_different {
+                CUSTOM_NETWORK_REPLACED
+            } else {
+                CUSTOM_NETWORK_REGISTERED
+            }
         }
-        Err(_) => false,
+        Err(_) => CUSTOM_NETWORK_REFUSED,
     }
 }
 
@@ -7172,6 +8129,90 @@ mod tests {
     use super::*;
     use tracing::Level;
     use zcash_address::unified::{self, Container as _, Encoding as _};
+    use zcash_client_backend::data_api::chain;
+
+    /// Swift rewinds the scan on a continuity failure and surfaces every other scan failure, so
+    /// the prefix that tells them apart must follow upstream's own classification exactly. A
+    /// wallet error is never a continuity failure, whatever its text says.
+    #[test]
+    fn only_continuity_scan_errors_carry_the_continuity_prefix() {
+        use incrementalmerkletree::{Address, Level};
+        use zcash_client_backend::scanning::ScanError;
+
+        let at_height = BlockHeight::from_u32(20);
+        let scan_errors = vec![
+            ScanError::PrevHashMismatch { at_height },
+            ScanError::BlockHashMismatch {
+                at_height,
+                stored: BlockHash([1; 32]),
+                scanned: BlockHash([2; 32]),
+            },
+            ScanError::CommitmentTreeConflict {
+                pool: ShieldedPool::Orchard,
+                at_height,
+                address: Address::from_parts(Level::from(3), 0),
+            },
+            ScanError::BlockHeightDiscontinuity {
+                prev_height: at_height,
+                new_height: BlockHeight::from_u32(22),
+            },
+            ScanError::TreeSizeMismatch {
+                protocol: ShieldedPool::Sapling,
+                at_height,
+                given: 5,
+                computed: 6,
+            },
+            ScanError::TreeSizeUnknown {
+                protocol: ShieldedPool::Orchard,
+                at_height,
+            },
+            ScanError::TreeSizeInvalid {
+                protocol: ShieldedPool::Orchard,
+                at_height,
+            },
+            ScanError::TreeSizeOverflow {
+                protocol: ShieldedPool::Sapling,
+                at_height,
+            },
+            ScanError::EncodingInvalid {
+                at_height,
+                txid: TxId::from_bytes([0; 32]),
+                pool_type: ShieldedPool::Sapling,
+                index: 0,
+            },
+            // The manifest always enables `transparent-inputs` on `zcash_client_backend`, which is
+            // what defines this variant, so it needs no cfg here.
+            ScanError::TransparentPrevoutInvalid {
+                at_height,
+                txid: TxId::from_bytes([0; 32]),
+                index: 0,
+            },
+        ];
+
+        let mut continuity_count = 0;
+        for scan_error in scan_errors {
+            let is_continuity = scan_error.is_continuity_error();
+            continuity_count += usize::from(is_continuity);
+            let error = scan_blocks_error(chain::error::Error::<String, String>::Scan(scan_error));
+            let message = error.to_string();
+            assert_eq!(
+                message.starts_with("SCAN_CONTINUITY: "),
+                is_continuity,
+                "unexpected classification of {message}",
+            );
+            assert!(message.contains("Error while scanning blocks: "));
+        }
+        assert_eq!(continuity_count, 5);
+
+        let wallet = scan_blocks_error(chain::error::Error::<String, String>::Wallet(
+            "The parent hash of proposed block does not correspond".to_string(),
+        ));
+        assert!(!wallet.to_string().starts_with(SCAN_CONTINUITY_PREFIX));
+        let source = scan_blocks_error(chain::error::Error::<String, String>::BlockSource(
+            "missing block".to_string(),
+        ));
+        assert!(!source.to_string().starts_with(SCAN_CONTINUITY_PREFIX));
+    }
 
     /// The C callers select the outgoing viewing key policy by number; only the two documented
     /// values are accepted, so a caller asking for an unrecoverable send is never silently given
@@ -7182,6 +8223,68 @@ mod tests {
         assert!(matches!(parse_ovk_policy(1).unwrap(), OvkPolicy::Discard));
         assert!(parse_ovk_policy(2).is_err());
         assert!(parse_ovk_policy(u32::MAX).is_err());
+    }
+
+    /// Every FFI function that takes a unified spending key decodes it with `decode_usk`, and each
+    /// assumes the key holds all three spending keys, as every key the Swift layer derives does.
+    /// The key type itself now also encodes a key for any non-empty subset of the protocols, so a
+    /// key without one of them must still be refused when it is decoded.
+    #[test]
+    fn decode_usk_refuses_a_key_without_every_component() {
+        let full = UnifiedSpendingKey::from_seed(&MainNetwork, &[7u8; 32], zip32::AccountId::ZERO)
+            .expect("a spending key derives");
+        let decode = |usk: &UnifiedSpendingKey| {
+            let bytes = usk.to_bytes(Era::Orchard);
+            let bytes = bytes.expose_secret();
+            unsafe { decode_usk(bytes.as_ptr(), bytes.len()) }
+        };
+
+        assert!(decode(&full).is_ok());
+
+        let partial = [
+            UnifiedSpendingKey::from_parts(None, full.sapling().cloned(), full.orchard().cloned()),
+            UnifiedSpendingKey::from_parts(
+                full.transparent().cloned(),
+                None,
+                full.orchard().cloned(),
+            ),
+            UnifiedSpendingKey::from_parts(
+                full.transparent().cloned(),
+                full.sapling().cloned(),
+                None,
+            ),
+        ];
+        for (missing, usk) in ["transparent", "Sapling", "Orchard"]
+            .into_iter()
+            .zip(partial)
+        {
+            let usk = usk.expect("a partial key builds");
+            let err = decode(&usk).expect_err("a key without every component is refused");
+            assert!(
+                err.to_string().contains(missing),
+                "the error names the missing {missing} key: {err}"
+            );
+        }
+    }
+
+    /// The Swift layer stops on a priority code it does not know, so every priority, including
+    /// `Anchor`, must reach it as one of the seven codes it has always had. `Anchor` ranges lie in
+    /// the chain-tip window, so they take the `ChainTip` code.
+    #[test]
+    fn scan_priorities_keep_the_codes_the_swift_layer_knows() {
+        let codes = [
+            (ScanPriority::Ignored, 0),
+            (ScanPriority::Scanned, 10),
+            (ScanPriority::Historic, 20),
+            (ScanPriority::OpenAdjacent, 30),
+            (ScanPriority::FoundNote, 40),
+            (ScanPriority::ChainTip, 50),
+            (ScanPriority::Anchor, 50),
+            (ScanPriority::Verify, 60),
+        ];
+        for (priority, code) in codes {
+            assert_eq!(scan_priority_code(priority), code, "{priority:?}");
+        }
     }
 
     /// Only the production network gets the ZIP 318 grid, whose anonymity set depends on every
@@ -7200,26 +8303,151 @@ mod tests {
         assert_eq!(TEST_ANCHOR_RETENTION_INTERVAL.block_count().get(), 12);
     }
 
+    /// Heights that go backwards (NU6 below NU5) are refused: nothing is registered, and a
+    /// following resolve still sees the previous registration.
+    #[test]
+    fn a_custom_network_with_backwards_heights_is_refused_and_registers_nothing() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                7,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(
+            params.activation_height(NetworkUpgrade::Nu5),
+            Some(BlockHeight::from_u32(7))
+        );
+    }
+
+    /// A refusal on a fresh slot leaves it unregistered.
+    #[test]
+    fn a_refused_custom_network_leaves_the_slot_unregistered() {
+        let _custom_network = lock_custom_network();
+        *CUSTOM_PARAMS.write().unwrap() = None;
+
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                50,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1
+            ),
+            CUSTOM_NETWORK_REFUSED
+        );
+        assert!(parse_network(NETWORK_ID_REGTEST).is_err());
+    }
+
+    /// An unknown base network is refused.
+    #[test]
+    fn a_custom_network_with_an_invalid_base_network_is_refused() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(99, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1),
+            CUSTOM_NETWORK_REFUSED
+        );
+    }
+
+    /// The default heights register, the same registration again is `REGISTERED`, and a different
+    /// one replaces it and says so.
+    #[test]
+    fn a_custom_network_reports_registered_and_replaced() {
+        let _custom_network = lock_custom_network();
+        *CUSTOM_PARAMS.write().unwrap() = None;
+
+        let register = |nu5: i64| {
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                nu5,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+            )
+        };
+        assert_eq!(register(1), CUSTOM_NETWORK_REGISTERED);
+        assert_eq!(register(1), CUSTOM_NETWORK_REGISTERED);
+        assert_eq!(register(2), CUSTOM_NETWORK_REPLACED);
+        assert_eq!(register(2), CUSTOM_NETWORK_REGISTERED);
+    }
+
     /// The NU7 height a host passes to `zcashlc_set_custom_network` selects the NU7 branch from
     /// that height, and a negative height leaves NU7 not activated.
     #[test]
     fn the_custom_network_takes_its_nu7_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
 
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_REGTEST,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            300,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 300, -1,),
+            CUSTOM_NETWORK_REGISTERED
+        );
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(
             params.activation_height(NetworkUpgrade::Nu7),
@@ -7234,31 +8462,77 @@ mod tests {
             BranchId::Nu7
         );
 
-        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1);
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1, -1);
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(params.activation_height(NetworkUpgrade::Nu7), None);
     }
 
-    /// NU8 is not part of the FFI contract of a custom network: the network a host registers
-    /// never activates it, so the branch id stays NU7's however far past NU7 the chain goes.
+    /// The NU8 height a host passes to `zcashlc_set_custom_network` selects the NU8 branch from
+    /// that height, a negative height leaves NU8 not activated, and the built-in networks keep
+    /// librustzcash's NU8 heights: 3,685,000 on mainnet and 4,726,000 on testnet.
     #[test]
-    fn the_custom_network_never_activates_nu8() {
+    fn the_custom_network_takes_its_nu8_height_from_the_ffi() {
         let _custom_network = lock_custom_network();
 
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_REGTEST,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            300,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_REGTEST,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                -1,
+                1_000,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(
+            params.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(1_000))
+        );
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(999)),
+            BranchId::Nu6_3
+        );
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(1_000)),
+            BranchId::Nu8
+        );
+
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, -1, -1);
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
+
+        // The built-in networks keep the heights librustzcash sets for them, whatever a custom
+        // network was given.
+        assert_eq!(
+            MainNetwork.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(3_685_000))
+        );
+        assert_eq!(
+            TestNetwork.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(4_726_000))
+        );
+    }
+
+    /// A custom network registered with no NU8 height, as every caller from before the `nu8`
+    /// argument passes it, never activates NU8: its branch stays NU7's however far past NU7 the
+    /// chain goes.
+    #[test]
+    fn a_custom_network_without_an_nu8_height_never_activates_nu8() {
+        let _custom_network = lock_custom_network();
+
+        assert_eq!(
+            zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 300, -1),
+            CUSTOM_NETWORK_REGISTERED
+        );
         let params = parse_network(NETWORK_ID_REGTEST).unwrap();
         assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
         assert_eq!(
@@ -7271,23 +8545,10 @@ mod tests {
     /// encoding, so it must not inherit the production grid along with that identity.
     #[test]
     fn a_mainnet_based_custom_network_is_not_the_production_network() {
-        let height = Some(BlockHeight::from_u32(1));
         let custom = NetworkParams::Custom {
             base: NetworkType::Main,
-            local: LocalNetwork {
-                overwinter: height,
-                sapling: height,
-                blossom: height,
-                heartwood: height,
-                canopy: height,
-                nu5: height,
-                nu6: height,
-                nu6_1: height,
-                nu6_2: height,
-                nu6_3: height,
-                nu7: height,
-                nu8: None,
-            },
+            local: LocalNetwork::new(&[(NetworkUpgrade::Nu7, BlockHeight::from_u32(1))])
+                .expect("one step activates every upgrade through NU7"),
         };
         assert_eq!(
             anchor_retention_interval(custom),
@@ -7397,7 +8658,7 @@ mod tests {
     /// all-zero report, which is not: a caller about to change the wallet refuses on it.
     #[test]
     fn a_stop_reports_what_it_found() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         // A handle dials nothing until a pass is spawned. Port 9 is the discard port, so a stray
         // connection would fail fast.
         let host = "127.0.0.1";
@@ -7436,7 +8697,7 @@ mod tests {
             zcashlc_slipstream_stop_for_wallet_change,
         ];
         for stop in stops {
-            let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+            let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
             // A handle dials nothing until a pass is spawned. Port 9 makes a stray connection fail.
             let host = "127.0.0.1";
             let handle = unsafe {
@@ -8246,8 +9507,8 @@ mod tests {
     /// about the key either.
     #[test]
     fn import_account_ufvk_error_omits_the_input() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
-        let treestate = crate::voting::test_support::synthetic_tree_state(1_000_000);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let treestate = crate::test_support::synthetic_tree_state(1_000_000);
         let account_name = CString::new("account").expect("the name has no interior NUL");
 
         for (input, case) in undecodable_testnet_ufvks() {
@@ -8281,7 +9542,7 @@ mod tests {
     /// the key, and no part of what the decoder reports about it.
     #[test]
     fn slipstream_start_ufvk_error_omits_the_input() {
-        let (_dir, db_path) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db_path) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         // A handle dials nothing until a pass is spawned, and a start that cannot decode its key
         // never spawns one. Port 9 is the discard port, so a stray connection would fail fast.
         let host = "127.0.0.1";
@@ -8333,7 +9594,7 @@ mod tests {
     /// A testnet wallet database holding one view-only account, with the uuid of that account.
     fn wallet_with_account() -> (tempfile::TempDir, String, [u8; 16]) {
         let (dir, db_path, account_uuid) =
-            crate::voting::test_support::temp_wallet_db_with_account(NETWORK_ID_TESTNET);
+            crate::test_support::temp_wallet_db_with_account(NETWORK_ID_TESTNET);
         let account_uuid = Uuid::parse_str(&account_uuid)
             .expect("the fixture reports a uuid")
             .into_bytes();
@@ -8576,9 +9837,23 @@ mod tests {
             TxVersion::V6 => TransactionData::<Authorized>::from_parts_v6(
                 branch, 0, expiry, None, None, None, None,
             ),
+            TxVersion::V7 => TransactionData::<Authorized>::from_parts_v7_balanced(
+                branch,
+                0,
+                expiry,
+                ZatBalance::zero(),
+                |_| None,
+                Zatoshis::ZERO,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("an empty v7 transaction balances"),
             version => TransactionData::<Authorized>::from_parts(
                 version, branch, 0, expiry, None, None, None, None,
-            ),
+            )
+            .expect("an empty transaction balances"),
         };
         let mut raw = Vec::new();
         data.freeze()
@@ -8695,17 +9970,107 @@ mod tests {
     }
 
     /// An expiry height of 0 is no expiry at all, and a transaction that is wrong on both counts is
-    /// reported for its branch.
+    /// reported for its branch. The block after 3,700,000 is under NU8, which mainnet activates at
+    /// 3,685,000, so the transaction that never expires is built for NU8.
     #[test]
     fn check_transaction_submittable_treats_expiry_zero_as_none_and_reports_the_branch_first() {
         let fixture = SubmissionFixture::mainnet(3_543_000);
 
-        let never_expires = empty_v6_transaction(BranchId::Nu7, 0);
-        assert_eq!(fixture.check(&never_expires, 3_600_000), 0);
+        let never_expires = empty_v6_transaction(BranchId::Nu8, 0);
+        assert_eq!(fixture.check(&never_expires, 3_700_000), 0);
 
         // Wrong on both counts: built for the old branch, and expired by the next block.
         let both = empty_v6_transaction(BranchId::Nu6_3, 3_543_000);
         assert_eq!(fixture.check(&both, 3_543_404), 1);
+    }
+
+    /// The wire encoding of a v7 transaction built for `branch` and expiring at `expiry`, which
+    /// spends one transparent coin the wallet does not know and pays most of it to one transparent
+    /// output. Unlike an empty transaction, its body reaches past byte 19.
+    fn v7_payment(branch: BranchId, expiry: u32) -> Vec<u8> {
+        let coin_value = Zatoshis::const_from_u64(100_000_000);
+        let paid = Zatoshis::const_from_u64(99_990_000);
+        let bundle = transparent::bundle::Bundle::<transparent::bundle::Authorized, Zatoshis>::from_legacy_parts(
+            vec![transparent::bundle::TxIn::from_parts(
+                OutPoint::new([3; 32], 0),
+                transparent::address::Script(zcash_script::script::Code(vec![])),
+                u32::MAX,
+            )],
+            vec![TxOut::new(
+                paid,
+                TransparentAddress::PublicKeyHash([7; 20]).script().into(),
+            )],
+            transparent::bundle::Authorized,
+        );
+        let transparent_balance = (coin_value - paid).expect("the coin covers the payment");
+        let data = zcash_primitives::transaction::TransactionData::<
+            zcash_primitives::transaction::Authorized,
+        >::from_parts_v7_balanced(
+            branch,
+            0,
+            BlockHeight::from_u32(expiry),
+            ZatBalance::from(transparent_balance),
+            |_| Some(coin_value),
+            Zatoshis::ZERO,
+            Some(bundle),
+            None,
+            None,
+            None,
+        )
+        .expect("the payment balances");
+        let mut raw = Vec::new();
+        data.freeze()
+            .expect("the payment freezes")
+            .write(&mut raw)
+            .expect("the payment serializes");
+        raw
+    }
+
+    /// The 32-bit little-endian word at `offset` of a raw transaction.
+    fn word_at(raw: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(raw[offset..offset + 4].try_into().expect("four bytes"))
+    }
+
+    /// A v7 transaction (ZIP 248) is judged by the expiry it carries. Its header has no lock time,
+    /// so the expiry is at byte 12, where v5 and v6 keep the lock time, and bytes 16 to 19, where v5
+    /// and v6 keep the expiry, already belong to its body. A check that reads the expiry at the v6
+    /// offset takes body bytes for it, and refused valid v7 sends as expired in the Android SDK.
+    /// Testnet activates NU8, whose transactions are v7, at 4,726,000; the heights are those of one
+    /// of the refused sends, which expired at 4,756,326.
+    #[test]
+    fn check_transaction_submittable_reads_the_expiry_of_a_v7_transaction() {
+        let fixture = SubmissionFixture::new(NETWORK_ID_TESTNET, Some(4_756_200));
+        let expiry = 4_756_326;
+        let raw = v7_payment(BranchId::Nu8, expiry);
+
+        assert_eq!(word_at(&raw, 12), expiry, "v7 keeps its expiry at byte 12");
+        let v6 = empty_v6_transaction(BranchId::Nu8, expiry);
+        assert_eq!(word_at(&v6, 16), expiry, "v6 keeps its expiry at byte 16");
+        // Only the expiry at byte 12 passes the three checks below, which pin both sides of it.
+        assert_ne!(
+            word_at(&raw, 16),
+            expiry,
+            "bytes 16 to 19 of a v7 transaction are not its expiry"
+        );
+
+        assert_eq!(fixture.check(&raw, 4_756_200), 0);
+        // It can still be mined in the block at its expiry height, and no longer after it.
+        assert_eq!(fixture.check(&raw, 4_756_325), 0);
+        assert_eq!(fixture.check(&raw, 4_756_326), 2);
+    }
+
+    /// The branch a v7 transaction carries is compared like that of any other v5 or later
+    /// encoding: one built for NU8 fits no block before NU8's activation, which mainnet has at
+    /// 3,685,000.
+    #[test]
+    fn check_transaction_submittable_compares_the_branch_of_a_v7_transaction() {
+        let fixture = SubmissionFixture::mainnet(3_684_000);
+        let raw = empty_transaction(TxVersion::V7, BranchId::Nu8, 3_690_000);
+
+        // The next block is the last one under NU7.
+        assert_eq!(fixture.check(&raw, 3_684_998), 1);
+        // The next block is the activation block.
+        assert_eq!(fixture.check(&raw, 3_684_999), 0);
     }
 
     /// A valid transaction remains submittable through the final preactivation block.
@@ -9077,7 +10442,7 @@ struct SummaryCacheEntry {
     state: u8,
     /// [#1806] `None` = a walked "no balance data yet" result, cached like any other so a
     /// fresh / just-imported wallet does not re-walk synchronously on every poll tick.
-    summary: Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
+    summary: Option<WalletSummary<AccountUuid>>,
     /// [#1806] The `is_recovering` flag captured when THIS entry's walk STARTED. A `Some`
     /// walked while recovering predates the `is_recovering 1→0` flip, so it is a STALE pre-flip
     /// summary (see [`classify_upstream`] / C1): the post-restore hold must not release on it or
@@ -9182,11 +10547,12 @@ pub struct FfiSlipstreamSnapshot {
     /// express the awaiting-resolution shift).
     pub tip_fresh: u8,
     /// [E-4] Monotonic version of the wallet's stored transaction set: bumps exactly when
-    /// enhancement stores/updates a tx, the mempool monitor stores a 0-conf hit, a range
-    /// boundary detects a reconcile-linkage transition, or the host pokes
-    /// [`zcashlc_slipstream_notify_tx_change`] after a submit. Host rule (one line):
-    /// version moved since the last poll → re-fetch transactions + publish
-    /// `foundTransactions`. Never reset while the handle lives.
+    /// enhancement stores/updates a tx, the mempool monitor stores a 0-conf hit, a stored tx is
+    /// mined or un-mined (a reorg or truncate), a range boundary detects a reconcile-linkage
+    /// transition, or the host pokes [`zcashlc_slipstream_notify_tx_change`] after a submit. A tx
+    /// that expires unmined bumps nothing. Host rule (one line): version moved since the last
+    /// poll → re-fetch transactions + publish `foundTransactions`. Never reset while the handle
+    /// lives.
     pub tx_set_version: u64,
 }
 
@@ -9679,6 +11045,10 @@ unsafe fn start_slipstream(
             )
         };
 
+        // The engine reads a network the library holds to the version 2 envelope through the
+        // library's verifier, never the version 1 envelope: handed over before the session
+        // (normally done already when the app configured OHTTP; fails closed).
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         // The OHTTP configuration the app installed, as it stands at this start: the pass keeps
         // it, and the next start reads the installed one again.
         #[allow(unused_mut)] // `mut` is only used under the `gpu` feature below.
@@ -9821,6 +11191,8 @@ unsafe fn start_slipstream(
             *h.state.lock().unwrap_or_else(|p| p.into_inner()) = SyncState::Error(2);
             return Ok(false);
         }
+        // OHTTP version 2 settings handed to the engine from now on apply from its next session.
+        ohttp_engine::session_starting();
         h.task = Some(slipstream_core::ffi_handle::spawn_supervised(
             &h.runtime,
             slipstream_core::session::run_session_with_tor_startup(
@@ -10140,7 +11512,9 @@ pub unsafe extern "C" fn zcashlc_slipstream_restore_anchor(
             slipstream_core::anchor::AnchorIntent::New
         };
 
-        // A server that is the gateway of a network the app configured is reached through OHTTP.
+        // A server that is the gateway of a network the app configured is reached through OHTTP,
+        // version 2 networks through the library's verifier (as at a sync start).
+        ohttp_pq::hand_off_to_engine(ohttp_engine::engine(), ohttp_pq::HandOff::AcceptedOnly)?;
         let ohttp = ohttp_config::installed_networks();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -10679,98 +12053,94 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
 
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
         // stale (pre-flip) cached `Some` can be told from a fresh (post-flip) one below.
-        let (resolved, walked_while_recovering): (
-            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-            bool,
-        ) = match cached {
-            None => {
-                // First call on this handle: walk synchronously and prime the cache with the
-                // walked Option in BOTH arms. [#1806] A None walk ("no balance data yet" on a
-                // fresh / just-imported wallet) is cached too, so later poll ticks serve that
-                // cached None instead of repeating this synchronous walk; the boundary/TTL
-                // refresh below then replaces it once the first scan commits real balances.
-                let path_bytes = db_path.as_os_str().as_bytes();
-                let db_data = unsafe {
-                    wallet_db(
-                        system_rng(),
-                        path_bytes.as_ptr(),
-                        path_bytes.len(),
-                        NetworkParams::Standard(network),
-                    )?
-                };
-                let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
-                let walked = db_data
-                    .get_wallet_summary(policy)
-                    .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
-                let recovering_at = snap.is_recovering == 1;
-                *handle
-                    .summary_cache
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner()) = Some(SummaryCacheEntry {
-                    captured_at: std::time::Instant::now(),
-                    ranges_completed: snap.ranges_completed,
-                    state: snap.state,
-                    summary: walked.clone(),
-                    walked_while_recovering: recovering_at,
-                });
-                (walked, recovering_at)
-            }
-            Some(entry) => {
-                let boundary_crossed =
-                    snap.ranges_completed != entry.ranges_completed || snap.state != entry.state;
-                let idle_ttl_due =
-                    snap.state != 1 && entry.captured_at.elapsed() >= SUMMARY_IDLE_TTL;
-                if (boundary_crossed || idle_ttl_due)
-                    && !handle
-                        .summary_refresh_inflight
-                        .swap(true, std::sync::atomic::Ordering::SeqCst)
-                {
-                    let cache = std::sync::Arc::clone(&handle.summary_cache);
-                    let inflight = std::sync::Arc::clone(&handle.summary_refresh_inflight);
-                    let thread_db_path = db_path.clone();
-                    let thread_policy = confirmations_policy;
-                    let (ranges_at, state_at, recovering_at) =
-                        (snap.ranges_completed, snap.state, snap.is_recovering == 1);
-                    std::thread::spawn(move || {
-                        let walk = || -> anyhow::Result<
-                            Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
-                        > {
-                            let path_bytes = thread_db_path.as_os_str().as_bytes();
-                            let db_data = unsafe {
-                                wallet_db(
-                                    system_rng(),
-                                    path_bytes.as_ptr(),
-                                    path_bytes.len(),
-                                    NetworkParams::Standard(network),
-                                )?
-                            };
-                            let policy =
-                                wallet::ConfirmationsPolicy::try_from(thread_policy)?;
-                            db_data
-                                .get_wallet_summary(policy)
-                                .map_err(|e| anyhow!("summary refresh: {}", e))
-                        };
-                        // [#1806] Store the whole walked Option: a refresh that walks to None
-                        // caches None (later ticks then serve that cached None). Only an Err
-                        // leaves the cache untouched — a contended refresh must not clobber a
-                        // good entry with nothing.
-                        if let Ok(walked) = walk() {
-                            *cache.lock().unwrap_or_else(|p| p.into_inner()) =
-                                Some(SummaryCacheEntry {
-                                    captured_at: std::time::Instant::now(),
-                                    ranges_completed: ranges_at,
-                                    state: state_at,
-                                    summary: walked,
-                                    walked_while_recovering: recovering_at,
-                                });
-                        }
-                        // Always clears — on the stored, walked-None, and Err paths alike.
-                        inflight.store(false, std::sync::atomic::Ordering::SeqCst);
+        let (resolved, walked_while_recovering): (Option<WalletSummary<AccountUuid>>, bool) =
+            match cached {
+                None => {
+                    // First call on this handle: walk synchronously and prime the cache with the
+                    // walked Option in BOTH arms. [#1806] A None walk ("no balance data yet" on a
+                    // fresh / just-imported wallet) is cached too, so later poll ticks serve that
+                    // cached None instead of repeating this synchronous walk; the boundary/TTL
+                    // refresh below then replaces it once the first scan commits real balances.
+                    let path_bytes = db_path.as_os_str().as_bytes();
+                    let db_data = unsafe {
+                        wallet_db(
+                            system_rng(),
+                            path_bytes.as_ptr(),
+                            path_bytes.len(),
+                            NetworkParams::Standard(network),
+                        )?
+                    };
+                    let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
+                    let walked = db_data
+                        .get_wallet_summary(policy)
+                        .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
+                    let recovering_at = snap.is_recovering == 1;
+                    *handle
+                        .summary_cache
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner()) = Some(SummaryCacheEntry {
+                        captured_at: std::time::Instant::now(),
+                        ranges_completed: snap.ranges_completed,
+                        state: snap.state,
+                        summary: walked.clone(),
+                        walked_while_recovering: recovering_at,
                     });
+                    (walked, recovering_at)
                 }
-                (entry.summary, entry.walked_while_recovering)
-            }
-        };
+                Some(entry) => {
+                    let boundary_crossed = snap.ranges_completed != entry.ranges_completed
+                        || snap.state != entry.state;
+                    let idle_ttl_due =
+                        snap.state != 1 && entry.captured_at.elapsed() >= SUMMARY_IDLE_TTL;
+                    if (boundary_crossed || idle_ttl_due)
+                        && !handle
+                            .summary_refresh_inflight
+                            .swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        let cache = std::sync::Arc::clone(&handle.summary_cache);
+                        let inflight = std::sync::Arc::clone(&handle.summary_refresh_inflight);
+                        let thread_db_path = db_path.clone();
+                        let thread_policy = confirmations_policy;
+                        let (ranges_at, state_at, recovering_at) =
+                            (snap.ranges_completed, snap.state, snap.is_recovering == 1);
+                        std::thread::spawn(move || {
+                            let walk = || -> anyhow::Result<Option<WalletSummary<AccountUuid>>> {
+                                let path_bytes = thread_db_path.as_os_str().as_bytes();
+                                let db_data = unsafe {
+                                    wallet_db(
+                                        system_rng(),
+                                        path_bytes.as_ptr(),
+                                        path_bytes.len(),
+                                        NetworkParams::Standard(network),
+                                    )?
+                                };
+                                let policy = wallet::ConfirmationsPolicy::try_from(thread_policy)?;
+                                let walked = db_data
+                                    .get_wallet_summary(policy)
+                                    .map_err(|e| anyhow!("summary refresh: {}", e))?;
+                                Ok(walked)
+                            };
+                            // [#1806] Store the whole walked Option: a refresh that walks to None
+                            // caches None (later ticks then serve that cached None). Only an Err
+                            // leaves the cache untouched — a contended refresh must not clobber a
+                            // good entry with nothing.
+                            if let Ok(walked) = walk() {
+                                *cache.lock().unwrap_or_else(|p| p.into_inner()) =
+                                    Some(SummaryCacheEntry {
+                                        captured_at: std::time::Instant::now(),
+                                        ranges_completed: ranges_at,
+                                        state: state_at,
+                                        summary: walked,
+                                        walked_while_recovering: recovering_at,
+                                    });
+                            }
+                            // Always clears — on the stored, walked-None, and Err paths alike.
+                            inflight.store(false, std::sync::atomic::Ordering::SeqCst);
+                        });
+                    }
+                    (entry.summary, entry.walked_while_recovering)
+                }
+            };
 
         // [#1806 / C1] Classify the resolved summary by presence + the recovery state its walk ran
         // under, then serve via the extracted, unit-tested [`serve_wallet_summary`]. A `Some` whose
@@ -10779,12 +12149,15 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
         let upstream_kind = classify_upstream(resolved.is_some(), walked_while_recovering);
         // Heights of a real (Some) upstream summary — the hold reuses them so its synthesized
         // summary carries a real, ≥0 scanned height (the Swift bridge drops `< 0` as "no data").
-        let resolved_heights: Option<(i32, i32)> = resolved.as_ref().map(|s| {
-            (
-                u32::from(s.chain_tip_height()) as i32,
-                u32::from(s.fully_scanned_height()) as i32,
-            )
-        });
+        let resolved_heights: Option<(i32, i32)> = resolved
+            .as_ref()
+            .map(|s| {
+                Ok::<_, SummaryHeightError>((
+                    ffi_summary_height(s.chain_tip_height())?,
+                    ffi_summary_height(s.fully_scanned_height())?,
+                ))
+            })
+            .transpose()?;
         let is_recovering = snap.is_recovering == 1;
 
         let (latch_before, last_is_recovering, last_heights) = {
@@ -11346,20 +12719,7 @@ mod slipstream_anchor_retention_tests {
     /// matching the engine's documented pre-B6 default behavior.
     #[test]
     fn floor_is_none_without_nu63() {
-        let no_nu63 = LocalNetwork {
-            overwinter: None,
-            sapling: None,
-            blossom: None,
-            heartwood: None,
-            canopy: None,
-            nu5: None,
-            nu6: None,
-            nu6_1: None,
-            nu6_2: None,
-            nu6_3: None,
-            nu7: None,
-            nu8: None,
-        };
+        let no_nu63 = LocalNetwork::new(&[]).expect("no step activates no upgrade");
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }
 }
@@ -11613,7 +12973,7 @@ mod block_spacing_ffi_tests {
     #[test]
     fn a_registered_custom_network_answers_with_its_own_heights() {
         let _custom_network = lock_custom_network();
-        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 300);
+        zcashlc_set_custom_network(NETWORK_ID_REGTEST, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 300, -1);
         let (mut start, mut end, mut spacing) = (0u32, 0i64, 0u32);
         assert!(unsafe {
             zcashlc_pow_target_spacing_era(
@@ -11752,6 +13112,8 @@ mod tor_http_stream_tests {
             .boxed_unsync();
 
         // Create a runtime with the timer driver (required for tokio::time::timeout)
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
 
         let mut stream_box = Box::new(super::TorHttpStream {
@@ -11816,6 +13178,8 @@ mod tor_http_stream_tests {
             .boxed_unsync();
 
         // Create a runtime with the timer driver (required for tokio::time::timeout)
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
 
         let mut stream_box = Box::new(super::TorHttpStream {
@@ -11877,6 +13241,8 @@ mod tor_http_stream_tests {
         .map_err(|_: std::io::Error| unreachable!("test chunks are all Ok"))
         .boxed_unsync();
 
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         Box::new(super::TorHttpStream {
             retry_not_before_ns: 0,
             runtime: tor_rtcompat::PreferredRuntime::create().unwrap(),
@@ -12028,6 +13394,8 @@ mod tor_http_stream_tests {
         .map_err(|_: std::io::Error| unreachable!("test chunks are all Ok"))
         .boxed_unsync();
 
+        // The library installs the process-wide TLS provider before any Tor runtime exists.
+        crate::ohttp_engine::install_tls_provider();
         let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
         let mut stream_box = Box::new(super::TorHttpStream {
             retry_not_before_ns: 0,
@@ -12283,19 +13651,21 @@ mod ohttp_single_use_taddr_timing_tests {
 
     impl Wallet {
         fn new(network_id: u32, exposed_at: u32, tip: u32) -> Self {
-            let (dir, path, account) =
-                crate::voting::test_support::temp_wallet_db_with_account(network_id);
+            let (dir, path, account) = crate::test_support::temp_wallet_db_with_account(network_id);
             let account = Uuid::parse_str(&account).unwrap().into_bytes();
             let network = parse_network(network_id).unwrap();
             let mut db = WalletDb::for_path(&path, network, SystemClock, system_rng()).unwrap();
             db.update_chain_tip(BlockHeight::from_u32(exposed_at))
                 .unwrap();
             let account_id = account_uuid_from_bytes(account.as_ptr()).unwrap();
+            // The deposit comes from outside the wallet, so no expiry is known and the
+            // reservation is never released.
             let address = db
-                .reserve_next_n_ephemeral_addresses(account_id, 1)
+                .reserve_next_n_ephemeral_addresses(account_id, 1, TransactionExpiry::NEVER)
                 .unwrap()[0]
                 .0;
-            db.schedule_next_check(&address, 0).unwrap();
+            db.schedule_next_check(&TransparentReceiver::from(address), 0)
+                .unwrap();
             db.update_chain_tip(BlockHeight::from_u32(tip)).unwrap();
             Self {
                 _dir: dir,
@@ -12372,20 +13742,24 @@ mod ohttp_single_use_taddr_timing_tests {
     #[test]
     fn ohttp_ffi_look_back_uses_custom_nu7_activation() {
         let _custom = lock_custom_network();
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_TESTNET,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            4_500_000,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_TESTNET,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                4_500_000,
+                -1,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 - 2, 1_152);
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 + 1_000, 1_819);
         assert_look_back(NETWORK_ID_REGTEST, 4_500_000 + 5_000, 3_456);
@@ -12417,7 +13791,10 @@ mod ohttp_single_use_taddr_timing_tests {
         )
         .unwrap();
         let sampled_delay = reference
-            .schedule_next_check(&fixture.address, expected_interval)
+            .schedule_next_check(
+                &TransparentReceiver::from(fixture.address),
+                expected_interval,
+            )
             .unwrap()
             .unwrap()
             .duration_since(epoch)
@@ -12449,7 +13826,7 @@ mod ohttp_single_use_taddr_timing_tests {
             .as_secs();
         let db = WalletDb::for_path(&fixture.path, network, SystemClock, system_rng()).unwrap();
         let scheduled = db
-            .get_transparent_address_metadata(account, &fixture.address)
+            .get_transparent_address_metadata(account, &TransparentReceiver::from(fixture.address))
             .unwrap()
             .unwrap()
             .next_check_time()
@@ -12497,20 +13874,24 @@ mod ohttp_single_use_taddr_timing_tests {
     #[test]
     fn ohttp_wallet_recheck_uses_custom_nu7_activation() {
         let _custom = lock_custom_network();
-        assert!(zcashlc_set_custom_network(
-            NETWORK_ID_TESTNET,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            1,
-            100,
-            4_500_000,
-        ));
+        assert_eq!(
+            zcashlc_set_custom_network(
+                NETWORK_ID_TESTNET,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                100,
+                4_500_000,
+                -1,
+            ),
+            CUSTOM_NETWORK_REGISTERED
+        );
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 2, 249);
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 - 1, 83);
         assert_schedule(NETWORK_ID_REGTEST, 4_500_000 + 5_000, 83);
@@ -12570,7 +13951,7 @@ mod tor_startup_ffi_tests {
     }
 
     fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
-        let (dir, db) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         let handle = unsafe {
             zcashlc_slipstream_open(
@@ -12988,7 +14369,7 @@ mod slipstream_runtime_stack_tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (_dir, db) = crate::voting::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
+        let (_dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         unsafe {
             let handle = zcashlc_slipstream_open(

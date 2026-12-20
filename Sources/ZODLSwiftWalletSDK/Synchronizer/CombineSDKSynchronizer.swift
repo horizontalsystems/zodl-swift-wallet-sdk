@@ -109,6 +109,71 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
         }
     }
 
+    @_spi(QuantumSafe)
+    public func quantumSafeAvailability(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAvailability, Never> {
+        AsyncToCombineGateway.executeAction() {
+            await self.synchronizer.quantumSafeAvailability(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeConditions(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeConditions, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeConditions(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeAddress(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeAddress, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeAddress(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMovableFunds(accountUUID: AccountUUID) -> SinglePublisher<QuantumSafeMovableFunds, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeMovableFunds(accountUUID: accountUUID)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<Zatoshi, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.quantumSafeMoveFee(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) -> CompletablePublisher<Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.provisionQuantumSafeReceivers(accountUUID: accountUUID, seed: seed)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>
+    ) -> SinglePublisher<QuantumSafeMoveProposal, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.proposeQuantumSafeMove(accountUUID: accountUUID, sources: sources)
+        }
+    }
+
+    @_spi(QuantumSafe)
+    public func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.submitQuantumSafeMove(proposal, spendingKey: spendingKey)
+        }
+    }
+
     public func proposefulfillingPaymentURI(
         _ uri: String,
         accountUUID: AccountUUID
@@ -338,6 +403,23 @@ extension CombineSDKSynchronizer: CombineSynchronizer {
                 spendingKey: spendingKey,
                 ovkPolicy: .sender,
                 sizeBound: sizeBound
+            )
+        }
+    }
+
+    public func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed
+    ) -> SinglePublisher<AsyncThrowingStream<TransactionSubmitResult, Error>, Error> {
+        AsyncToCombineGateway.executeThrowingAction() {
+            try await self.synchronizer.createProposedTransactions(
+                proposal: proposal,
+                spendingKey: spendingKey,
+                ovkPolicy: .sender,
+                sizeBound: sizeBound,
+                seed: seed
             )
         }
     }

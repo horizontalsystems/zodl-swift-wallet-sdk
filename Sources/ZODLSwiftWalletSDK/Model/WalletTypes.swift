@@ -244,6 +244,9 @@ public struct UnifiedAddress: Equatable, StringEncoded, Codable, Hashable, Senda
         case p2sh
         case sapling
         case orchard
+        /// Post-quantum pay-to-script-hash, format 0, as in draft ZIP 273 (zcash/zips PR 1518).
+        /// The typecode `0x04` is provisional until the ZIP Editors assign it.
+        case postQuantumTransparent
         case unknown(UInt32)
 
         init(typecode: UInt32) {
@@ -256,6 +259,8 @@ public struct UnifiedAddress: Equatable, StringEncoded, Codable, Hashable, Senda
                 self = .sapling
             case 0x03:
                 self = .orchard
+            case 0x04:
+                self = .postQuantumTransparent
             default:
                 self = .unknown(typecode)
             }

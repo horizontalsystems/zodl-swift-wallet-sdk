@@ -20,12 +20,24 @@ use std::collections::HashSet;
 
 use schemerz_rusqlite::RusqliteMigration;
 use uuid::Uuid;
-use zcash_client_sqlite::wallet::init::{WalletMigrationError, migrations::V_0_22_0_RC6};
+use zcash_client_sqlite::wallet::init::{
+    WalletMigrationError, WalletMigrator, migrations::V_0_22_0_RC6,
+};
 
 /// The immediate-run record: one row per account naming the most recently broadcast
 /// immediate-lane sweep and the chain tip it was recorded at (see [`crate::migration`]).
 pub(crate) const IMMEDIATE_RUNS_TABLE: &str =
     "ext_zcashlc_orchard_ironwood_migration_immediate_runs";
+
+/// The migrator that sets up the SDK's wallet database: librustzcash's own migrations and
+/// [`external_migrations`].
+///
+/// [`zcashlc_init_data_database`](crate::zcashlc_init_data_database) and the post-quantum receiver
+/// setup ([`crate::quantum_safe::provision_pq_receivers`]) both run it, so each brings the database
+/// to the same schema, whichever runs first.
+pub(crate) fn wallet_migrator() -> WalletMigrator {
+    WalletMigrator::new().with_external_migrations(external_migrations())
+}
 
 /// The SDK's external migrations, in the form [`WalletMigrator::with_external_migrations`]
 /// accepts.

@@ -6,7 +6,335 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- `zcashlc_transaction_data_requests` returns the history requests of the wallet's post-quantum receivers,
+  which it left out before. The `TransactionsInvolvingAddress` variant of `FfiTransactionDataRequest` gains a
+  `receiver_kind` field, a `TransparentReceiverKind` (`TransparentReceiverKind_Legacy` or
+  `TransparentReceiverKind_PostQuantum`), after `address`. This changes the layout: code that reads the
+  request must be rebuilt against the new header. `address` is the receiver's lookup address: a transparent
+  address, as before, for a legacy receiver, and for a post-quantum receiver a unified address whose only
+  receiver is that receiver. Ask only a server whose `LightdInfo.pqTransparentSupport` is true about a
+  post-quantum request, store its whole reply with `zcashlc_store_pq_history`, and then call
+  `zcashlc_notify_address_checked`; a caller that cannot do that skips the request.
+- `zcashlc_create_proposed_transactions` takes two trailing arguments after `size_bound`:
+  `seed: *const u8` and `seed_len: usize`, the seed the spending key's account was derived from, which
+  signs the proposal's post-quantum transparent inputs. Null means no seed. The seed is checked against
+  the account's seed fingerprint before anything is derived; it is used for the call only, never stored,
+  logged or put in an error message. A proposal that spends a post-quantum coin, created without a
+  seed, fails with the new `ErrorKind` value `37` (`QuantumSafeSeedRequired`) and stores nothing. With a
+  seed, the call fails with `QuantumSafeSeedMismatch` (26) for a seed that is not the account's,
+  `QuantumSafeAccountNotSeedDerived` (25) for an account not derived from a seed, and
+  `QuantumSafeDerivationRefused` (27) when librustzcash refuses the derivation, and `AccountNotFound` when no
+  account of the wallet matches the spending key. Existing callers must pass
+  a null `seed` and `0` to keep their behavior.
+- `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` spend the account's post-quantum
+  transparent coins once its shielded funds do not cover the payment and its fee. The shielded notes are
+  selected first and kept, and post-quantum coins cover the rest, so a proposal can spend both. Legacy
+  transparent funds are still never spent by a transfer, and coinbase post-quantum coins are not spent.
+  Creating such a proposal needs the account's seed (see `zcashlc_create_proposed_transactions`). No
+  other proposer spends post-quantum coins: not `zcashlc_propose_send_max_transfer`, not shielding, not
+  the migration.
+- `AccountBalance` (inside `FfiWalletSummary`) gains a `quantum_safe_balance` field, a `Balance`,
+  between `ironwood_balance` and `unshielded`. This changes the struct's layout: code that builds or
+  reads the struct must be rebuilt against the new header, and code that builds it must add the
+  field. `zcashlc_get_wallet_summary` and `zcashlc_slipstream_wallet_summary` report the account's
+  post-quantum coins there, and `unshielded` counts legacy transparent outputs. A post-quantum
+  coin whose receiver key the wallet holds is in `spendable_value` from its Nth confirmation, where N is
+  the policy's `untrusted` confirmations (10 under the default policy), which a payment needs before it
+  spends a transparent coin, also under a policy that allows zero-confirmation shielding; before
+  that, and for a coin without that key, it is pending spendability. A coin the wallet paid itself, as
+  a Quantum Safe move's coin is, is change: it is in `spendable_value` from the policy's `trusted`
+  confirmations (3 under the default policy) and in `change_pending_confirmation` before that. A post-quantum coin worth no more than the
+  ZIP 317 marginal fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither field. While `zcashlc_slipstream_wallet_summary` serves the restore
+  balance, `quantum_safe_balance` is zero, as `unshielded` is: the restore net already counts the
+  post-quantum coins.
+- `zcashlc_get_total_transparent_balance_for_account` and
+  `zcashlc_get_verified_transparent_balance_for_account` count legacy transparent outputs only, and
+  `zcashlc_propose_shielding` never selects a post-quantum receiver as a source.
+- `zcashlc_get_verified_transparent_balance` and `zcashlc_get_verified_transparent_balance_for_account`
+  count an output once a payment may spend it: an output the wallet paid itself (at an internal
+  receiver, or in a transaction that spends the account's own funds) from the policy's `trusted`
+  confirmations, any other output from its `untrusted` ones. `allow_zero_conf_shielding` no longer
+  applies to them, so under a policy that sets it they no longer count an output from zero
+  confirmations.
+- `zcashlc_propose_shielding` selects a transparent receiver as a source only when the value a
+  shielding transaction can spend there now, under the given policy, reaches `shielding_threshold`. A
+  coinbase output short of maturity does not count, so a wallet whose only funds above the threshold
+  are such outputs gets no proposal, as with nothing to shield.
+- Every proposal is held to the default relay limit of ZIP 273, 320,000 bytes, where only the size of a
+  block held it. `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, the user's
+  `zcashlc_propose_send_max_transfer`, `zcashlc_propose_quantum_safe_move` and
+  `zcashlc_quote_quantum_safe_move` fail for a proposal over it with kind `TransactionTooLarge`.
+  `zcashlc_propose_send_max_transfer` with `orchard_only` true does too, where it failed with kind
+  `ProposalInvalid` for a sweep too large for a block. `zcashlc_propose_orchard_to_ironwood_migration`
+  fails with an error message. `zcashlc_propose_shielding` is effectively unaffected: it spends
+  transparent inputs only up to a tenth of a block, which stays under the relay limit, so only a
+  shielding of many unusually large P2SH inputs can exceed it, and then it fails with an error
+  message.
+- `zcashlc_list_transparent_receivers` returns the account's legacy transparent receivers only. A
+  post-quantum receiver has no transparent address encoding and is left out.
+- A memo to a recipient that is paid only through a transparent output fails with kind
+  `TransparentMemo` in `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri`. For a
+  unified address whose only receiver is post-quantum, both functions failed with another kind
+  before. For a P2PKH, P2SH or TEX address, `zcashlc_propose_transfer_from_uri` failed with kind
+  `InvalidPaymentRequest`; `zcashlc_propose_transfer` still receives no such memo from Swift, which
+  refuses it first. A zero amount to such a recipient, or a payment URI that pays one, fails with
+  kind `InvalidAmount`, where a P2PKH, P2SH or TEX address failed with kind `InvalidPaymentRequest`
+  and a post-quantum-only address used to fail with kind `NoteSelectionFailed`. The messages name
+  no address, amount or payment index.
+- `zcashlc_ledger_parse_app_version`: `FfiLedgerAppVersion::supports_pczt` is `true` only from Zcash
+  app 3.12.0, the oldest app this library pairs and signs with (the first that accepts the NU8
+  consensus branch id). `zcashlc_ledger_sign_session_new` refuses an older app with
+  `LedgerErrorKind` `3` (`AppTooOld`) before anything is sent. An app newer than 3.12.0 gets a
+  session under 3.12.0's limits (`DeviceBounds::V3_12_0`), and signs a transaction with the NU8
+  branch id and a memo the app has to hash.
+- `zcashlc_ledger_sign_session_new` refuses, as `TransactionNotSignable`, a transaction whose Orchard
+  outputs exceed its Orchard spends under NU6.3 or later.
+- `zcashlc_ledger_sign_session_new` refuses, as `LedgerErrorKind` `8` (`TransactionNotSignable`),
+  a transaction with a zero-valued shielded output to an address the account's keys open, such as a
+  0 ZEC payment carrying a memo (`LimitViolation::ZeroValuedOutputNotReviewed`): the Zcash app from
+  3.11.1 does not show such an output or its memo. The step comes right after `UserAddressRefused`
+  and before `OutputNotReviewable`, so an app-age refusal or too many other accounts never turns it
+  into `AppTooOld` or `OutputNotReviewable`.
+- A payment to a unified address whose only receiver is post-quantum transparent (typecode `0x04`)
+  is proposed as a version 7 transaction once NU8 is active, where it was refused, by
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri` and
+  `zcashlc_propose_send_max_transfer` with `orchard_only` false. Before NU8 each of them fails for
+  such an address with kind `NoSupportedReceivers`, as for any unified address with no receiver the wallet can pay;
+  `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` failed with kind
+  `NoteSelectionFailed`. Once NU8 is active, each fails with kind `InvalidAmount` for an amount
+  below the smallest a post-quantum output may carry.
+  `zcashlc_create_pczt_from_proposal` fails with kind `NoSupportedReceivers` for a proposal that
+  pays such an address, since a PCZT cannot carry the output; every other failure keeps its
+  message and has no kind.
+- `zcashlc_ohttp_key_sources_for(profile, gateway_host)`: the relays to fetch the signed key configuration
+  through, in the order to try them (the list order; with version 2 relay weights on, the client's own draw).
+  `zcashlc_ohttp_relay_weights_sources(gateway_host, now_secs)` and
+  `zcashlc_ohttp_take_relay_weights(profile, gateway_host, json, now_secs)`: after a key fetch whose envelope
+  gave no valid relay weights object while one is due, the relays to ask for the object alone, and the taking
+  of the object of such an envelope (its key is not used).
+- `OhttpKey` carries the key as `key`/`key_len` (33 bytes classic as before, `HYBRID_KEY_BYTES` for the
+  hybrid suite MLKEM1024-P384) and its `suite` (KEM id). `zcashlc_ohttp_encapsulate` takes `key_len`
+  after `key`, a trailing `pinned_suite` (the `suite` of the request's first attempt, 0 for the
+  first) and then `network` (`OhttpKey::network`, so that a key that is no longer its network's
+  current one is held to that network's floor); `OhttpSealed` reports the `suite` it sealed under. A classic key is sealed exactly as before.
+- The `FfiLedgerError` of a Ledger signing session (`zcashlc_ledger_take_last_error`) has kind
+  `InvalidInput` and the message "the PCZT is invalid" when the PCZT fails validation while the
+  session plans, shapes or applies it. It had kind `TransactionNotSignable` or `MalformedReply`.
+- `zcashlc_init_on_load` installs the Slipstream engine's rustls provider (aws-lc-rs, X25519MLKEM768 offered
+  first) as the process-wide default unless one is installed already; the Tor runtime constructors
+  (`zcashlc_create_tor_runtime`, `zcashlc_tor_startup_begin_v1`) and the voting session do the same before they
+  create a TLS client, so the order is the same whichever runs first. Arti's TLS (the SDK's Tor and the engine's)
+  offers the hybrid key exchange. The library links aws-lc as well as ring (about 1.5 MB or more per slice); iOS
+  builds need `IPHONEOS_DEPLOYMENT_TARGET`.
+- `zcashlc_ohttp_configure_envelope_v2` refuses any change of the post-quantum settings of a network whose
+  version 2 verifier the engine has (`signing_pubkey_v2_ed25519`), removal included, until the app restarts: the
+  engine keeps the verifier it got for the process. A planned rotation uses the successor pair (`*_next`). `zcashlc_slipstream_start`, the anchor lookup and the voting session open hand the engine the
+  version 2 verifiers it does not have yet first, and fail if it refuses one.
+- `zcashlc_ohttp_sender_pool_clear` also empties the engine's pool (`sender_pool::clear`).
+
 ### Added
+
+- `zcashlc_pq_utxo_query(db_data, db_data_len, network_id, account_uuid_bytes)` returns the query for the
+  unspent coins of the post-quantum receivers the wallet watches for the account, as librustzcash's own sync
+  asks for them: an encoded lightwalletd `GetAddressUtxosArg` naming the lookup address of each watched
+  post-quantum receiver (change and standalone ones included, legacy ones left out), starting at the later of
+  the account's birthday and NU8 activation, with `max_entries` 0. It returns a slice with a null `ptr` when
+  there is nothing to ask (NU8 does not activate on the network, or no post-quantum receiver is watched), and
+  null with the last error set, `Unclassified`, when the wallet cannot be read or does not know the account.
+  Free the result with `zcashlc_free_boxed_slice`. Ask only a server whose `LightdInfo.pqTransparentSupport`
+  is true. Storing coins can make the wallet watch more receivers, so call it again after a query's replies
+  are stored and ask about the receivers not asked about yet, until none is new.
+- `zcashlc_put_pq_utxo(db_data, db_data_len, network_id, account_uuid_bytes, query, query_len, reply,
+  reply_len)` checks one encoded `GetAddressUtxosReply` against the encoded `GetAddressUtxosArg` that was sent
+  (the one `zcashlc_pq_utxo_query` returned, or it with fewer addresses) and stores the coin for the account.
+  It returns `PQ_UTXO_STORED` (0) when the coin is stored. It refuses the reply, stores nothing and returns
+  `PQ_UTXO_REJECTED_BELOW_START_HEIGHT` (1) for a coin mined below the query's start,
+  `PQ_UTXO_REJECTED_SCRIPT` (2) for a post-quantum coin that also carries a script,
+  `PQ_UTXO_REJECTED_UNKNOWN_FORMAT` (3) for a post-quantum output of a format other than 0,
+  `PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT` (4) for a coin paying a receiver the query does not name (a coin
+  without post-quantum data included), `PQ_UTXO_REJECTED_ADDRESS_MISMATCH` (5) when the reply's address is
+  not the canonical lookup address of the coin's receiver, and `PQ_UTXO_REJECTED_MALFORMED` (6) for a field
+  out of range. Each refusal means the server misbehaves. It returns `PQ_UTXO_FAILED` (-1) with the last
+  error set, `Unclassified`, when `query` or `reply` is not an encoding of its message, an address of `query`
+  is not the lookup address of a post-quantum receiver, or the wallet fails to store the coin; then it has
+  stored nothing.
+- `zcashlc_store_pq_history(db_data, db_data_len, network_id, tx_bytes, tx_bytes_len, txs, txs_len)` stores a
+  server's whole reply to a post-quantum request, each transaction as `zcashlc_decrypt_and_store_transaction`
+  stores one, ordered by mined height, unmined last, and within a block each transaction after those of the
+  reply whose outputs it spends. `tx_bytes` holds the encodings one after the other; `txs` holds an
+  `FfiPqHistoryTransaction` (`tx_len`, `mined_height`, zero or less for none) for each. Every transaction is
+  parsed before any is stored. It records nothing as checked. It returns false with the last error set, and
+  then has stored nothing of the reply: the new `ErrorKind` value `38` (`PqHistoryTransactionInvalid`) when a
+  transaction cannot be parsed or is longer than the largest block (2,000,000 bytes); `Unclassified` when the
+  lengths do not add up or storing a transaction fails.
+- `zcashlc_tor_lwd_conn_fetch_pq_history(lwd_conn, network_id, lookup_address, start_height, end_height,
+  max_transactions, byte_budget, max_transaction_bytes, min_transaction_bytes)` asks a server over the Tor
+  connection for its reply to a post-quantum history request: the transactions involving the post-quantum
+  receiver whose lookup address on the network is `lookup_address` (the `address` of the request, as
+  `zcashlc_transaction_data_requests` returns it), from `start_height` through `end_height`, both included. It
+  reads the reply until its first transaction that passes one of the limits passed in, keeps that transaction
+  and reads no further: the transaction is one more than `max_transactions` (the new constant
+  `PQ_HISTORY_NO_COUNT_LIMIT`, 0, sets no count limit), it is longer than `max_transaction_bytes`, or it takes
+  the bytes charged for the reply past `byte_budget`, each transaction charged its length but no less than
+  `min_transaction_bytes`. So a caller that applies the same limits to the result, in order, meets that
+  transaction and decides on it, as it does on a stream. Each transaction is returned as the server sent it,
+  in order, with the height the server reports, unchecked. It returns an `FfiPqHistoryRawTransactions` (`ptr`,
+  `len`) of `FfiPqHistoryRawTransaction` (`data`, `data_len`, `height`); free it with the new
+  `zcashlc_free_pq_history_raw_transactions`. It returns null with the last error set, `Unclassified`, when
+  `lookup_address` is not the lookup address of a post-quantum receiver on the network (a legacy transparent
+  address included), `end_height` is below `start_height`, `min_transaction_bytes` is 0, `lwd_conn` is null,
+  the server fails the request, or the deadline of a connection opened with
+  `zcashlc_tor_connect_to_lightwalletd_with_timeout` passes before the reply is read. The message names no
+  address. Ask only a server whose
+  `LightdInfo.pqTransparentSupport` is true; `zcashlc_tor_lwd_conn_get_info` reports it.
+- The new `ErrorKind` value `39` (`ShieldedActionLimitExceeded`) reports a transaction that exceeds a shielded
+  action limit of ZIP 218, which no block can include. It is the kind of the last error when
+  `zcashlc_propose_transfer`, `zcashlc_propose_transfer_from_uri`, `zcashlc_create_proposed_transactions` or
+  `zcashlc_create_pczt_from_proposal` fails because of it. So do `zcashlc_propose_send_max_transfer`,
+  `zcashlc_propose_quantum_safe_move` and `zcashlc_quote_quantum_safe_move`, which refuse a transaction over the
+  limits when they propose it. The limits apply where NU7 is active at the height the transaction targets. The
+  shielding proposals still report it as unclassified. The message names the limit and carries
+  none of the transaction's counts.
+- `zcashlc_notify_address_checked(db_data, db_data_len, network_id, address, block_range_start,
+  block_range_end, request_at, tx_status_filter, output_status_filter, as_of_height)` records that a
+  `TransactionsInvolvingAddress` request, passed back with the fields `zcashlc_transaction_data_requests`
+  returned, was checked through `as_of_height`, which must be `block_range_end - 1`. A post-quantum
+  history request may be passed back with a smaller `block_range_end`, covering the first part of the
+  listed range, with the same address, `block_range_start`, `request_at` and filters: `as_of_height` is
+  then its end - 1, and the next request for the receiver starts after it. It returns false with
+  the last error set, `Unclassified`, for any other height, an address that is not the request's lookup
+  address, or a wallet that cannot be written.
+- `zcashlc_quote_quantum_safe_move(db_data, db_data_len, network_id, account_uuid_bytes, sources,
+  confirmations_policy)` returns the fee, in zatoshis, of moving the account's funds to its
+  post-quantum receiver at external index 0, or `-1` with the last error set. It writes nothing.
+  `zcashlc_propose_quantum_safe_move` takes the same arguments and returns the proposal, encoded as
+  `zcashlc_propose_transfer` returns one (free it with `zcashlc_free_boxed_slice`), or null with the
+  last error set. `sources` is an `FfiQuantumSafeMoveSources`: for each of Sapling, Orchard and
+  Ironwood, a kind (`QUANTUM_SAFE_SOURCE_NONE` 0, `QUANTUM_SAFE_SOURCE_EXACT` 1 or
+  `QUANTUM_SAFE_SOURCE_MAX` 2) and a value in zatoshis that only an exact kind reads, and
+  `transparent`, which takes every legacy transparent output. A maximum source takes the notes that
+  are spendable now. Legacy transparent funds cannot be moved in an exact amount, and fail if any
+  would be left behind. The transaction is version 7, the fee is deducted from what the receiver is
+  paid, and change returns as one internal Ironwood note. The account's receivers must be set up first,
+  as `zcashlc_provision_pq_receivers` describes. Both calls fail with the new kinds `PqTransferNoReceiver` (30),
+  `PqTransferNoIronwoodReceiver` (31), `PqTransferInsufficientSource` (33),
+  `PqTransferExactLegacyUnsupported` (34), `ShieldingIncomplete` (35) and `IncompatibleTxVersion` (36, NU8 is
+  not active at the next block), and with `ScanRequired` as `zcashlc_propose_transfer` does. Only the proposal
+  fails with `PqPaymentBelowDustThreshold` (32) and `InsufficientFunds`: the quote is returned even when the
+  move would pay only the fee or a dust payment. An unknown
+  source kind, or an exact value above the maximum amount of money, fails with no kind.
+- `zcashlc_is_post_quantum_transparent_address(address, network_id)` returns true when `address` is a
+  unified address of the network with a post-quantum P2SH receiver and no Orchard or Sapling one, the
+  recipient the wallet pays through a post-quantum transparent output. Whitespace around the address is
+  ignored, as when a payment is proposed. It returns false for any other
+  text, for an address of another network, and on any failure.
+- `zcashlc_quantum_safe_conditions(db_data, db_data_len, network_id, account_uuid_bytes)` returns the two
+  conditions for Move to Quantum Safe to be available for an account as an `FfiQuantumSafeConditions`
+  (`is_seed_account`, `is_upgrade_active`), or null with the last error set when the wallet has no such
+  account or cannot be read. NU8 is judged at the block after the wallet's chain tip, and is never active
+  for a wallet that has not scanned. The network is not a condition: on mainnet, NU8 activates at
+  3,685,000, so both can hold from a chain tip of 3,684,999. Free the result with
+  `zcashlc_free_quantum_safe_conditions`.
+- `ErrorKind` value `37` (`QuantumSafeSeedRequired`) in the error report of
+  `zcashlc_create_proposed_transactions`: the proposal spends a post-quantum transparent coin and no seed
+  was given to sign it. Nothing is stored; call again with the account's seed.
+- `ErrorKind` value `24` (`GapLimitReached`) in the error report of `zcashlc_get_single_use_taddr`:
+  the account reached its gap limit of single-use addresses. The call returns null as before; other
+  failures keep their kind. An unknown kind value still reads as `Unclassified`.
+- librustzcash sets up each seed-derived account's post-quantum P2SH receiver, as ZIP 333 specifies, on every
+  network: whenever `zcashlc_init_data_database` is given the seed, for every account the seed derives, and
+  when `zcashlc_create_account` creates an account. It stores the receiver the account requests, key index 0,
+  and registers its public key, so that the coins it receives can be spent, in one database transaction.
+  `zcashlc_provision_pq_receivers(db_data, db_data_len, network_id, account_uuid_bytes, seed, seed_len)` asks it
+  to do the same for an account of a wallet opened without the seed: it checks the seed against the account's
+  seed fingerprint, opens the wallet with the seed through the migrator `zcashlc_init_data_database` uses, and
+  then checks that the account holds its receiver at key index 0 with a registered key. A second call changes
+  nothing. It returns `true` on success, and `false` with the last error set otherwise; a failure while
+  librustzcash sets up the receivers stores none of them. The seed is never logged and never appears in an
+  error message. It never creates a wallet database. Its error report carries kind `AccountNotFound` for an
+  unknown account, and the new `ErrorKind` values `25` (`QuantumSafeAccountNotSeedDerived`) for an account
+  not derived from a seed, `26` (`QuantumSafeSeedMismatch`) for a seed that is not the account's, including
+  one of an invalid length, and `27` (`QuantumSafeDerivationRefused`) when the account still has no receiver
+  with a registered key after librustzcash's setup. Any other failure, such as a wallet that cannot be read or
+  a setup that librustzcash cannot complete, including a key it cannot derive, is `Unclassified` with a
+  redacted message.
+- `zcashlc_get_quantum_safe_address(db_data, db_data_len, network_id, account_uuid_bytes)` returns the
+  account's post-quantum P2SH address, a unified address whose only receiver is post-quantum P2SH, encoded
+  for the network. When the wallet has issued none for the account, the call issues one from the account's
+  stored receivers. Once one is issued, every call returns that same address, whether
+  or not it has been paid: the call never issues a second one. It needs no seed. The wallet finds payments to
+  this address through the post-quantum history requests of `zcashlc_transaction_data_requests`, once the
+  caller answers them. Free the result with `zcashlc_string_free`. It returns null with the last error set on failure,
+  and then issues nothing. It never creates a wallet database. Its
+  error report carries kind `AccountNotFound` for an unknown account, `ScanRequired` when the wallet knows
+  no chain tip yet, and the new `ErrorKind` values `28` (`QuantumSafeReceiversNotProvisioned`) when the
+  wallet has no stored receiver of the account left to issue, as for an account whose receivers are not
+  set up yet, and `29` (`QuantumSafeAddressWindowFull`) when every receiver of the account's issue window is
+  already used, so the wallet has none left to issue, which can happen only before the account's address is
+  issued. Any other failure, such as a wallet that cannot be read or written, is `Unclassified` with a
+  redacted message.
+- `zcashlc_zip317_marginal_fee_at(network_id, target_height)` and
+  `zcashlc_zip317_minimum_fee_at(network_id, target_height)` return the ZIP 317 marginal and
+  minimum fee in zatoshis for a network and a target height, from librustzcash's
+  `zip317::marginal_fee` and `zip317::minimum_fee`. They return `-1` with the last error set for
+  an unknown or unregistered network.
+- `zcashlc_zip317_pq_coin_spend_fee_at(network_id, target_height)` returns the ZIP 317 fee in
+  zatoshis of a transaction that spends one coin of a post-quantum transparent address with a
+  single-key (Bonsai) body, in full, to one transparent address. Before NU8 that is 53 logical
+  actions, so 265,000 zatoshis before the ZIP 2009 fee reduction and 53,000 from it. From NU8
+  (mainnet 3,685,000, testnet 4,726,000), ZIP 317 Revision 3 counts a post-quantum input's bytes at
+  a fifth of their size, so it is 10 logical actions, 10,000 zatoshis today. A shielded destination
+  or shielded change costs more. It returns `-1` with the last error set for an unknown or
+  unregistered network.
+- `zcashlc_ohttp_envelope_v2_hand_off()`: hands the Slipstream engine each network's version 2 verifier it does not
+  have yet (`envelope_v2::install_verifier`: the same verifier, budget and anti-rollback state). Call it once the
+  whole OHTTP configuration is accepted; engine clients created afterwards read the version 2 envelope, a running
+  sync session keeps its setup.
+- `zcashlc_ohttp_envelope_v2_state_status(is_testnet)`: the network's anti-rollback state, shared by the library
+  and the engine: 0 version 2 off, 1 readable, 2 unreadable, 3 another network's, 4 storage failing, -1 internal
+  failure. `zcashlc_ohttp_envelope_v2_state_reset(is_testnet)`: removes an unreadable state (2) under its
+  writers' lock, then both layers fetch the network's key configuration afresh; refused (false, last error set)
+  otherwise.
+- `zcashlc_slipstream_ohttp_seal_stats_json` and `zcashlc_slipstream_ohttp_seal_stats_reset`: the engine's sealing
+  statistics (counts and durations only) as JSON, for device measurements. Only in a library built with the
+  feature `ohttp-trace`; elsewhere null and a no-op.
+
+- `zcashlc_ohttp_key_config_url`, `zcashlc_ohttp_key_fetch_accept`: the key configuration URL and
+  `Accept` value of a gateway (the version 2 envelope's for a network that requires it).
+- `zcashlc_ohttp_configure_envelope_v2` (`FfiOhttpEnvelopeV2Config`: `signing_pubkey_v2_ed25519`,
+  `signing_pubkey_pq`, their `_next` successors, `min_signing_generation`, `pq_floor`,
+  `relay_weights_pubkey_pq`): each network's post-quantum settings; the version 2 key-configuration
+  envelope with its anti-rollback state in an app-private directory (absolute), off by default. Refused:
+  version 2 keys without the directory, `min_signing_generation` without the key pair or above its
+  generations, `pq1` without the version 2 envelope. Keys and `pq_floor` are trimmed and read in either
+  case. A well-formed `relay_weights_pubkey_pq` on a network with the version 2 envelope on and a
+  `relay_weights_pubkey` turns version 2 relay weights on (state file
+  `ohttp-relay-weights-v2-<network>.bin` in the same directory); a malformed one is logged and left out.
+- `zcashlc_ohttp_relay_permitted`: whether a request of a gateway may go to a relay now (false only for
+  a relay a valid version 2 relay weights object excludes).
+- `zcashlc_ohttp_sender_pool_stats` (`FfiOhttpSenderPoolStats`), `zcashlc_ohttp_sender_pool_warm`,
+  `zcashlc_ohttp_sender_pool_clear`: the pool of prepared sender contexts of the hybrid suite.
+- `zcashlc_ohttp_dns_v2_required`, `zcashlc_ohttp_doh_v2_manifest_url`,
+  `zcashlc_ohttp_doh_v2_part_urls`, `zcashlc_ohttp_doh_v2_assemble`: the version 2 envelope from DNS
+  (manifest and parts), verified with `zcashlc_ohttp_verify_key_config`.
+- `zcashlc_ohttp_seal_benchmark` and `zcashlc_ohttp_envelope_v2_benchmark`: sealing times, classic and
+  hybrid, inline and prepared, and the verification and first acceptance of a synthetic version 2
+  envelope. Their code and fixtures are only in a library built with the feature `device-benchmarks`
+  (benchmark builds); elsewhere both return false with the last error set. The Swift wrappers are
+  debug-only.
+
+- `FfiLedgerSiblingAccount { uint8_t account_uuid[16]; uint32_t zip32_account_index; }` names another
+  account of the wallet paired with the same Ledger device, for `zcashlc_ledger_sign_session_new`.
+
+- `LedgerErrorKind` (the `kind` of `FfiLedgerError`) has two new values. `12`
+  (`UserAddressRefused`): an output's recorded user address is not a Zcash address on the
+  transaction's network or does not contain the receiver the output pays. `13`
+  (`OutputNotReviewable`): the transaction pays more other accounts of the device than the Zcash
+  app accepts in one transaction (4). Updating the app does not help: split the payment into
+  transactions that each pay at most 4 other accounts of the device.
+  `zcashlc_ledger_sign_session_new` reports both before anything is sent.
 
 - `zcashlc_voting_derive_round_id(created_at_height, snapshot_blockhash, snapshot_blockhash_len, proposals_hash,
   proposals_hash_len, vote_end_time, nullifier_imt_root, nullifier_imt_root_len, nc_root, nc_root_len)`
@@ -14,6 +342,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns the 32-byte id as a boxed slice, to free with `zcashlc_free_boxed_slice`. It returns null, with a
   last error, when an argument is not exactly 32 bytes or a root is not a canonical Pallas field element.
 
+- `zcashlc_ohttp_configure_v2(const FfiOhttpNetworkConfigV2 *mainnet, const FfiOhttpNetworkConfigV2 *testnet)`
+  installs the OHTTP configuration as `zcashlc_ohttp_configure` does, each network with an optional relay
+  weights key: `FfiOhttpNetworkConfigV2` is `FfiOhttpNetworkConfigV1`'s fields, in its order, then
+  `relay_weights_pubkey` / `relay_weights_pubkey_len` (64 hex digits, or length zero for none). A malformed
+  key, the network's own signing key, or a key of the other network (its signing or relay weights key) is
+  refused with a last error that names the network and `relay_weights_pubkey`, never the value. `zcashlc_ohttp_configure` is unchanged (no key).
+- `zcashlc_ohttp_relay_weights_block_id(bool is_testnet)` returns the id of the relay weights block in force
+  for the network, or an empty string for the app's own shares; freed with `zcashlc_string_free`.
 - `zcashlc_ohttp_configure(const FfiOhttpNetworkConfigV1 *mainnet, const FfiOhttpNetworkConfigV1 *testnet)`
   installs the OHTTP configuration of both networks, replacing the one installed before.
   `FfiOhttpNetworkConfigV1` holds a network's gateway host, relay URL, keys DNS name and signing key
@@ -84,13 +420,48 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     opener out sets the field to null first.
   - `zcashlc_ohttp_complete(profile, opener, outer_status, content_type, body, body_len, attempt)` classifies the
     relay's answer and opens a sealed one. It takes the opener by value and consumes it in every case, errors
-    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the key configuration must be
-    fetched again (1), the request was refused (2, with the outer status and the start of its body in `detail`)
-    or the success status was not labelled `message/ohttp-chunked-res` (3). Free it with `zcashlc_free_ohttp_outcome`.
+    included. An `OhttpOutcome` says whether the response opened (`kind` 0), the answer was an outer `400` or
+    `422` (1, with the outer status: drop the cached key configuration so that the next request fetches it
+    afresh, and fail this request without posting it again), the request was refused (2, with the outer status
+    and the size of its body, `<N bytes>`, in `detail`, never its text) or the success status was not labelled
+    `message/ohttp-chunked-res` (3, with only a fixed media type or `<not a media type>` in `detail`). Pass
+    `attempt` 0. Free it with `zcashlc_free_ohttp_outcome`.
   - `zcashlc_ohttp_opener_free` releases an opener whose post failed before `zcashlc_ohttp_complete`.
   - `zcashlc_ohttp_signed_config_url` derives the signed-configuration URL from the relay URL (free the string
     with `zcashlc_string_free`); `zcashlc_ohttp_profile_info` returns the profile's request headers and
     key-cache rules as an `OhttpProfileInfo`, freed with `zcashlc_free_ohttp_profile_info`.
+
+- Relay lists (a network's `relay_url` may list several relays, `zodl-ohttp-client` 2.2.0 to 2.4.0).
+  `zcashlc_ohttp_relay_url_for` returns the stable relay, the first of the list, as before; use it for the
+  key-configuration cache, the health route and the first key-configuration fetch. Every string below is
+  freed with `zcashlc_string_free`, and a host that is not a configured gateway gives NULL with no last error.
+  - `zcashlc_ohttp_choose_relay_for(gateway_host, gateway_host_len)` returns the relay for ONE post, a fresh
+    choice on every call (each relay an equal share, a relay held out after a reported failure passed over).
+    Use that one string for the post, its `Retry-After` pause and its report; never key a cache on it.
+  - `zcashlc_ohttp_relays_for(gateway_host, gateway_host_len)` returns every relay of the gateway's network in
+    configuration order, one per line (`\n`-separated), the stable relay first: the order of the
+    key-configuration fetch.
+  - `zcashlc_ohttp_choose_relay_for_where(gateway_host, gateway_host_len, excluded, excluded_len, probe_out)`
+    chooses as `zcashlc_ohttp_choose_relay_for`, passing over the relays in `excluded` (one per line): those the
+    caller cannot send to now, such as relays it keeps paused. An excluded relay is never returned and never
+    takes a probe. `probe_out` receives the choice's probe token (a `u64`, 0 for a post that is no probe): pass
+    it back unchanged with the post's report, so that a late report never ends a newer probe. NULL, with no last
+    error, when no relay can take the request now: fail it locally, nothing sent.
+  - `zcashlc_ohttp_note_relay_answered_of(relay_url, relay_url_len, probe)` reports an outer status for
+    which `zcashlc_ohttp_relay_status_answered(status)` is true (400, 409, 413, 415, 422, 426): neutral, it
+    ends the relay's probe. The request is still refused and never sent again.
+  - `zcashlc_ohttp_note_relay_pause(relay_url, relay_url_len, delay_ms)` records a relay's `429` pause, so that
+    `zcashlc_ohttp_choose_relay_for` passes it over while another relay of the list is not paused. A choice may
+    make its request the probe of a relay whose hold just ended: ask for one only for a request that will be sent.
+  - `zcashlc_ohttp_relay_clock_now()` reads the monotonic relay clock (nanoseconds); read it just before a post.
+  - `zcashlc_ohttp_note_relay_failure_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a post that failed
+    through that relay (no connection, a broken exchange, an answer that does not open, a success that is no
+    sealed answer, or an outer status for which `zcashlc_ohttp_relay_status_fails_over(status)` is true);
+    `zcashlc_ohttp_note_relay_success_of(relay_url, relay_url_len, sent_at_ns, probe)` reports a sealed answer
+    that completed; `probe` is the post's token from its choice (0 without one). `sent_at_ns` is the clock reading taken before the post, so a late report neither ends nor
+    lengthens a newer hold. Both return false, with a last error, only for a URL that is not UTF-8. Do not
+    report a cancellation, a size-limit failure or a timeout of the caller's own short deadline, and never
+    send a request again because of a report.
 
 - The wallet half of the transparent-address checks, for a host whose server half rides the OHTTP transport
   (the Tor gRPC path keeps doing both inside `zcashlc_tor_lwd_conn_*`):
@@ -639,19 +1010,61 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The librustzcash crates, `pczt_ledger` and the voting crates are pinned to their NU8 branches, so the
-  library knows NU8 (mainnet activation 3,685,000). The `zcashlc_set_custom_network` signature is
-  unchanged: a custom network never activates NU8, so its consensus branch stays NU7's however far its
-  chain goes.
-- The migration heights carry the activation height of the next gated network upgrade, which between
-  NU7 and NU8 is NU8's: 3,685,000 on mainnet and 4,726,000 on testnet, where they carried NU7's.
-  This changes the values of `FfiMigrationAvailability.activation_height`,
-  `FfiMigrationAdvanceStep.network_upgrade_height` and `FfiMigrationRestartOutcome.replan_after_height`,
-  and the height after the colon of `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>`. Once the
-  gate is open, `activation_height` reports the last gated activation, and with
-  `upgrade_gate_bypass` the first. No struct layout or signature changes. A scheduled run that is
-  already committed keeps broadcasting what it has built, but rebuilding an expired transaction,
-  and replanning after a restart, wait until NU8 activates; immediate migration continues.
+- `zcashlc_migration_prove_transactions` leaves a preparation transaction unproved for a later call when
+  the wallet has not scanned yet, and no longer fails with the last error set; the rest of the batch is
+  proved. While the scan is behind the chain tip, it proves a preparation only once the scan reaches the
+  tip, and leaves it for a later call until then; release 8.2.0 proved it at once against an older
+  checkpoint. A skipped row sets no error.
+- `zcashlc_get_verified_transparent_balance`, `zcashlc_get_verified_transparent_balance_for_account`,
+  `zcashlc_get_total_transparent_balance` and `zcashlc_get_total_transparent_balance_for_account` need only a
+  known chain tip. They no longer fail (returning `-1`) before the wallet's first scan, while the chain tip
+  is known.
+- `zcashlc_propose_shielding` fails when there are funds to shield while the scan is behind the chain tip,
+  and goes ahead once the scan catches up. A call with nothing to shield still returns no proposal.
+- `zcashlc_set_custom_network` takes a trailing `nu8` activation height, after `nu7`. Existing callers
+  must pass `-1` to keep NU8 off.
+- `zcashlc_set_custom_network` activates network upgrades in order. A negative height meant "not
+  activated on this network"; it now means the upgrade has no height of its own, so it activates
+  together with the next upgrade that has a height, and never when no later upgrade has one. For
+  example, `nu7` `-1` with `nu8` 1,000 activates NU7 at 1,000 too. Heights that go backwards, an
+  upgrade's height below an earlier upgrade's, are refused and nothing is registered, so an earlier
+  registration stays in effect.
+- `zcashlc_set_custom_network` returns an `int32_t` result code where it returned `bool`:
+  `CUSTOM_NETWORK_REGISTERED` (`0`) for a fresh or identical registration, `CUSTOM_NETWORK_REPLACED`
+  (`1`) when it replaced a different registration (applied, last writer wins), and
+  `CUSTOM_NETWORK_REFUSED` (`-1`), registering nothing, for heights that go backwards, an invalid
+  base network or a poisoned lock. `true` and `false` both used to come back for a replacement and a
+  refusal alike.
+- `FfiSlipstreamSnapshot.state` (from `zcashlc_slipstream_snapshot`) reads `0` (idle) while the
+  server cannot be reached, where it used to read `1` (syncing) or `3` (done): from 60 seconds into
+  a Tor bootstrap attempt that has not finished until Tor is up (each attempt is now cut after 60
+  seconds and retried; one that failed sooner already read `0`), after an attempt of the first sync
+  fails before it refreshed the chain tip until an attempt refreshes it, and once synced, from the
+  second outstanding tip-probe or catch-up failure until the wallet is back at the server tip. `2`
+  (error) from the fifth failure is unchanged. The struct layout and every function signature are
+  unchanged.
+
+- The Slipstream engine is `zodl-slipstream` 0.9.0, on `zodl-ohttp-client` 2.7.0
+  (was 0.7.0, on 2.1.0; see its changelog, sections "0.8.0" and "0.9.0"). Its own OHTTP requests
+  are spread over the relays of a relay list, by the signed relay weights where `zcashlc_ohttp_configure_v2`
+  installed a relay weights key (0.7.0 posted every request through the first relay), an outer
+  `400` or `422` fails the request instead of sending it a second time, and a relay refusal in an
+  error message shows the size of its body, never its text.
+
+- `zcashlc_ledger_sign_session_new` takes two more trailing arguments, `const FfiLedgerSiblingAccount
+  *siblings, uintptr_t siblings_len`: the wallet's other accounts of the same device, by uuid and paired
+  ZIP 32 index. An output paying one of them is shown by a Zcash app from 3.10.0 as that account. Pass
+  `NULL, 0` for none. An entry for the signing account is skipped once its index is valid (below 2^31);
+  an index of 2^31 or more is refused for any entry. An entry that is not an account of
+  the wallet, has the signing account's index, has no Orchard viewing key, or has an index above 100
+  fails the call with `InvalidInput`. Existing callers must pass the two new arguments.
+
+- `FfiLedgerAppVersion` (from `zcashlc_ledger_parse_app_version`) has a new trailing field,
+  `supports_user_address_extension`: whether the app shows the whole unified address a payment was
+  sent to. It is true for every app this SDK pairs and signs with, and false only for an app older
+  than 3.11.0, which the SDK refuses. A caller that reads the struct must be rebuilt against the
+  new header.
+
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
@@ -738,8 +1151,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `orchard_only` is `true`. Existing callers must pass every field `-1` to keep their behavior.
 - `libzcashlc` is built for minimum iOS 16 and macOS 14 on every slice (the iOS simulator included);
   its C objects previously claimed the building Xcode SDK's version.
-- `zcashlc_set_custom_network` takes a trailing `nu7` activation height. As for the other
-  heights, a negative value means "not activated on this network".
+- `zcashlc_set_custom_network` takes an `nu7` activation height, after `nu6_3`. A negative value
+  gives NU7 no height of its own: it activates together with NU8 when `nu8` has a height, and never
+  otherwise, as the entry on activation order describes. Existing callers must pass `-1`, with `nu8`
+  also `-1`, to keep NU7 off.
 - `zcashlc_create_proposed_transactions` takes a trailing `ovk_policy: u32`: `0` encrypts the
   outputs to the sending account's outgoing viewing key, as every call did before, and `1` discards
   it, so nobody holding the account's keys can recover the recipients, amounts or memos from the
@@ -771,16 +1186,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unredacted upstream text is logged on the device at `debug!` only. A caller that parsed the old
   text for a cause should take `zcashlc_take_last_error_report` and switch on `kind` instead.
   `zcashlc_propose_shielding` is unchanged and still reports a plain string.
-- `ErrorKind` gains `22` (`TransactionTooLarge`: the transaction would spend too many notes to fit
-  in a block) and `23` (`TransparentMemo`: a memo for a recipient that cannot receive one).
+- `ErrorKind` gains `22` (`TransactionTooLarge`: the transaction would be too large for the
+  limit it was proposed under) and `23` (`TransparentMemo`: a memo for a recipient that cannot receive one).
   `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` report an oversized proposal
   as `22` rather than `17`. `zcashlc_propose_send_max_transfer` with `orchard_only` false now
   refuses a send-max whose transaction would not fit in a block, reporting `22`, instead of
   returning a proposal whose transaction creation then fails; it reports a recipient with no
   payable receiver as `10` rather than `14`. These proposal calls report a memo for a recipient
   that cannot receive one as `23` (previously `6` or `17`), and a shortfall found during change
-  selection as `2` with both amounts (previously `15`). Transaction and PCZT creation, and
-  `zcashlc_propose_send_max_transfer` with `orchard_only` true, report as before.
+  selection as `2` with both amounts (previously `15`). Transaction and PCZT creation report as
+  before, and so does `zcashlc_propose_send_max_transfer` with `orchard_only` true, except that it
+  reports a sweep too large to propose as `22`.
 - The `libzcashlc` crate is now licensed under the GNU Affero General Public License, version 3
   only (AGPL-3.0-only) instead of the MIT License. See `COMMERCIAL-LICENSE.md` in the repository
   root for commercial licensing, and `LICENSE-EXCEPTIONS.md` for App Store distribution and
@@ -844,7 +1260,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     selection resolves its note version through the registered activation heights, but delegation
     validates the snapshot branch against the base network's schedule and refuses any other.
     NU6.3, NU7 and NU8 snapshots are supported while TX1 retains its fixed NU6.3 signing profile.
-    A standard network is unaffected because both schedules agree. The voting crate's regtest
+    A standard network is unaffected because both schedules agree, mainnet's NU8 at 3,685,000
+    included. The voting crate's regtest
     schedule activates NU6.3 at height 10 and NU7 at height 11; registered custom heights must
     select the same branch at the round's snapshot height. See `MIGRATING.md`.
   - Every voting service a session touches rides the route the session was opened on: chain and
@@ -1108,6 +1525,129 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     bypasses submission validity; branch, expiry and server-height checks apply on every network.
 - `zcashlc_voting_session_open` leaves out endpoints the gateway does not carry. The compiled
   `OHTTP_VOTE_HOSTS` is replaced by the bootstrap list of the third-party host lists.
+- `libzcashlc` builds against the librustzcash releases `zcash_client_backend` 0.26,
+  `zcash_client_sqlite` 0.24, `pczt` 0.11, `zcash_pool_migration` 0.3, `zcash_protocol` 0.12,
+  `zcash_address` 0.15, `zcash_transparent` 0.13, `zcash_primitives` 0.32, `zcash_proofs` 0.32,
+  `zcash_keys` 0.18, `orchard` 0.17, `sapling-crypto` 0.10 and `zcash_script` 0.7, with
+  `zodl-slipstream`, `pczt_ledger` and the coinholder voting stack (`zcash_voting` 5.3.0,
+  `voting-circuits` 0.14.0, `voting-crypto-deps` 0.4.0, `zakura-wallet-lib` 0.1.0-rc9.6) built against
+  the same releases.
+  `zcashlc_migration_keystone_apply_batch_signatures` takes a new last argument, `network_id` (`u32`,
+  the wallet's network id like every other entry point's), and fails for a PCZT of another network's
+  coin type. Callers must rebuild against the new header and pass the network. It also fails for a
+  PCZT whose output carries a ZIP 374 `user_address` and a note commitment that does not match the
+  output's recipient, value and seed.
+  Opening a wallet database (`zcashlc_init_data_database` and every other call that opens it) runs new
+  schema upgrades the first time.
+  - A Bech32-encoded string with invalid trailing padding is rejected by `zcashlc_get_address_metadata`,
+    `zcashlc_get_typecodes_for_unified_address_receivers`,
+    `zcashlc_get_transparent_receiver_for_unified_address`,
+    `zcashlc_get_sapling_receiver_for_unified_address`, `zcashlc_is_valid_unified_full_viewing_key`,
+    `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
+    `zcashlc_derive_address_from_ufvk`, `zcashlc_derive_address_from_uivk` and
+    `zcashlc_derive_private_use_metadata_key`.
+  - A Revision 0 unified address whose items are only transparent ones and unknown ones is refused
+    (librustzcash `ParseError::OnlyTransparent`).
+  - A unified full viewing key of any revision, and a Revision 0 unified incoming viewing key that
+    carries typecode `0x04`, are accepted by `zcashlc_is_valid_unified_full_viewing_key`,
+    `zcashlc_is_valid_unified_incoming_viewing_key`, `zcashlc_import_account_ufvk`,
+    `zcashlc_derive_address_from_ufvk` and `zcashlc_derive_address_from_uivk`.
+- Mainnet activates NU8 at height 3,685,000. Every call that judges a height on mainnet follows it:
+  the ZIP 219 Sapling rule, the migration's network-upgrade gate and the ZIP 317 fees, each
+  described in its own entry, apply on mainnet from that height, and a transaction built for a
+  mainnet block at or above it targets the NU8 consensus branch.
+- From NU8 (mainnet 3,685,000, testnet 4,726,000), the fee of every proposal follows ZIP 317
+  Revision 3: a transparent input counts 160 bytes per logical action, where it counted 150, and a
+  post-quantum transparent input counts at a fifth of its size. A proposal with 16 or more standard
+  P2PKH inputs can need fewer logical actions, and so a lower fee, than before.
+- A PCZT that decodes but fails validation (for example, two transparent inputs spending one outpoint)
+  is refused when it is read. `zcashlc_redact_pczt_for_signer`, `zcashlc_add_proofs_to_pczt`,
+  `zcashlc_extract_and_store_from_pczt`, `zcashlc_pczt_txid`,
+  `zcashlc_migration_keystone_build_sign_batch_qr_parts` and
+  `zcashlc_migration_keystone_apply_batch_signatures` fail with an error message that says the PCZT
+  is invalid, the message they give for bytes they cannot read, and
+  `zcashlc_pczt_requires_sapling_proofs` returns `false`, as it does for such bytes.
+  `zcashlc_ledger_sign_session_new` fails with kind `InvalidInput` and the message "the PCZT is
+  invalid"; bytes that do not decode as a PCZT still fail it with "the PCZT could not be parsed".
+- Fees follow the ZIP 2009 fee reduction: a proposal for a block at or above mainnet height
+  3,590,000 (testnet 4,465,026) charges 1,000 zatoshis per logical action and at least 2,000, where
+  it charged 5,000 and at least 10,000, and from that height note selection and the dust threshold
+  use 1,000 zatoshis where they used 5,000. Below that height nothing changes.
+  `zcashlc_zip317_marginal_fee` still returns 5,000, the fee before the reduction.
+- The claim reserve of `liberated_payment` is `claim_fee_reserve(params, target_height)`, the
+  minimum fee at the claim height, where it was the constant `CLAIM_FEE_RESERVE` (10,000).
+- `zcashlc_get_wallet_summary` reports no spendable Sapling or Orchard value, and proposals that
+  spend shielded notes fail, while the wallet's scanned height lags the chain tip by the
+  confirmations a spend requires or more, until the wallet has scanned to that depth.
+- After a chain-tip update or a rewind, `zcashlc_suggest_scan_ranges` returns the unscanned ranges
+  of the 100 blocks below the chain tip ahead of every range other than a verification range, with
+  the priority code 50 of a chain-tip range.
+- `zcashlc_scan_blocks` fails with new error text for a block whose hash differs from the hash the
+  wallet recorded at its height, and for a batch of blocks whose note commitment data conflicts
+  with the wallet's note commitment tree. The last error starts with `SCAN_CONTINUITY:` for a continuity
+  failure: a parent-hash mismatch, a block-hash mismatch, a commitment-tree conflict, a height
+  discontinuity or a tree-size mismatch. Other scan failures keep their text.
+- Every function that takes a unified spending key refuses an encoding with bytes after its last
+  key or with a typecode twice. A key without a transparent, Sapling or Orchard key is refused as
+  before, now with the last error `The provided unified spending key has no <protocol> spending
+  key`.
+- The pool migration (`zcashlc_migration_*`) sizes a plan's notes and fees at the height after the
+  chain tip, and builds each transfer for the later of its scheduled height and that height, with
+  that height's consensus branch and fee. A transfer whose funding note holds more than its
+  crossing value plus that fee returns the surplus as an Orchard change output, where it was paid
+  as fee, and its PCZT then carries two Orchard spends to sign: the real one and a zero-valued one
+  paired with the change output. An expired transfer is rebuilt the same way, at its scheduled
+  height. Committing a previewed plan whose transfer fee is not the fee in effect at the commit
+  fails with `MIGRATION_PLAN_STALE`.
+- A unified full viewing key whose P2SH viewing key item (ZIP 48) holds the same public key twice
+  no longer decodes, so `zcashlc_import_account_ufvk` and the other functions that take a UFVK
+  refuse it. `zcashlc_init_data_database` returns `-1`, with a last error that names the account,
+  when it migrates a database written by an earlier release that holds an account with such a UFVK.
+- Every function that decodes a unified address, UIVK, UFVK or ZIP 321 payment URI decodes an item
+  of typecode `0x04` (post-quantum transparent) under the rules of ZIP 273, where it accepted the
+  item as unknown. It refuses a unified address or UIVK that holds the item beside a P2PKH, P2SH or
+  Sapling item, a UIVK at ZIP 316 Revision 0, and a Revision 0 unified address that holds it without
+  an Orchard item; a Revision 2 unified address that holds it under the
+  shielded-only prefix (`zu`, `zutest`); a `0x04` item that is not a well-formed post-quantum
+  receiver; and any UFVK that holds it. Among them, `zcashlc_get_address_metadata`,
+  `zcashlc_is_valid_unified_incoming_viewing_key` and `zcashlc_is_valid_unified_full_viewing_key`
+  return `false`; `zcashlc_get_typecodes_for_unified_address_receivers`,
+  `zcashlc_get_transparent_receiver_for_unified_address`,
+  `zcashlc_get_sapling_receiver_for_unified_address`, `zcashlc_derive_address_from_ufvk` and
+  `zcashlc_import_account_ufvk` fail; `zcashlc_propose_transfer` fails with kind
+  `InvalidRecipient`, and `zcashlc_propose_transfer_from_uri` with kind `InvalidPaymentRequest`.
+  `zcashlc_init_data_database` returns `-1`, with a last error that names the account, when it
+  migrates a database written by an earlier release that holds an account imported with a UFVK
+  that holds a `0x04` item.
+- `zcashlc_propose_transfer` and `zcashlc_propose_transfer_from_uri` refuse a payment of
+  zero zatoshis to a unified address whose only receiver is post-quantum transparent (typecode
+  `0x04`) as a zero-valued transparent output, with kind `InvalidAmount`, where they used to fail
+  with kind `NoteSelectionFailed`. A payment of any other amount, with no memo, through these
+  functions fails with kind `NoSupportedReceivers` before NU8, where it used to fail with kind
+  `NoteSelectionFailed`, and is proposed as a version 7 transaction once NU8 is active.
+- From NU8 activation, `zcashlc_create_proposed_transactions` fails with kind `BuilderFailed`, and
+  `zcashlc_create_pczt_from_proposal` fails, for a transaction whose Sapling outputs are worth more
+  than its Sapling spends (ZIP 219). Mainnet activates NU8 at height 3,685,000 and testnet at
+  4,726,000, so this applies to a transaction built for a block at or above that height. A network
+  set with `zcashlc_set_custom_network` has one only when it passes an NU8 height.
+- The migration's network-upgrade gate covers NU8, and any later network upgrade that librustzcash
+  gives an activation height, as it covers NU7. On mainnet (NU7 at 3,543,405, NU8 at 3,685,000) and
+  testnet (NU7 at 4,465,026, NU8 at 4,726,000), while the wallet's next block is at or above NU7
+  and below NU8, the gated entry points refuse new scheduled work with
+  `MIGRATION_PAUSED_UNTIL_UPGRADE:3685000` on mainnet and `MIGRATION_PAUSED_UNTIL_UPGRADE:4726000`
+  on testnet, as they refuse it below NU7 with the NU7 height. On mainnet they accepted it from
+  NU7. The immediate lane, and proving and broadcasting a run already signed, are not refused.
+  `zcashlc_migration_advance_step` answers `ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE` with
+  NU8's height as `network_upgrade_height` for a rebuild or a re-plan. A run with a transaction
+  still unmined when NU8 activates is answered `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`
+  carrying the stranding upgrade's height, NU8's, not NU7's. When that transaction may already have
+  been sent, the step is `ZCASHLC_ADVANCE_STEP_REEVALUATE` until the wallet's scan reaches the block
+  before that upgrade (3,684,999 on mainnet, 4,725,999 on testnet). `zcashlc_migration_restart_step`
+  returns NU8's height as `replan_after_height` in that window. `zcashlc_migration_availability`
+  returns `ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE` with NU8's height as `activation_height`.
+  `activation_height` is now the upcoming gated activation at the wallet's next height, otherwise
+  the last one (from NU8 on, NU8's); with `upgrade_gate_bypass` it is the first gated activation
+  (NU7).
 
 ### Removed
 
@@ -1211,6 +1751,26 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `migration_finalize::extract_tx`, goes with it — the FFI entry point was its only caller.
 
 ### Fixed
+
+- Every function that decodes a unified address, UIVK, UFVK, Sapling address, Sapling extended key
+  or TEX address accepts it written in all-uppercase Bech32 or Bech32m and decodes it to the same
+  value as its lowercase form; it refused it before. A string that mixes cases is still refused.
+- `zcashlc_extract_and_store_from_pczt` keeps the lock time that a transparent input of the PCZT
+  requires when it finalizes the spends, so the transaction it stores has the lock time its
+  signatures commit to.
+- A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) no longer
+  fails when another connection writes to the wallet database while the pass writes to it. Such a
+  pass is retried after 5 seconds, then 15 seconds, and `FfiSlipstreamSnapshot.state` stays `1`
+  (syncing); before, the first pass after a start could read `2` (error) and recovered only 15
+  seconds later. Once those three attempts are spent, it fails as before. No caller changes are
+  needed.
+
+- `FfiSlipstreamSnapshot.tx_set_version` (from `zcashlc_slipstream_snapshot`) moves when a stored
+  transaction is mined, or un-mined by a reorg or a truncate. Before, scanning the block that mines
+  the wallet's own stored send only set its mined height, so a host that re-reads transactions
+  only when the version moves kept the send unmined, and showed it expired once the chain tip
+  passed its expiry height. A transaction that expires unmined still does not move it. The struct
+  layout and every function signature are unchanged.
 
 - `zcashlc_voting_session_open` with a null `TorRuntime` and `is_custom_server` false opens an
   OHTTP session when the round's chain or PIR endpoints include `svote.zcashlabs.com`,
@@ -1365,6 +1925,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target spacing instead of 48 to the hour, so after NU7 it no longer reads up to three times too long.
 - `zcashlc_migration_progress` keeps an unmined immediate migration with no known expiry pending for the
   default expiry delta past its record height: 40 blocks as before, 120 when NU7 is active at the next height.
+- Transparent funds received at, or spent from, an address the wallet added after it stored the
+  transaction are now found; the first open of the wallet database (`zcashlc_init_data_database`)
+  checks the transactions it already stores. When the wallet finds transparent funds that an
+  account received or spent in a block below the account's birthday, it lowers the birthday to that
+  block, and `zcashlc_suggest_scan_ranges` returns the blocks from there up, scanned ones included.
+- `v_tx_outputs.from_account_uuid` names the sending account for the outputs of a transfer between
+  two accounts of one wallet that the wallet stored before it learned that one of its accounts
+  funded it; it was `NULL`. The first open of the wallet database corrects the stored transactions.
+- A transaction or transparent output mined above the chain tip the wallet knew, or a range scanned
+  above it, no longer leaves the blocks in between out of `zcashlc_suggest_scan_ranges`.
+- An account imported from a UFVK whose transparent item is a P2SH viewing key (ZIP 48) tracks the
+  external and internal ZIP 48 gap addresses of that key; it tracked only the default address.
+- A Slipstream sync pass (`zcashlc_slipstream_start`, `zcashlc_slipstream_start_v2`) recovers from
+  a scanned block whose hash differs from the hash the wallet recorded at its height, and from a
+  note commitment tree conflict, as it does from a reorg: it truncates to 10 blocks below and scans
+  again. After five such recoveries in a row the pass fails. Before, such a pass failed.
 
 ## 2.8.0-rc.2 - 2026-07-28
 

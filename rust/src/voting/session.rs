@@ -309,6 +309,15 @@ impl VotingSession {
         route: SdkRoute,
         epoch: u64,
     ) -> anyhow::Result<Self> {
+        // The voting crate installs ring as the process-wide rustls provider before its first
+        // TLS connection when none is installed: the engine's goes first (`ohttp_engine`).
+        crate::ohttp_engine::install_tls_provider();
+        // Its OHTTP requests go through the engine: version 2 networks through the library's
+        // verifier (as at a sync start).
+        crate::ohttp_pq::hand_off_to_engine(
+            crate::ohttp_engine::engine(),
+            crate::ohttp_pq::HandOff::AcceptedOnly,
+        )?;
         let database = store.scoped()?;
         // See the `_root` field's own doc comment: this keeps the handle's
         // registry entry alive for as long as this session runs, even if the
@@ -1325,12 +1334,15 @@ mod tests {
         let _custom_network = crate::lock_custom_network();
 
         // Modified mainnet: mainnet's own heights, except that this deployment
-        // has activated neither NU6.3 nor NU7 yet. Mainnet is on NU8 from 3,685,000, below the
-        // synthetic snapshot, so the two schedules disagree there.
-        assert!(crate::zcashlc_set_custom_network(
-            1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
-            3_364_600, 10_000_000, -1,
-        ));
+        // has activated none of NU6.3, NU7 and NU8 yet. Mainnet is on NU8 well
+        // below the synthetic snapshot, so the two schedules disagree there.
+        assert_eq!(
+            crate::zcashlc_set_custom_network(
+                1, 347_500, 419_200, 653_600, 903_000, 1_046_400, 1_687_104, 2_726_400, 3_146_400,
+                3_364_600, 10_000_000, -1, -1,
+            ),
+            crate::CUSTOM_NETWORK_REGISTERED
+        );
 
         let store = open_memory_store(crate::NETWORK_ID_REGTEST, "w");
         let (_dir, wallet_path, account_uuid) =
@@ -1468,6 +1480,63 @@ mod tests {
         let (_store, _dir, session) = open_session(0x26);
         let err = session.eligibility().unwrap_err();
         assert_empty_wallet_refusal(&err);
+    }
+
+    /// Testnet activates NU8 at 4,726,000, so a round snapshotted there or later is on the NU8
+    /// branch, and it must be accepted for voting through the SDK's own path. That path checks the
+    /// branch twice: the session-open guard compares the wallet's schedule with the voting crate's,
+    /// and note selection then picks the voting note protocol from the branch at the snapshot,
+    /// before it reads the wallet. With no notes in the wallet, the empty-wallet refusal is
+    /// what shows that both checks accepted NU8; an unsupported branch is refused as invalid input.
+    #[test]
+    fn a_testnet_snapshot_on_the_nu8_branch_is_accepted_for_voting() {
+        use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters};
+
+        let params = crate::parse_network(crate::NETWORK_ID_TESTNET).expect("testnet");
+        let nu8 = params
+            .activation_height(NetworkUpgrade::Nu8)
+            .expect("Testnet has an NU8 activation height");
+        assert_eq!(nu8, BlockHeight::from_u32(4_726_000));
+
+        for (tag, height) in [(0x61u8, nu8), (0x62, nu8 + 10_000)] {
+            assert_eq!(BranchId::for_height(&params, height), BranchId::Nu8);
+            let snapshot_height = u64::from(u32::from(height));
+
+            crate::voting::helpers::require_branch_agreement(
+                &params,
+                zcash_voting::Network::Testnet,
+                snapshot_height,
+            )
+            .unwrap_or_else(|e| panic!("the guard must accept NU8 at {snapshot_height}: {e}"));
+
+            let store = open_memory_store(crate::NETWORK_ID_TESTNET, "w");
+            let (_dir, wallet_path, account_uuid) =
+                crate::test_support::temp_wallet_db_with_account_scanned_to(
+                    crate::NETWORK_ID_TESTNET,
+                    snapshot_height,
+                );
+            let mut inputs = synthetic_session_inputs(tag, &wallet_path, &account_uuid);
+            inputs.round_params.snapshot_height = snapshot_height;
+            inputs.anchor_tree_state = synthetic_tree_state(snapshot_height);
+            let session = VotingSession::open(
+                &store,
+                inputs,
+                synthetic_binding(1, None),
+                SdkRoute::direct(),
+                1,
+            )
+            .unwrap_or_else(|e| {
+                panic!("a round on the NU8 branch must open at {snapshot_height}: {e}")
+            });
+
+            let err = session.eligibility().unwrap_err();
+            assert_ne!(
+                error_kind(&err),
+                "invalid_input",
+                "the round at {snapshot_height} was refused: {err}"
+            );
+            assert_empty_wallet_refusal(&err);
+        }
     }
 
     #[test]

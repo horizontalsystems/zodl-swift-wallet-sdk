@@ -33,7 +33,8 @@ final class MigrationResubmissionExclusionTests: XCTestCase {
                 raw BLOB, account_balance_delta INTEGER, fee_paid INTEGER, has_change INTEGER,
                 sent_note_count INTEGER, received_note_count INTEGER, is_shielding INTEGER, memo_count INTEGER,
                 block_time INTEGER, expired_unmined INTEGER, total_spent INTEGER, total_received INTEGER,
-                spent_note_count INTEGER, pool_crossing_value INTEGER, trust_status INTEGER, zip318_kind INTEGER
+                spent_note_count INTEGER, pool_crossing_value INTEGER, trust_status INTEGER, zip318_kind INTEGER,
+                pq_spent INTEGER, pq_received INTEGER
             )
             """
         )
@@ -48,7 +49,7 @@ final class MigrationResubmissionExclusionTests: XCTestCase {
             try setup.run(
                 """
                 INSERT INTO v_transactions VALUES (?, NULL, NULL, ?, 100, x'00', ?, 10000, 0,
-                                                   1, 0, 0, 0, NULL, 0, NULL, NULL, 1, ?, NULL, ?)
+                                                   1, 0, 0, 0, NULL, 0, NULL, NULL, 1, ?, NULL, ?, 0, 0)
                 """,
                 Blob(bytes: [UInt8](Data(repeating: 0xAA, count: 16))),
                 Blob(bytes: [UInt8](txid)),

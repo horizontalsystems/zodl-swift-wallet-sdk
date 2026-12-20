@@ -226,6 +226,86 @@ final class OHTTPNativeTests: XCTestCase {
         XCTAssertEqual(first.body.count, second.body.count)
     }
 
+    func testASealingPinsItsSuiteAndAnotherSuiteIsRefused() throws {
+        let key = makeKey(id: 0x07)
+        let pin = OHTTPSuitePin()
+
+        _ = try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: pin)
+        XCTAssertEqual(pin.suite, OHTTPSuitePin.classic)
+        // A later attempt under the same suite seals.
+        XCTAssertNoThrow(try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: pin))
+
+        // A request whose first attempt was sealed under the hybrid suite is never sealed classic.
+        let hybridPinned = OHTTPSuitePin()
+        hybridPinned.sealed(under: OHTTPSuitePin.hybrid)
+        XCTAssertThrowsError(try OHTTPNative.encapsulate(key: key, request: makeRequest(), pin: hybridPinned))
+    }
+
+#if DEBUG
+    func testTheSealBenchmarkReportsEightTimingsOnlyInABenchmarkBuild() throws {
+        do {
+            let timings = try OHTTPNative.sealBenchmark(iterations: 2)
+            XCTAssertEqual(timings.count, 8)
+            XCTAssertTrue(timings.allSatisfy { $0 > 0 })
+        } catch {
+            // A library built without the `device-benchmarks` feature carries no benchmark code.
+            XCTAssertTrue("\(error)".contains("built without the device benchmarks"), "\(error)")
+        }
+    }
+#endif
+
+    func testVersion2KeysWithoutAStateDirectoryAreRefusedAndChangeNothing() {
+        defer { OHTTPTestSupport.installExampleConfiguration() }
+        let testnet = OHTTPTestSupport.exampleTestnet
+        let withKeys = OHTTPNetworkConfiguration(
+            gatewayHost: "ohttp-gateway-other.example",
+            relayURL: testnet.relayURL,
+            keysDNSName: testnet.keysDNSName,
+            signingPublicKey: testnet.signingPublicKey,
+            signingPublicKeyV2Ed25519: "ed25519:1:48075a597e721a156e2e0799de5cc0c5324dc6e7eaf1cdd46250868ec53215dd",
+            signingPublicKeyPQ: "slh-dsa-sha2-256s:1:" + String(repeating: "43", count: 32)
+                + "895e6b3eb450c594fe10324639a4aa5d184a831b59659983e533169611643161"
+        )
+        XCTAssertThrowsError(
+            try OHTTPEndpoints.configure(OHTTPConfiguration(mainnet: OHTTPTestSupport.exampleMainnet, testnet: withKeys))
+        )
+        // The configuration installed before stays.
+        XCTAssertEqual(OHTTPNative.gatewayHost(for: .testnet), OHTTPTestSupport.testnetHost)
+    }
+
+    func testTheVersion2StateStatusFollowsTheCoreCodes() {
+        let expected: [(Int32, OHTTPEnvelopeV2StateStatus)] = [
+            (0, .off), (1, .readable), (2, .unreadable), (3, .otherNetwork), (4, .storageFailing), (-1, .unknown), (5, .unknown)
+        ]
+        for (code, status) in expected {
+            XCTAssertEqual(OHTTPEnvelopeV2StateStatus(code: code), status)
+        }
+        XCTAssertEqual(
+            [OHTTPEnvelopeV2StateStatus.unreadable, .otherNetwork, .storageFailing].map(\.isFailing),
+            [true, true, true]
+        )
+        XCTAssertEqual([OHTTPEnvelopeV2StateStatus.off, .readable, .unknown].map(\.isFailing), [false, false, false])
+        XCTAssertEqual(
+            [OHTTPEnvelopeV2StateStatus.unreadable, .otherNetwork, .storageFailing].map(\.isRepairedByReset),
+            [true, false, false]
+        )
+    }
+
+    func testWithoutTheVersion2EnvelopeTheStateIsOffAndNotReset() {
+        // The example configuration has no version 2 keys. (A test never turns them on: the engine of the test process
+        // would keep them for good.)
+        XCTAssertEqual(OHTTPEndpoints.envelopeV2StateStatus(for: .testnet), .off)
+        XCTAssertEqual(OHTTPEndpoints.envelopeV2StateStatus(for: .mainnet), .off)
+        XCTAssertThrowsError(try OHTTPEndpoints.resetEnvelopeV2State(for: .testnet)) { error in
+            XCTAssertEqual((error as? ZcashError)?.code, .rustOhttpEnvelopeV2StateReset)
+        }
+    }
+
+    func testEveryRelayIsPermittedWithoutVersion2RelayWeights() {
+        XCTAssertTrue(OHTTPNative.relayPermitted(OHTTPTestSupport.exampleTestnet.relayURL, for: OHTTPTestSupport.testnetHost))
+        XCTAssertTrue(OHTTPNative.relayPermitted("https://other.example/relay", for: "not-a-gateway.example"))
+    }
+
     func testEncapsulateRefusesAMalformedKey() {
         let short = OHTTPVerifiedKey(bytes: Data(repeating: 1, count: 32), notAfter: 1, isTestnet: true)
 
@@ -251,7 +331,7 @@ final class OHTTPNativeTests: XCTestCase {
             return XCTFail("Expected refused, got \(first)")
         }
         XCTAssertEqual(status, 409)
-        XCTAssertEqual(detail, "dup")
+        XCTAssertEqual(detail, "<3 bytes>", "The size of the body, never its text")
 
         XCTAssertThrowsError(try sealed.pending.complete(status: 409, contentType: nil, body: Data(), attempt: 0)) { error in
             guard case OHTTPError.transportError(let message) = error else {
@@ -293,15 +373,21 @@ final class OHTTPNativeTests: XCTestCase {
         XCTAssertEqual(status, 503)
     }
 
-    func testA400OrA422IsRetriedOnceWhateverTheBody() throws {
+    func testA400OrA422DropsTheKeyWhateverTheBody() throws {
         for status in [400, 422] {
             for body in [Data(), Data("Bad Request".utf8), Data("{\"error\":\"ohttp-key\"}".utf8)] {
                 let first = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
-                guard case .refetchKeyConfig = try first.pending.complete(status: status, contentType: nil, body: body, attempt: 0) else {
-                    return XCTFail("\(status) on the first attempt must refetch the key")
+                guard case .refetchKeyConfig(let refetchStatus) = try first.pending.complete(
+                    status: status,
+                    contentType: nil,
+                    body: body,
+                    attempt: 0
+                ) else {
+                    return XCTFail("\(status) must drop the key")
                 }
+                XCTAssertEqual(refetchStatus, status)
 
-                // The sealing of the retry is a new one; a second 400 or 422 is final.
+                // The core still classifies a second post as refused, for a caller that made one.
                 let second = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
                 guard case .refused(let refusedStatus, _) = try second.pending.complete(
                     status: status,
@@ -316,7 +402,7 @@ final class OHTTPNativeTests: XCTestCase {
         }
     }
 
-    func testTheRefusalDetailIsCutAtOneHundredTwentyCharacters() throws {
+    func testTheRefusalDetailIsTheSizeOfTheReadWindowNeverTheText() throws {
         let sealed = try OHTTPNative.encapsulate(key: makeKey(), request: makeRequest())
 
         let completed = try sealed.pending.complete(status: 500, contentType: nil, body: Data(repeating: 0x61, count: 500), attempt: 0)
@@ -324,7 +410,8 @@ final class OHTTPNativeTests: XCTestCase {
         guard case .refused(_, let detail) = completed else {
             return XCTFail("Expected refused, got \(completed)")
         }
-        XCTAssertEqual(detail.utf8.count, 120)
+        // The iOS profile reads the first 200 bytes of a refusal.
+        XCTAssertEqual(detail, "<200 bytes>")
     }
 
     func testAnUnusedHandleIsReleasedWithoutCompleting() throws {

@@ -10,7 +10,7 @@ import XCTest
 final class SDKSynchronizerProposeSendMaxTests: ZcashTestCase {
     private let recipientAddress = "zs1vp7kvlqr4n9gpehztr76lcn6skkss9p8keqs3nv8avkdtjrcctrvmk9a7u494kluv756jeee5k0"
     private let transparentAddress = "t1dRJRY7GmyeykJnMH38mdQoaZtFhn1QmGz"
-    private let texAddress = "tex1s2rt77ggv6q689lzd6c34zmc3jvgzn9skq6nzv"
+    private let texAddress = "textest1z754rp9kk9vdewx4wm7pstvm0u2rwlgyl53e9c"
 
     // MARK: - Pass-through to the rust backend
 
@@ -142,7 +142,7 @@ final class SDKSynchronizerProposeSendMaxTests: ZcashTestCase {
         let synchronizer = try makeSynchronizer(rustBackend: rustBackend)
         await synchronizer.updateStatus(.stopped)
 
-        let recipient = Recipient.tex(TexAddress(validatedEncoding: texAddress))
+        let recipient = try Recipient.tex(TexAddress(encoding: texAddress, network: .testnet))
         let memo = try Memo(string: "not allowed")
 
         do {
@@ -203,7 +203,7 @@ final class SDKSynchronizerProposeSendMaxTests: ZcashTestCase {
         let synchronizer = try makeSynchronizer(rustBackend: rustBackend)
         await synchronizer.updateStatus(.stopped)
 
-        let recipient = Recipient.tex(TexAddress(validatedEncoding: texAddress))
+        let recipient = try Recipient.tex(TexAddress(encoding: texAddress, network: .testnet))
         let memo = try Memo(string: "not allowed")
 
         do {

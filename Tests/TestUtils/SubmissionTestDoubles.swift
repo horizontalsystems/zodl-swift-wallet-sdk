@@ -8,7 +8,7 @@ import Foundation
 import GRPC
 import NIO
 import NIOTransportServices
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 
 class RecordingCompactTxStreamerService: CompactTxStreamerProvider {
     var interceptors: CompactTxStreamerServerInterceptorFactoryProtocol? { nil }
@@ -136,6 +136,10 @@ class RecordingCompactTxStreamerService: CompactTxStreamerProvider {
     }
 
     func ping(request: ZODLSwiftWalletSDK.Duration, context: StatusOnlyCallContext) -> EventLoopFuture<PingResponse> {
+        unimplementedUnary(on: context.eventLoop)
+    }
+
+    func getStandardFee(request: ZODLSwiftWalletSDK.Empty, context: StatusOnlyCallContext) -> EventLoopFuture<StandardFee> {
         unimplementedUnary(on: context.eventLoop)
     }
 
@@ -335,7 +339,8 @@ final class StubTransactionEncoder: TransactionEncoder {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [CreatedTransaction] {
         receivedCreateArguments = (proposal, spendingKey)
         receivedOvkPolicy = ovkPolicy

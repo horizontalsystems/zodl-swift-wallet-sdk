@@ -68,7 +68,7 @@ public protocol ClosureSynchronizer {
     /// When the account has no spendable balance, or its balance cannot cover the fee, this method throws
     /// `ZcashError.rustProposalInsufficientFunds(available:required:)` (`ZRUST0154`), carrying both amounts;
     /// a wallet still catching up throws `ZcashError.rustProposalScanRequired` (`ZRUST0153`). A balance spread
-    /// over more notes than one transaction can spend within the block size limit throws
+    /// over more notes than one transaction can spend within the relay limit of ZIP 273 (320,000 bytes) throws
     /// `ZcashError.rustProposalTransactionTooLarge` (`ZRUST0174`) here rather than when the transaction is
     /// created; a memo for a transparent or TEX recipient throws `ZcashError.rustProposalTransparentMemo`
     /// (`ZRUST0175`); and a recipient with no receiver this wallet can pay throws
@@ -230,6 +230,50 @@ public protocol ClosureSynchronizer {
     )
     // swiftlint:enable function_parameter_count
 
+    /// Closure counterpart of `Synchronizer.quantumSafeAvailability(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeAvailability(accountUUID: AccountUUID, completion: @escaping (QuantumSafeAvailability) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeConditions(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeConditions(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeConditions, Error>) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeAddress(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeAddress(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeAddress, Error>) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeMovableFunds(accountUUID:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMovableFunds(accountUUID: AccountUUID, completion: @escaping (Result<QuantumSafeMovableFunds, Error>) -> Void)
+
+    /// Closure counterpart of `Synchronizer.quantumSafeMoveFee(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func quantumSafeMoveFee(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<Zatoshi, Error>) -> Void
+    )
+
+    /// Closure counterpart of `Synchronizer.provisionQuantumSafeReceivers(accountUUID:seed:)`.
+    @_spi(QuantumSafe)
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed, completion: @escaping (Error?) -> Void)
+
+    /// Closure counterpart of `Synchronizer.proposeQuantumSafeMove(accountUUID:sources:)`.
+    @_spi(QuantumSafe)
+    func proposeQuantumSafeMove(
+        accountUUID: AccountUUID,
+        sources: Set<QuantumSafeMoveSource>,
+        completion: @escaping (Result<QuantumSafeMoveProposal, Error>) -> Void
+    )
+
+    /// Closure counterpart of `Synchronizer.submitQuantumSafeMove(_:spendingKey:)`.
+    @_spi(QuantumSafe)
+    func submitQuantumSafeMove(
+        _ proposal: QuantumSafeMoveProposal,
+        spendingKey: UnifiedSpendingKey,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    )
+
     /// Closure counterpart of `Synchronizer.proposefulfillingPaymentURI(_:accountUUID:sizeBound:)`.
     func proposefulfillingPaymentURI(
         _ uri: String,
@@ -244,6 +288,16 @@ public protocol ClosureSynchronizer {
         proposal: Proposal,
         spendingKey: UnifiedSpendingKey,
         sizeBound: TransactionSizeBound,
+        completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
+    )
+
+    /// Closure counterpart of `Synchronizer.createProposedTransactions(proposal:spendingKey:ovkPolicy:sizeBound:seed:)`,
+    /// with ``OvkPolicy/sender``. A conformer must implement it: it has no default.
+    func createProposedTransactions(
+        proposal: Proposal,
+        spendingKey: UnifiedSpendingKey,
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed,
         completion: @escaping (Result<AsyncThrowingStream<TransactionSubmitResult, Error>, Error>) -> Void
     )
 

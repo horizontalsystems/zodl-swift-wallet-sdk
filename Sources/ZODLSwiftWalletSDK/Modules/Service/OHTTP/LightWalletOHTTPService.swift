@@ -53,6 +53,9 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
     var testTorStreamSender: ((TorClient) -> OHTTPTransport.StreamSender)?
     /// Test-only: verifies the key configuration instead of the native code.
     var testKeyVerifier: OHTTPTransport.KeyVerifier?
+    /// Test-only: decodes the sealed answers of streaming calls instead of the native code, since no test gateway seals
+    /// them.
+    var testStreamDecoderFactory: OHTTPTransport.StreamDecoderFactory?
 
     // `init(endpoint:tor:)` is inherited from the superclass: this class overrides its only
     // designated initializer, so the superclass convenience initializers come along.
@@ -251,6 +254,7 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
             testKeyVerifier: testKeyVerifier,
             viaTor: viaTor,
             streamSender: effectiveStreamSender,
+            streamDecoderFactory: testStreamDecoderFactory ?? { try $0.streamDecoder() },
             httpSender: httpSender
         )
 
@@ -465,6 +469,36 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
         }
     }
 
+    override func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        guard !request.addresses.isEmpty else {
+            return AsyncThrowingStream { continuation in continuation.finish() }
+        }
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let client = try await self.ensureOHTTPClient(mode: mode) else {
+                        // Fall back to parent implementation
+                        for try await reply in try super.getAddressUtxos(request, mode: mode) {
+                            continuation.yield(reply)
+                        }
+                        continuation.finish()
+                        return
+                    }
+
+                    for reply in try await self.utxosRPC(client, request) {
+                        continuation.yield(reply)
+                    }
+                    continuation.finish()
+                } catch {
+                    let serviceError = error as? LightWalletServiceError ?? LightWalletServiceError.genericError(error: error)
+                    continuation.finish(throwing: ZcashError.serviceFetchUTXOsFailed(serviceError))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     override func blockStream(
         startHeight: BlockHeight,
         endHeight: BlockHeight,
@@ -573,24 +607,56 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
     }
 
     override func getTaddressTransactions(_ request: TransparentAddressBlockFilter, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error> {
-        return AsyncThrowingStream { continuation in
+        taddressTransactions(request, mode: mode) {
+            try super.getTaddressTransactions(request, mode: mode)
+        }
+    }
+
+    /// Over OHTTP the reply streams as `getTaddressTransactions` does, so the reader applies `limits` as it reads and
+    /// stops the reply when it stops reading. Without an OHTTP client the parent reads it over Tor or plain gRPC.
+    override func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        taddressTransactions(request, mode: mode) {
+            try super.getPostQuantumHistory(request, limits: limits, networkType: networkType, mode: mode)
+        }
+    }
+
+    /// The `GetTaddressTxids` reply over OHTTP, or what `fallback` streams when there is no OHTTP client for `mode`.
+    private func taddressTransactions(
+        _ request: TransparentAddressBlockFilter,
+        mode: ServiceMode,
+        fallback: @escaping () throws -> AsyncThrowingStream<RawTransaction, Error>
+    ) -> AsyncThrowingStream<RawTransaction, Error> {
+        AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     guard let client = try await self.ensureOHTTPClient(mode: mode) else {
                         // Fall back to parent implementation
-                        for try await tx in try super.getTaddressTransactions(request, mode: mode) {
+                        for try await tx in try fallback() {
                             continuation.yield(tx)
                         }
                         continuation.finish()
                         return
                     }
 
-                    let transactions: [RawTransaction] = try await client.serverStreaming(
-                        path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTaddressTxids",
-                        request: request
-                    )
+                    // Each transaction is passed on as it is decoded, so a reader that stops reading, as the post-quantum
+                    // history does at its bounds, stops the reply instead of having it read whole first.
+                    let transactions: AsyncThrowingStream<RawTransaction, Error>
+                    do {
+                        transactions = try await client.serverStreamingIncremental(
+                            path: "/cash.z.wallet.sdk.rpc.CompactTxStreamer/GetTaddressTxids",
+                            request: request
+                        )
+                    } catch {
+                        // The same error as a failed exchange, as when the reply was read whole.
+                        throw OHTTPGRPCClient.serviceError(for: error)
+                    }
 
-                    for tx in transactions {
+                    for try await tx in transactions {
                         continuation.yield(tx)
                     }
                     continuation.finish()

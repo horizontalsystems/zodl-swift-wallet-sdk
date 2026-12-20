@@ -1,7 +1,7 @@
 // Generated using Sourcery 2.3.0 — https://github.com/krzysztofzablocki/Sourcery
 // DO NOT EDIT
 import Combine
-@testable import ZODLSwiftWalletSDK
+@_spi(QuantumSafe) @testable import ZODLSwiftWalletSDK
 import Foundation
 
 
@@ -459,6 +459,54 @@ class BlockDownloaderServiceMock: BlockDownloaderService {
         }
     }
 
+    // MARK: - fetchUnspentTransactionOutputReplies
+
+    var fetchUnspentTransactionOutputRepliesModeThrowableError: Error?
+    var fetchUnspentTransactionOutputRepliesModeCallsCount = 0
+    var fetchUnspentTransactionOutputRepliesModeCalled: Bool {
+        return fetchUnspentTransactionOutputRepliesModeCallsCount > 0
+    }
+    var fetchUnspentTransactionOutputRepliesModeReceivedArguments: (request: GetAddressUtxosArg, mode: ServiceMode)?
+    var fetchUnspentTransactionOutputRepliesModeReturnValue: AsyncThrowingStream<GetAddressUtxosReply, Error>!
+    var fetchUnspentTransactionOutputRepliesModeClosure: ((GetAddressUtxosArg, ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>)?
+
+    func fetchUnspentTransactionOutputReplies(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        if let error = fetchUnspentTransactionOutputRepliesModeThrowableError {
+            throw error
+        }
+        fetchUnspentTransactionOutputRepliesModeCallsCount += 1
+        fetchUnspentTransactionOutputRepliesModeReceivedArguments = (request: request, mode: mode)
+        if let closure = fetchUnspentTransactionOutputRepliesModeClosure {
+            return try closure(request, mode)
+        } else {
+            return fetchUnspentTransactionOutputRepliesModeReturnValue
+        }
+    }
+
+    // MARK: - getInfo
+
+    var getInfoModeThrowableError: Error?
+    var getInfoModeCallsCount = 0
+    var getInfoModeCalled: Bool {
+        return getInfoModeCallsCount > 0
+    }
+    var getInfoModeReceivedMode: ServiceMode?
+    var getInfoModeReturnValue: LightWalletdInfo!
+    var getInfoModeClosure: ((ServiceMode) async throws -> LightWalletdInfo)?
+
+    func getInfo(mode: ServiceMode) async throws -> LightWalletdInfo {
+        if let error = getInfoModeThrowableError {
+            throw error
+        }
+        getInfoModeCallsCount += 1
+        getInfoModeReceivedMode = mode
+        if let closure = getInfoModeClosure {
+            return try await closure(mode)
+        } else {
+            return getInfoModeReturnValue
+        }
+    }
+
     // MARK: - closeConnections
 
     var closeConnectionsCallsCount = 0
@@ -616,6 +664,30 @@ class BroadcasterMock: Broadcaster {
         }
     }
 
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: [CreatedTransaction]!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> [CreatedTransaction])?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> [CreatedTransaction] {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
+        }
+    }
+
     // MARK: - createTransactionFromPCZT
 
     var createTransactionFromPCZTPcztWithProofsPcztWithSigsThrowableError: Error?
@@ -693,6 +765,26 @@ class BroadcasterMock: Broadcaster {
         releaseForResubmissionTransactionsToCallsCount += 1
         releaseForResubmissionTransactionsToReceivedArguments = (transactions: transactions, endpoints: endpoints)
         await releaseForResubmissionTransactionsToClosure!(transactions, endpoints)
+    }
+
+    // MARK: - resubmitUnacceptedTransactions
+
+    var resubmitUnacceptedTransactionsThroughTimingCallsCount = 0
+    var resubmitUnacceptedTransactionsThroughTimingCalled: Bool {
+        return resubmitUnacceptedTransactionsThroughTimingCallsCount > 0
+    }
+    var resubmitUnacceptedTransactionsThroughTimingReceivedArguments: (endpoint: LightWalletEndpoint, timing: SubmissionTiming)?
+    var resubmitUnacceptedTransactionsThroughTimingReturnValue: [TransactionSubmissionReport]!
+    var resubmitUnacceptedTransactionsThroughTimingClosure: ((LightWalletEndpoint, SubmissionTiming) async -> [TransactionSubmissionReport])?
+
+    func resubmitUnacceptedTransactions(through endpoint: LightWalletEndpoint, timing: SubmissionTiming) async -> [TransactionSubmissionReport] {
+        resubmitUnacceptedTransactionsThroughTimingCallsCount += 1
+        resubmitUnacceptedTransactionsThroughTimingReceivedArguments = (endpoint: endpoint, timing: timing)
+        if let closure = resubmitUnacceptedTransactionsThroughTimingClosure {
+            return await closure(endpoint, timing)
+        } else {
+            return resubmitUnacceptedTransactionsThroughTimingReturnValue
+        }
     }
 
 }
@@ -1110,6 +1202,30 @@ class LightWalletServiceMock: LightWalletService {
         }
     }
 
+    // MARK: - getAddressUtxos
+
+    var getAddressUtxosModeThrowableError: Error?
+    var getAddressUtxosModeCallsCount = 0
+    var getAddressUtxosModeCalled: Bool {
+        return getAddressUtxosModeCallsCount > 0
+    }
+    var getAddressUtxosModeReceivedArguments: (request: GetAddressUtxosArg, mode: ServiceMode)?
+    var getAddressUtxosModeReturnValue: AsyncThrowingStream<GetAddressUtxosReply, Error>!
+    var getAddressUtxosModeClosure: ((GetAddressUtxosArg, ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>)?
+
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error> {
+        if let error = getAddressUtxosModeThrowableError {
+            throw error
+        }
+        getAddressUtxosModeCallsCount += 1
+        getAddressUtxosModeReceivedArguments = (request: request, mode: mode)
+        if let closure = getAddressUtxosModeClosure {
+            return try closure(request, mode)
+        } else {
+            return getAddressUtxosModeReturnValue
+        }
+    }
+
     // MARK: - blockStream
 
     var blockStreamStartHeightEndHeightModeThrowableError: Error?
@@ -1216,6 +1332,30 @@ class LightWalletServiceMock: LightWalletService {
             return try closure(request, mode)
         } else {
             return getTaddressTransactionsModeReturnValue
+        }
+    }
+
+    // MARK: - getPostQuantumHistory
+
+    var getPostQuantumHistoryLimitsNetworkTypeModeThrowableError: Error?
+    var getPostQuantumHistoryLimitsNetworkTypeModeCallsCount = 0
+    var getPostQuantumHistoryLimitsNetworkTypeModeCalled: Bool {
+        return getPostQuantumHistoryLimitsNetworkTypeModeCallsCount > 0
+    }
+    var getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments: (request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode)?
+    var getPostQuantumHistoryLimitsNetworkTypeModeReturnValue: AsyncThrowingStream<RawTransaction, Error>!
+    var getPostQuantumHistoryLimitsNetworkTypeModeClosure: ((TransparentAddressBlockFilter, PostQuantumHistoryLimits, NetworkType, ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error>)?
+
+    func getPostQuantumHistory(_ request: TransparentAddressBlockFilter, limits: PostQuantumHistoryLimits, networkType: NetworkType, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error> {
+        if let error = getPostQuantumHistoryLimitsNetworkTypeModeThrowableError {
+            throw error
+        }
+        getPostQuantumHistoryLimitsNetworkTypeModeCallsCount += 1
+        getPostQuantumHistoryLimitsNetworkTypeModeReceivedArguments = (request: request, limits: limits, networkType: networkType, mode: mode)
+        if let closure = getPostQuantumHistoryLimitsNetworkTypeModeClosure {
+            return try closure(request, limits, networkType, mode)
+        } else {
+            return getPostQuantumHistoryLimitsNetworkTypeModeReturnValue
         }
     }
 
@@ -1376,6 +1516,10 @@ class LightWalletdInfoMock: LightWalletdInfo {
         get { return underlyingZcashdSubversion }
     }
     var underlyingZcashdSubversion: String!
+    var pqTransparentSupport: Bool {
+        get { return underlyingPqTransparentSupport }
+    }
+    var underlyingPqTransparentSupport: Bool!
 
 }
 class LoggerMock: Logger {
@@ -1901,6 +2045,189 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
+    // MARK: - quantumSafeAvailability
+
+    var quantumSafeAvailabilityAccountUUIDCallsCount = 0
+    var quantumSafeAvailabilityAccountUUIDCalled: Bool {
+        return quantumSafeAvailabilityAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAvailabilityAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAvailabilityAccountUUIDReturnValue: QuantumSafeAvailability!
+    var quantumSafeAvailabilityAccountUUIDClosure: ((AccountUUID) async -> QuantumSafeAvailability)?
+
+    func quantumSafeAvailability(accountUUID: AccountUUID) async -> QuantumSafeAvailability {
+        quantumSafeAvailabilityAccountUUIDCallsCount += 1
+        quantumSafeAvailabilityAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAvailabilityAccountUUIDClosure {
+            return await closure(accountUUID)
+        } else {
+            return quantumSafeAvailabilityAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeConditions
+
+    var quantumSafeConditionsAccountUUIDThrowableError: Error?
+    var quantumSafeConditionsAccountUUIDCallsCount = 0
+    var quantumSafeConditionsAccountUUIDCalled: Bool {
+        return quantumSafeConditionsAccountUUIDCallsCount > 0
+    }
+    var quantumSafeConditionsAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeConditionsAccountUUIDReturnValue: QuantumSafeConditions!
+    var quantumSafeConditionsAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeConditions)?
+
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        if let error = quantumSafeConditionsAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeConditionsAccountUUIDCallsCount += 1
+        quantumSafeConditionsAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeConditionsAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeConditionsAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeAddress
+
+    var quantumSafeAddressAccountUUIDThrowableError: Error?
+    var quantumSafeAddressAccountUUIDCallsCount = 0
+    var quantumSafeAddressAccountUUIDCalled: Bool {
+        return quantumSafeAddressAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAddressAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAddressAccountUUIDReturnValue: QuantumSafeAddress!
+    var quantumSafeAddressAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeAddress)?
+
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        if let error = quantumSafeAddressAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeAddressAccountUUIDCallsCount += 1
+        quantumSafeAddressAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAddressAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeAddressAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeMovableFunds
+
+    var quantumSafeMovableFundsAccountUUIDThrowableError: Error?
+    var quantumSafeMovableFundsAccountUUIDCallsCount = 0
+    var quantumSafeMovableFundsAccountUUIDCalled: Bool {
+        return quantumSafeMovableFundsAccountUUIDCallsCount > 0
+    }
+    var quantumSafeMovableFundsAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeMovableFundsAccountUUIDReturnValue: QuantumSafeMovableFunds!
+    var quantumSafeMovableFundsAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeMovableFunds)?
+
+    func quantumSafeMovableFunds(accountUUID: AccountUUID) async throws -> QuantumSafeMovableFunds {
+        if let error = quantumSafeMovableFundsAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeMovableFundsAccountUUIDCallsCount += 1
+        quantumSafeMovableFundsAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeMovableFundsAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeMovableFundsAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
+    }
+
+    // MARK: - proposeQuantumSafeMove
+
+    var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?
+    var proposeQuantumSafeMoveAccountUUIDSourcesCallsCount = 0
+    var proposeQuantumSafeMoveAccountUUIDSourcesCalled: Bool {
+        return proposeQuantumSafeMoveAccountUUIDSourcesCallsCount > 0
+    }
+    var proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var proposeQuantumSafeMoveAccountUUIDSourcesReturnValue: QuantumSafeMoveProposal!
+    var proposeQuantumSafeMoveAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> QuantumSafeMoveProposal)?
+
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> QuantumSafeMoveProposal {
+        if let error = proposeQuantumSafeMoveAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        proposeQuantumSafeMoveAccountUUIDSourcesCallsCount += 1
+        proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = proposeQuantumSafeMoveAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return proposeQuantumSafeMoveAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - submitQuantumSafeMove
+
+    var submitQuantumSafeMoveSpendingKeyThrowableError: Error?
+    var submitQuantumSafeMoveSpendingKeyCallsCount = 0
+    var submitQuantumSafeMoveSpendingKeyCalled: Bool {
+        return submitQuantumSafeMoveSpendingKeyCallsCount > 0
+    }
+    var submitQuantumSafeMoveSpendingKeyReceivedArguments: (proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey)?
+    var submitQuantumSafeMoveSpendingKeyReturnValue: AsyncThrowingStream<TransactionSubmitResult, Error>!
+    var submitQuantumSafeMoveSpendingKeyClosure: ((QuantumSafeMoveProposal, UnifiedSpendingKey) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>)?
+
+    func submitQuantumSafeMove(_ proposal: QuantumSafeMoveProposal, spendingKey: UnifiedSpendingKey) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        if let error = submitQuantumSafeMoveSpendingKeyThrowableError {
+            throw error
+        }
+        submitQuantumSafeMoveSpendingKeyCallsCount += 1
+        submitQuantumSafeMoveSpendingKeyReceivedArguments = (proposal: proposal, spendingKey: spendingKey)
+        if let closure = submitQuantumSafeMoveSpendingKeyClosure {
+            return try await closure(proposal, spendingKey)
+        } else {
+            return submitQuantumSafeMoveSpendingKeyReturnValue
+        }
+    }
+
     // MARK: - proposeOrchardToIronwoodMigration
 
     var proposeOrchardToIronwoodMigrationAccountUUIDThrowableError: Error?
@@ -2018,6 +2345,30 @@ class SynchronizerMock: Synchronizer {
             return try await closure(proposal, spendingKey, ovkPolicy, sizeBound)
         } else {
             return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundReturnValue
+        }
+    }
+
+    // MARK: - createProposedTransactions
+
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount > 0
+    }
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments: (proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed)?
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue: AsyncThrowingStream<TransactionSubmitResult, Error>!
+    var createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure: ((Proposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error>)?
+
+    func createProposedTransactions(proposal: Proposal, spendingKey: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed) async throws -> AsyncThrowingStream<TransactionSubmitResult, Error> {
+        if let error = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedThrowableError {
+            throw error
+        }
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, spendingKey: spendingKey, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, spendingKey, ovkPolicy, sizeBound, seed)
+        } else {
+            return createProposedTransactionsProposalSpendingKeyOvkPolicySizeBoundSeedReturnValue
         }
     }
 
@@ -2211,25 +2562,25 @@ class SynchronizerMock: Synchronizer {
 
     // MARK: - signPCZTWithLedger
 
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError: Error?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount = 0
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCalled: Bool {
-        return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount > 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError: Error?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount = 0
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCalled: Bool {
+        return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount > 0
     }
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue: Pczt!
-    var signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments: (pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?)?
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue: Pczt!
+    var signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure: ((Pczt, AccountUUID, LedgerAccountBinding, [LedgerSiblingAccount], LedgerAPDUTransport, (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt)?
 
-    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
-        if let error = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressThrowableError {
+    func signPCZTWithLedger(pczt: Pczt, accountUUID: AccountUUID, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], transport: LedgerAPDUTransport, progress: (@Sendable (LedgerSigningProgress) -> Void)?) async throws -> Pczt {
+        if let error = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressThrowableError {
             throw error
         }
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressCallsCount += 1
-        signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, transport: transport, progress: progress)
-        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressClosure {
-            return try await closure(pczt, accountUUID, binding, transport, progress)
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressCallsCount += 1
+        signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReceivedArguments = (pczt: pczt, accountUUID: accountUUID, binding: binding, siblingAccounts: siblingAccounts, transport: transport, progress: progress)
+        if let closure = signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressClosure {
+            return try await closure(pczt, accountUUID, binding, siblingAccounts, transport, progress)
         } else {
-            return signPCZTWithLedgerPcztAccountUUIDBindingTransportProgressReturnValue
+            return signPCZTWithLedgerPcztAccountUUIDBindingSiblingAccountsTransportProgressReturnValue
         }
     }
 
@@ -2859,54 +3210,6 @@ class SynchronizerMock: Synchronizer {
         }
     }
 
-    // MARK: - httpRequestOverOHTTP
-
-    var httpRequestOverOHTTPForThrowableError: Error?
-    var httpRequestOverOHTTPForCallsCount = 0
-    var httpRequestOverOHTTPForCalled: Bool {
-        return httpRequestOverOHTTPForCallsCount > 0
-    }
-    var httpRequestOverOHTTPForReceivedArguments: (request: URLRequest, viaTor: Bool)?
-    var httpRequestOverOHTTPForReturnValue: (data: Data, response: HTTPURLResponse)!
-    var httpRequestOverOHTTPForClosure: ((URLRequest, Bool) async throws -> (data: Data, response: HTTPURLResponse))?
-
-    func httpRequestOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> (data: Data, response: HTTPURLResponse) {
-        if let error = httpRequestOverOHTTPForThrowableError {
-            throw error
-        }
-        httpRequestOverOHTTPForCallsCount += 1
-        httpRequestOverOHTTPForReceivedArguments = (request: request, viaTor: viaTor)
-        if let closure = httpRequestOverOHTTPForClosure {
-            return try await closure(request, viaTor)
-        } else {
-            return httpRequestOverOHTTPForReturnValue
-        }
-    }
-
-    // MARK: - httpStreamOverOHTTP
-
-    var httpStreamOverOHTTPForThrowableError: Error?
-    var httpStreamOverOHTTPForCallsCount = 0
-    var httpStreamOverOHTTPForCalled: Bool {
-        return httpStreamOverOHTTPForCallsCount > 0
-    }
-    var httpStreamOverOHTTPForReceivedArguments: (request: URLRequest, viaTor: Bool)?
-    var httpStreamOverOHTTPForReturnValue: OHTTPStreamedResponse!
-    var httpStreamOverOHTTPForClosure: ((URLRequest, Bool) async throws -> OHTTPStreamedResponse)?
-
-    func httpStreamOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> OHTTPStreamedResponse {
-        if let error = httpStreamOverOHTTPForThrowableError {
-            throw error
-        }
-        httpStreamOverOHTTPForCallsCount += 1
-        httpStreamOverOHTTPForReceivedArguments = (request: request, viaTor: viaTor)
-        if let closure = httpStreamOverOHTTPForClosure {
-            return try await closure(request, viaTor)
-        } else {
-            return httpStreamOverOHTTPForReturnValue
-        }
-    }
-
     // MARK: - httpRequestOverTor
 
     var httpRequestOverTorForRetryLimitThrowableError: Error?
@@ -2952,6 +3255,54 @@ class SynchronizerMock: Synchronizer {
             return try await closure(request, retryLimit, timeoutMilliseconds)
         } else {
             return httpGetOverTorForRetryLimitTimeoutMillisecondsReturnValue
+        }
+    }
+
+    // MARK: - httpRequestOverOHTTP
+
+    var httpRequestOverOHTTPForViaTorThrowableError: Error?
+    var httpRequestOverOHTTPForViaTorCallsCount = 0
+    var httpRequestOverOHTTPForViaTorCalled: Bool {
+        return httpRequestOverOHTTPForViaTorCallsCount > 0
+    }
+    var httpRequestOverOHTTPForViaTorReceivedArguments: (request: URLRequest, viaTor: Bool)?
+    var httpRequestOverOHTTPForViaTorReturnValue: (data: Data, response: HTTPURLResponse)!
+    var httpRequestOverOHTTPForViaTorClosure: ((URLRequest, Bool) async throws -> (data: Data, response: HTTPURLResponse))?
+
+    func httpRequestOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> (data: Data, response: HTTPURLResponse) {
+        if let error = httpRequestOverOHTTPForViaTorThrowableError {
+            throw error
+        }
+        httpRequestOverOHTTPForViaTorCallsCount += 1
+        httpRequestOverOHTTPForViaTorReceivedArguments = (request: request, viaTor: viaTor)
+        if let closure = httpRequestOverOHTTPForViaTorClosure {
+            return try await closure(request, viaTor)
+        } else {
+            return httpRequestOverOHTTPForViaTorReturnValue
+        }
+    }
+
+    // MARK: - httpStreamOverOHTTP
+
+    var httpStreamOverOHTTPForViaTorThrowableError: Error?
+    var httpStreamOverOHTTPForViaTorCallsCount = 0
+    var httpStreamOverOHTTPForViaTorCalled: Bool {
+        return httpStreamOverOHTTPForViaTorCallsCount > 0
+    }
+    var httpStreamOverOHTTPForViaTorReceivedArguments: (request: URLRequest, viaTor: Bool)?
+    var httpStreamOverOHTTPForViaTorReturnValue: OHTTPStreamedResponse!
+    var httpStreamOverOHTTPForViaTorClosure: ((URLRequest, Bool) async throws -> OHTTPStreamedResponse)?
+
+    func httpStreamOverOHTTP(for request: URLRequest, viaTor: Bool) async throws -> OHTTPStreamedResponse {
+        if let error = httpStreamOverOHTTPForViaTorThrowableError {
+            throw error
+        }
+        httpStreamOverOHTTPForViaTorCallsCount += 1
+        httpStreamOverOHTTPForViaTorReceivedArguments = (request: request, viaTor: viaTor)
+        if let closure = httpStreamOverOHTTPForViaTorClosure {
+            return try await closure(request, viaTor)
+        } else {
+            return httpStreamOverOHTTPForViaTorReturnValue
         }
     }
 
@@ -5004,6 +5355,30 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - getTransferVerifiedTransparentBalance
+
+    var getTransferVerifiedTransparentBalanceAccountUUIDThrowableError: Error?
+    var getTransferVerifiedTransparentBalanceAccountUUIDCallsCount = 0
+    var getTransferVerifiedTransparentBalanceAccountUUIDCalled: Bool {
+        return getTransferVerifiedTransparentBalanceAccountUUIDCallsCount > 0
+    }
+    var getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID: AccountUUID?
+    var getTransferVerifiedTransparentBalanceAccountUUIDReturnValue: Int64!
+    var getTransferVerifiedTransparentBalanceAccountUUIDClosure: ((AccountUUID) async throws -> Int64)?
+
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        if let error = getTransferVerifiedTransparentBalanceAccountUUIDThrowableError {
+            throw error
+        }
+        getTransferVerifiedTransparentBalanceAccountUUIDCallsCount += 1
+        getTransferVerifiedTransparentBalanceAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = getTransferVerifiedTransparentBalanceAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return getTransferVerifiedTransparentBalanceAccountUUIDReturnValue
+        }
+    }
+
     // MARK: - rewindToHeight
 
     var rewindToHeightHeightThrowableError: Error?
@@ -5273,6 +5648,54 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         try await putUnspentTransparentOutputTxidIndexScriptValueHeightClosure!(txid, index, script, value, height)
     }
 
+    // MARK: - postQuantumUTXOQuery
+
+    var postQuantumUTXOQueryAccountUUIDThrowableError: Error?
+    var postQuantumUTXOQueryAccountUUIDCallsCount = 0
+    var postQuantumUTXOQueryAccountUUIDCalled: Bool {
+        return postQuantumUTXOQueryAccountUUIDCallsCount > 0
+    }
+    var postQuantumUTXOQueryAccountUUIDReceivedAccountUUID: AccountUUID?
+    var postQuantumUTXOQueryAccountUUIDReturnValue: GetAddressUtxosArg?
+    var postQuantumUTXOQueryAccountUUIDClosure: ((AccountUUID) async throws -> GetAddressUtxosArg?)?
+
+    func postQuantumUTXOQuery(accountUUID: AccountUUID) async throws -> GetAddressUtxosArg? {
+        if let error = postQuantumUTXOQueryAccountUUIDThrowableError {
+            throw error
+        }
+        postQuantumUTXOQueryAccountUUIDCallsCount += 1
+        postQuantumUTXOQueryAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = postQuantumUTXOQueryAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return postQuantumUTXOQueryAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - putPostQuantumUnspentTransparentOutput
+
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyThrowableError: Error?
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount = 0
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCalled: Bool {
+        return putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount > 0
+    }
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReceivedArguments: (accountUUID: AccountUUID, query: GetAddressUtxosArg, reply: GetAddressUtxosReply)?
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReturnValue: PostQuantumUTXOStorage!
+    var putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyClosure: ((AccountUUID, GetAddressUtxosArg, GetAddressUtxosReply) async throws -> PostQuantumUTXOStorage)?
+
+    func putPostQuantumUnspentTransparentOutput(accountUUID: AccountUUID, query: GetAddressUtxosArg, reply: GetAddressUtxosReply) async throws -> PostQuantumUTXOStorage {
+        if let error = putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyThrowableError {
+            throw error
+        }
+        putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyCallsCount += 1
+        putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReceivedArguments = (accountUUID: accountUUID, query: query, reply: reply)
+        if let closure = putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyClosure {
+            return try await closure(accountUUID, query, reply)
+        } else {
+            return putPostQuantumUnspentTransparentOutputAccountUUIDQueryReplyReturnValue
+        }
+    }
+
     // MARK: - proposeTransfer
 
     var proposeTransferAccountUUIDToValueMemoSizeBoundThrowableError: Error?
@@ -5395,25 +5818,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createProposedTransactions
 
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError: Error?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount = 0
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundCalled: Bool {
-        return createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount > 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError: Error?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount = 0
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCalled: Bool {
+        return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount > 0
     }
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound)?
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue: [Data]!
-    var createProposedTransactionsProposalUskOvkPolicySizeBoundClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound) async throws -> [Data])?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments: (proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?)?
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue: [Data]!
+    var createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure: ((FfiProposal, UnifiedSpendingKey, OvkPolicy, TransactionSizeBound, WalletSeed?) async throws -> [Data])?
 
-    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound) async throws -> [Data] {
-        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundThrowableError {
+    func createProposedTransactions(proposal: FfiProposal, usk: UnifiedSpendingKey, ovkPolicy: OvkPolicy, sizeBound: TransactionSizeBound, seed: WalletSeed?) async throws -> [Data] {
+        if let error = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedThrowableError {
             throw error
         }
-        createProposedTransactionsProposalUskOvkPolicySizeBoundCallsCount += 1
-        createProposedTransactionsProposalUskOvkPolicySizeBoundReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound)
-        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundClosure {
-            return try await closure(proposal, usk, ovkPolicy, sizeBound)
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedCallsCount += 1
+        createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReceivedArguments = (proposal: proposal, usk: usk, ovkPolicy: ovkPolicy, sizeBound: sizeBound, seed: seed)
+        if let closure = createProposedTransactionsProposalUskOvkPolicySizeBoundSeedClosure {
+            return try await closure(proposal, usk, ovkPolicy, sizeBound, seed)
         } else {
-            return createProposedTransactionsProposalUskOvkPolicySizeBoundReturnValue
+            return createProposedTransactionsProposalUskOvkPolicySizeBoundSeedReturnValue
         }
     }
 
@@ -5579,25 +6002,25 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - createLedgerSignSession
 
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError: Error?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount = 0
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCalled: Bool {
-        return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount > 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError: Error?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount = 0
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCalled: Bool {
+        return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount > 0
     }
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data)?
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue: LedgerSigningSession!
-    var createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, Data) async throws -> LedgerSigningSession)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments: (accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data)?
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue: LedgerSigningSession!
+    var createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure: ((AccountUUID, Pczt, LedgerAccountBinding, [LedgerSiblingAccount], Data) async throws -> LedgerSigningSession)?
 
-    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, firmwareReply: Data) async throws -> LedgerSigningSession {
-        if let error = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyThrowableError {
+    func createLedgerSignSession(accountUUID: AccountUUID, pczt: Pczt, binding: LedgerAccountBinding, siblingAccounts: [LedgerSiblingAccount], firmwareReply: Data) async throws -> LedgerSigningSession {
+        if let error = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyThrowableError {
             throw error
         }
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyCallsCount += 1
-        createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, firmwareReply: firmwareReply)
-        if let closure = createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyClosure {
-            return try await closure(accountUUID, pczt, binding, firmwareReply)
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyCallsCount += 1
+        createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReceivedArguments = (accountUUID: accountUUID, pczt: pczt, binding: binding, siblingAccounts: siblingAccounts, firmwareReply: firmwareReply)
+        if let closure = createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyClosure {
+            return try await closure(accountUUID, pczt, binding, siblingAccounts, firmwareReply)
         } else {
-            return createLedgerSignSessionAccountUUIDPcztBindingFirmwareReplyReturnValue
+            return createLedgerSignSessionAccountUUIDPcztBindingSiblingAccountsFirmwareReplyReturnValue
         }
     }
 
@@ -5705,6 +6128,44 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
+    // MARK: - storePostQuantumHistory
+
+    var storePostQuantumHistoryThrowableError: Error?
+    var storePostQuantumHistoryCallsCount = 0
+    var storePostQuantumHistoryCalled: Bool {
+        return storePostQuantumHistoryCallsCount > 0
+    }
+    var storePostQuantumHistoryReceivedTransactions: [PostQuantumHistoryTransaction]?
+    var storePostQuantumHistoryClosure: (([PostQuantumHistoryTransaction]) async throws -> Void)?
+
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
+        if let error = storePostQuantumHistoryThrowableError {
+            throw error
+        }
+        storePostQuantumHistoryCallsCount += 1
+        storePostQuantumHistoryReceivedTransactions = transactions
+        try await storePostQuantumHistoryClosure!(transactions)
+    }
+
+    // MARK: - notifyAddressChecked
+
+    var notifyAddressCheckedAsOfThrowableError: Error?
+    var notifyAddressCheckedAsOfCallsCount = 0
+    var notifyAddressCheckedAsOfCalled: Bool {
+        return notifyAddressCheckedAsOfCallsCount > 0
+    }
+    var notifyAddressCheckedAsOfReceivedArguments: (request: TransactionsInvolvingAddress, height: BlockHeight)?
+    var notifyAddressCheckedAsOfClosure: ((TransactionsInvolvingAddress, BlockHeight) async throws -> Void)?
+
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws {
+        if let error = notifyAddressCheckedAsOfThrowableError {
+            throw error
+        }
+        notifyAddressCheckedAsOfCallsCount += 1
+        notifyAddressCheckedAsOfReceivedArguments = (request: request, height: height)
+        try await notifyAddressCheckedAsOfClosure!(request, height)
+    }
+
     // MARK: - setTransactionStatus
 
     var setTransactionStatusTxIdStatusThrowableError: Error?
@@ -5754,6 +6215,121 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
     func fixWitnesses() async {
         fixWitnessesCallsCount += 1
         await fixWitnessesClosure!()
+    }
+
+    // MARK: - quantumSafeConditions
+
+    var quantumSafeConditionsAccountUUIDThrowableError: Error?
+    var quantumSafeConditionsAccountUUIDCallsCount = 0
+    var quantumSafeConditionsAccountUUIDCalled: Bool {
+        return quantumSafeConditionsAccountUUIDCallsCount > 0
+    }
+    var quantumSafeConditionsAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeConditionsAccountUUIDReturnValue: QuantumSafeConditions!
+    var quantumSafeConditionsAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeConditions)?
+
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        if let error = quantumSafeConditionsAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeConditionsAccountUUIDCallsCount += 1
+        quantumSafeConditionsAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeConditionsAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeConditionsAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - provisionQuantumSafeReceivers
+
+    var provisionQuantumSafeReceiversAccountUUIDSeedThrowableError: Error?
+    var provisionQuantumSafeReceiversAccountUUIDSeedCallsCount = 0
+    var provisionQuantumSafeReceiversAccountUUIDSeedCalled: Bool {
+        return provisionQuantumSafeReceiversAccountUUIDSeedCallsCount > 0
+    }
+    var provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments: (accountUUID: AccountUUID, seed: WalletSeed)?
+    var provisionQuantumSafeReceiversAccountUUIDSeedClosure: ((AccountUUID, WalletSeed) async throws -> Void)?
+
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        if let error = provisionQuantumSafeReceiversAccountUUIDSeedThrowableError {
+            throw error
+        }
+        provisionQuantumSafeReceiversAccountUUIDSeedCallsCount += 1
+        provisionQuantumSafeReceiversAccountUUIDSeedReceivedArguments = (accountUUID: accountUUID, seed: seed)
+        try await provisionQuantumSafeReceiversAccountUUIDSeedClosure!(accountUUID, seed)
+    }
+
+    // MARK: - quantumSafeAddress
+
+    var quantumSafeAddressAccountUUIDThrowableError: Error?
+    var quantumSafeAddressAccountUUIDCallsCount = 0
+    var quantumSafeAddressAccountUUIDCalled: Bool {
+        return quantumSafeAddressAccountUUIDCallsCount > 0
+    }
+    var quantumSafeAddressAccountUUIDReceivedAccountUUID: AccountUUID?
+    var quantumSafeAddressAccountUUIDReturnValue: QuantumSafeAddress!
+    var quantumSafeAddressAccountUUIDClosure: ((AccountUUID) async throws -> QuantumSafeAddress)?
+
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        if let error = quantumSafeAddressAccountUUIDThrowableError {
+            throw error
+        }
+        quantumSafeAddressAccountUUIDCallsCount += 1
+        quantumSafeAddressAccountUUIDReceivedAccountUUID = accountUUID
+        if let closure = quantumSafeAddressAccountUUIDClosure {
+            return try await closure(accountUUID)
+        } else {
+            return quantumSafeAddressAccountUUIDReturnValue
+        }
+    }
+
+    // MARK: - quantumSafeMoveFee
+
+    var quantumSafeMoveFeeAccountUUIDSourcesThrowableError: Error?
+    var quantumSafeMoveFeeAccountUUIDSourcesCallsCount = 0
+    var quantumSafeMoveFeeAccountUUIDSourcesCalled: Bool {
+        return quantumSafeMoveFeeAccountUUIDSourcesCallsCount > 0
+    }
+    var quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var quantumSafeMoveFeeAccountUUIDSourcesReturnValue: Zatoshi!
+    var quantumSafeMoveFeeAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> Zatoshi)?
+
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        if let error = quantumSafeMoveFeeAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        quantumSafeMoveFeeAccountUUIDSourcesCallsCount += 1
+        quantumSafeMoveFeeAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = quantumSafeMoveFeeAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return quantumSafeMoveFeeAccountUUIDSourcesReturnValue
+        }
+    }
+
+    // MARK: - proposeQuantumSafeMove
+
+    var proposeQuantumSafeMoveAccountUUIDSourcesThrowableError: Error?
+    var proposeQuantumSafeMoveAccountUUIDSourcesCallsCount = 0
+    var proposeQuantumSafeMoveAccountUUIDSourcesCalled: Bool {
+        return proposeQuantumSafeMoveAccountUUIDSourcesCallsCount > 0
+    }
+    var proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments: (accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>)?
+    var proposeQuantumSafeMoveAccountUUIDSourcesReturnValue: FfiProposal!
+    var proposeQuantumSafeMoveAccountUUIDSourcesClosure: ((AccountUUID, Set<QuantumSafeMoveSource>) async throws -> FfiProposal)?
+
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal {
+        if let error = proposeQuantumSafeMoveAccountUUIDSourcesThrowableError {
+            throw error
+        }
+        proposeQuantumSafeMoveAccountUUIDSourcesCallsCount += 1
+        proposeQuantumSafeMoveAccountUUIDSourcesReceivedArguments = (accountUUID: accountUUID, sources: sources)
+        if let closure = proposeQuantumSafeMoveAccountUUIDSourcesClosure {
+            return try await closure(accountUUID, sources)
+        } else {
+            return proposeQuantumSafeMoveAccountUUIDSourcesReturnValue
+        }
     }
 
     // MARK: - getSingleUseTransparentAddress

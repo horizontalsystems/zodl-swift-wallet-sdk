@@ -48,6 +48,41 @@ public struct AccountBalance: Equatable {
     /// Orchard receiver. Non-zero only on NU6.3-active networks served by an Ironwood-aware
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
+    /// The account's post-quantum transparent balance: the value of the post-quantum coins the wallet
+    /// holds for the account, split into spendable and pending values the way a payment selects coins.
+    ///
+    /// A coin whose receiver key the wallet holds is in `spendableValue` from its 10th confirmation (the
+    /// confirmation policy's untrusted confirmations, which a payment needs before it spends a
+    /// transparent coin) and in `valuePendingSpendability` before that, even under a policy that
+    /// allows zero-confirmation shielding. A coin the wallet paid itself, as a Quantum Safe move's coin
+    /// is, counts as change: it is in `spendableValue` from its 3rd confirmation (the trusted
+    /// confirmations) and in `changePendingConfirmation` before that. A coin whose receiver key the
+    /// wallet does not hold stays in `valuePendingSpendability`.
+    ///
+    /// A transfer or a payment URI proposal spends these coins after the account's shielded funds, once
+    /// librustzcash has registered the keys of the receivers that hold them, which it does when the
+    /// wallet is prepared with its seed (`prepare(with:…)`) or creates the account, and creating its
+    /// transactions takes the wallet's seed. `proposeSendMax` and shielding never spend them.
+    ///
+    /// The sync finds post-quantum coins only from a light wallet server that supports post-quantum
+    /// transparent addresses, the server then seeing each receiver's lookup address. Through a server
+    /// reached directly over Tor it finds them through the history of their payments; only its UTXO
+    /// refresh asks nothing there. Coins it has not found are not in the value.
+    ///
+    /// The coins are not part of `unshielded`. A post-quantum coin worth no more than the ZIP 317
+    /// marginal fee (1,000 zatoshis, as post-quantum coins exist only from NU8) is in neither this
+    /// balance nor `unshielded`. A Quantum Safe move counts here as `changePendingConfirmation` from the
+    /// moment `Synchronizer.submitQuantumSafeMove(_:spendingKey:)` returns until its coin has 3
+    /// confirmations, so the moved value never leaves the account's total. It is librustzcash's
+    /// post-quantum balance from the same summary as the other balances: a coin is spendable when a
+    /// payment may spend it under the confirmation policy's per-coin confirmations, as above. While
+    /// `SlipstreamSynchronizer` restores a wallet, it reports each account's whole balance in one
+    /// shielded pool, post-quantum coins included, and this balance is zero.
+    @_spi(QuantumSafe)
+    public let quantumSafeBalance: PoolBalance
+    /// The account's transparent balance. It leaves out every post-quantum transparent coin:
+    /// `quantumSafeBalance` reports them, except a coin worth no more than the ZIP 317 marginal fee
+    /// (1,000 zatoshis), which neither reports.
     public let unshielded: Zatoshi
 
     /// This field is reserved for special operations.
@@ -60,6 +95,7 @@ public struct AccountBalance: Equatable {
         saplingBalance: .zero,
         orchardBalance: .zero,
         ironwoodBalance: .zero,
+        quantumSafeBalance: .zero,
         unshielded: .zero,
         awaitingResolution: .zero
     )
@@ -68,12 +104,14 @@ public struct AccountBalance: Equatable {
         saplingBalance: PoolBalance,
         orchardBalance: PoolBalance,
         ironwoodBalance: PoolBalance = .zero,
+        quantumSafeBalance: PoolBalance = .zero,
         unshielded: Zatoshi,
         awaitingResolution: Zatoshi = .zero
     ) {
         self.saplingBalance = saplingBalance
         self.orchardBalance = orchardBalance
         self.ironwoodBalance = ironwoodBalance
+        self.quantumSafeBalance = quantumSafeBalance
         self.unshielded = unshielded
         self.awaitingResolution = awaitingResolution
     }

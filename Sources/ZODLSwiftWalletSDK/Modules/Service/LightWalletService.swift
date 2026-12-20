@@ -127,6 +127,10 @@ protocol LightWalletdInfo {
 
     /// example: "/MagicBean:4.1.1/"
     var zcashdSubversion: String { get }
+
+    /// Whether the server's address RPCs accept the lookup address of a post-quantum receiver, so that it can be asked
+    /// for the receiver's history.
+    var pqTransparentSupport: Bool { get }
 }
 
 protocol LightWalletServiceResponse {
@@ -199,6 +203,12 @@ protocol LightWalletService: AnyObject {
     /// - Throws: `serviceFetchUTXOsFailed` when GRPC call fails.
     func fetchUTXOs(for tAddresses: [String], height: BlockHeight, mode: ServiceMode) throws -> AsyncThrowingStream<UnspentTransactionOutputEntity, Error>
 
+    /// Returns a stream of the server's replies to `request`, via the `GetAddressUtxosStream` RPC method, as the
+    /// server sends them: unlike `fetchUTXOs`, each reply keeps its address and its post-quantum output data, which
+    /// the refresh of post-quantum coins checks. It is reached as `fetchUTXOs` is, and refused where `fetchUTXOs` is.
+    /// - Throws: `serviceFetchUTXOsFailed` when GRPC call fails.
+    func getAddressUtxos(_ request: GetAddressUtxosArg, mode: ServiceMode) throws -> AsyncThrowingStream<GetAddressUtxosReply, Error>
+
     /// - Throws: `serviceBlockStreamFailed` when GRPC call fails.
     func blockStream(
         startHeight: BlockHeight,
@@ -222,6 +232,20 @@ protocol LightWalletService: AnyObject {
     /// Returns a stream of the transactions involving the given transparent address within the
     /// given block range, via the `GetTaddressTransactions` RPC method.
     func getTaddressTransactions(_ request: TransparentAddressBlockFilter, mode: ServiceMode) throws -> AsyncThrowingStream<RawTransaction, Error>
+
+    /// Returns a stream of the server's reply to a post-quantum history request, `request` naming the lookup address of a
+    /// post-quantum receiver on `networkType`, via the `GetTaddressTransactions` RPC method. The reader applies `limits`
+    /// as it reads. Plain gRPC and OHTTP stream the reply as `getTaddressTransactions` does, so a reader that stops reads
+    /// no further. With a Tor mode, the direct Tor connection reads the reply in one call, on the circuit `mode` names,
+    /// and stops at its first transaction that passes one of `limits`, which it keeps, so the reader meets that
+    /// transaction as it would in a stream.
+    /// - Throws: `serviceGetTaddressTxidsFailed` when the call fails.
+    func getPostQuantumHistory(
+        _ request: TransparentAddressBlockFilter,
+        limits: PostQuantumHistoryLimits,
+        networkType: NetworkType,
+        mode: ServiceMode
+    ) throws -> AsyncThrowingStream<RawTransaction, Error>
 
     func getMempoolStream() throws -> AsyncThrowingStream<RawTransaction, Error>
 

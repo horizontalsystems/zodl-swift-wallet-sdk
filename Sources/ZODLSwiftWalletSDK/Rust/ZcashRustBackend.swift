@@ -165,20 +165,25 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// Rust core: its `base` identity (address encoding / `chainName`) plus its per-NU activation
     /// heights, so subsequent FFI calls made with that network id resolve to it instead of failing.
     /// Process-global and idempotent; call once before using a custom network (see `MIGRATING.md`).
-    /// A `nil` height means "not activated on this network".
+    /// A `nil` height means the upgrade has no height of its own: it activates together with the next
+    /// upgrade that has one, and not at all when no later upgrade has one.
     ///
-    /// Returns `true` on a fresh registration or an identical re-registration. Returns `false` when
-    /// the call replaced a **different** existing configuration (the replacement is still applied,
-    /// last writer wins) — a host configuration bug, since the parameters are process-global and two
-    /// live instances with different custom networks cannot both be honored.
+    /// Returns ``CustomNetworkRegistration/registered`` on a fresh registration or an identical
+    /// re-registration, and ``CustomNetworkRegistration/replaced`` when the call replaced a
+    /// **different** existing configuration (the replacement is still applied, last writer wins) — a
+    /// host configuration bug, since the parameters are process-global and two live instances with
+    /// different custom networks cannot both be honored. Returns ``CustomNetworkRegistration/refused``
+    /// when the heights go backwards, an upgrade's height below the height of an earlier upgrade, or
+    /// the base network is invalid; nothing is registered then, and an earlier registration stays in
+    /// effect.
     @discardableResult
-    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> Bool {
+    static func setCustomNetwork(base: NetworkType, _ heights: NetworkActivationHeights) -> CustomNetworkRegistration {
         func height(_ value: BlockHeight?) -> Int64 {
             guard let value else { return -1 }
             return Int64(value)
         }
 
-        return zcashlc_set_custom_network(
+        let result = zcashlc_set_custom_network(
             base.networkId,
             height(heights.overwinter),
             height(heights.sapling),
@@ -190,8 +195,18 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             height(heights.nu6_1),
             height(heights.nu6_2),
             height(heights.nu6_3),
-            height(heights.nu7)
+            height(heights.nu7),
+            height(heights.nu8)
         )
+
+        switch result {
+        case CUSTOM_NETWORK_REGISTERED:
+            return .registered
+        case CUSTOM_NETWORK_REPLACED:
+            return .replaced
+        default:
+            return .refused
+        }
     }
 
     // DB-AUDIT (2026-08-03): SELECT-only, but stays serialized — listAccounts' per-id
@@ -425,7 +440,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     /// Which send-max `zcashlc_propose_send_max_transfer` proposes: the user's, held to a size
-    /// bound, or the immediate migration lane's Orchard-only sweep, which is never bounded.
+    /// bound, or the immediate migration lane's Orchard-only sweep, which takes no bound and is held
+    /// to the relay limit of ZIP 273 alone.
     private enum SendMaxLane {
         case user(TransactionSizeBound)
         case orchardMigration
@@ -590,7 +606,10 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             // always seen. A bounded caller gets the typed size failure, and otherwise the redacted
             // report.
             guard sizeBound != .consensus else {
-                throw ZcashError.rustCreatePCZTFromProposal(lastErrorMessage(fallback: fallback))
+                // The full message is read first, without clearing the error, so the report that
+                // follows is the one read that takes it.
+                let message = unconsumedLastErrorMessage(fallback: fallback)
+                throw consensusPcztProposalError(for: lastErrorReport(fallback: fallback), message: message)
             }
             throw pcztProposalError(for: lastErrorReport(fallback: fallback))
         }
@@ -732,31 +751,42 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
     }
 
-    // DB-READ (audited 2026-09-16): zcashlc_ledger_sign_session_new — WalletRead::get_account and
-    // WalletRead::get_transparent_address_metadata, both SELECT-only in zcash_client_sqlite
+    // DB-READ (audited 2026-09-16): zcashlc_ledger_sign_session_new — WalletRead::get_account (for the
+    // signing account and each sibling account) and WalletRead::get_transparent_address_metadata, both SELECT-only in zcash_client_sqlite
     // 0.23.0-pre.0 (wallet::get_account; wallet::transparent::get_transparent_address_metadata and
     // its find_gap_start). The PCZT is stamped and redacted in memory; nothing is written.
     func createLedgerSignSession(
         accountUUID: AccountUUID,
         pczt: Pczt,
         binding: LedgerAccountBinding,
+        siblingAccounts: [LedgerSiblingAccount],
         firmwareReply: Data
     ) async throws -> LedgerSigningSession {
         let deviceIdentity = [CChar](binding.deviceIdentity.stringEncoded.utf8CString)
+        let siblings = siblingAccounts.map { sibling in
+            var ffiSibling = FfiLedgerSiblingAccount()
+            withUnsafeMutableBytes(of: &ffiSibling.account_uuid) { $0.copyBytes(from: sibling.accountUUID.id) }
+            ffiSibling.zip32_account_index = sibling.binding.zip32AccountIndex.index
+            return ffiSibling
+        }
         let sessionPtr: OpaquePointer? = pczt.withLedgerBytes { pcztBytes, pcztCount in
             firmwareReply.withLedgerBytes { replyBytes, replyCount in
-                zcashlc_ledger_sign_session_new(
-                    dbData.0,
-                    dbData.1,
-                    networkType.networkId,
-                    accountUUID.id,
-                    pcztBytes,
-                    pcztCount,
-                    deviceIdentity,
-                    binding.zip32AccountIndex.index,
-                    replyBytes,
-                    replyCount
-                )
+                siblings.withUnsafeBufferPointer { siblingsBuffer in
+                    zcashlc_ledger_sign_session_new(
+                        dbData.0,
+                        dbData.1,
+                        networkType.networkId,
+                        accountUUID.id,
+                        pcztBytes,
+                        pcztCount,
+                        deviceIdentity,
+                        binding.zip32AccountIndex.index,
+                        replyBytes,
+                        replyCount,
+                        siblingsBuffer.baseAddress,
+                        UInt(siblingsBuffer.count)
+                    )
+                }
             }
         }
 
@@ -917,12 +947,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // DB-READ (audited 2026-08-03): get_spendable_transparent_outputs — SELECT-only; the
     // lock policy only filters rows, acquires nothing.
     func getVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        try verifiedTransparentBalance(accountUUID: accountUUID, policy: shieldingConfirmationsPolicy)
+    }
+
+    // DB-READ: the same SELECT-only read as `getVerifiedTransparentBalance`, under the transfer policy.
+    func getTransferVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
+        try verifiedTransparentBalance(accountUUID: accountUUID, policy: confirmationsPolicy)
+    }
+
+    private func verifiedTransparentBalance(accountUUID: AccountUUID, policy: ConfirmationsPolicy) throws -> Int64 {
         let balance = zcashlc_get_verified_transparent_balance_for_account(
             dbData.0,
             dbData.1,
             networkType.networkId,
             accountUUID.id,
-            shieldingConfirmationsPolicy.toBackend()
+            policy.toBackend()
         )
 
         guard balance >= 0 else {
@@ -1088,6 +1127,75 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
         guard result else {
             throw ZcashError.rustPutUnspentTransparentOutput(lastErrorMessage(fallback: "`putUnspentTransparentOutput` failed with unknown error"))
+        }
+    }
+
+    @DBActor
+    func postQuantumUTXOQuery(accountUUID: AccountUUID) async throws -> GetAddressUtxosArg? {
+        guard let query = zcashlc_pq_utxo_query(dbData.0, dbData.1, networkType.networkId, accountUUID.id) else {
+            throw PostQuantumUTXOError.queryFailed(
+                lastErrorReport(fallback: "`postQuantumUTXOQuery` failed with unknown error").message
+            )
+        }
+
+        defer { zcashlc_free_boxed_slice(query) }
+
+        guard let bytes = query.pointee.ptr else {
+            return nil
+        }
+
+        do {
+            return try GetAddressUtxosArg(serializedBytes: Data(bytes: bytes, count: Int(query.pointee.len)))
+        } catch {
+            throw PostQuantumUTXOError.queryUnreadable
+        }
+    }
+
+    @DBActor
+    func putPostQuantumUnspentTransparentOutput(
+        accountUUID: AccountUUID,
+        query: GetAddressUtxosArg,
+        reply: GetAddressUtxosReply
+    ) async throws -> PostQuantumUTXOStorage {
+        let queryBytes = try query.serializedData().bytes
+        let replyBytes = try reply.serializedData().bytes
+
+        let result = queryBytes.withUnsafeBufferPointer { queryPtr in
+            replyBytes.withUnsafeBufferPointer { replyPtr in
+                zcashlc_put_pq_utxo(
+                    dbData.0,
+                    dbData.1,
+                    networkType.networkId,
+                    accountUUID.id,
+                    queryPtr.baseAddress,
+                    UInt(queryPtr.count),
+                    replyPtr.baseAddress,
+                    UInt(replyPtr.count)
+                )
+            }
+        }
+
+        switch result {
+        case PQ_UTXO_STORED:
+            return PostQuantumUTXOStorage.stored
+        case PQ_UTXO_REJECTED_BELOW_START_HEIGHT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.belowStartHeight)
+        case PQ_UTXO_REJECTED_SCRIPT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.scriptOnPostQuantumCoin)
+        case PQ_UTXO_REJECTED_UNKNOWN_FORMAT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.unknownFormat)
+        case PQ_UTXO_REJECTED_UNREQUESTED_RECIPIENT:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.unrequestedRecipient)
+        case PQ_UTXO_REJECTED_ADDRESS_MISMATCH:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.addressMismatch)
+        case PQ_UTXO_REJECTED_MALFORMED:
+            return PostQuantumUTXOStorage.rejected(PostQuantumUTXORejection.malformed)
+        case PQ_UTXO_FAILED:
+            throw PostQuantumUTXOError.storeFailed(
+                lastErrorReport(fallback: "`putPostQuantumUnspentTransparentOutput` failed with unknown error").message
+            )
+        default:
+            throw PostQuantumUTXOError.unknownResult(result)
         }
     }
 
@@ -1548,7 +1656,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         proposal: FfiProposal,
         usk: UnifiedSpendingKey,
         ovkPolicy: OvkPolicy,
-        sizeBound: TransactionSizeBound
+        sizeBound: TransactionSizeBound,
+        seed: WalletSeed?
     ) async throws -> [Data] {
         let proposalBytes = try proposal.serializedData(partial: false).bytes
 
@@ -1556,24 +1665,39 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // and cannot be rolled back, so cancellation must be checked here, before it starts.
         try Task.checkCancellation()
         try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
-        let txIdsPtr = proposalBytes.withUnsafeBufferPointer { proposalPtr in
-            usk.bytes.withUnsafeBufferPointer { uskPtr in
-                zcashlc_create_proposed_transactions(
-                    dbData.0,
-                    dbData.1,
-                    proposalPtr.baseAddress,
-                    UInt(proposalBytes.count),
-                    uskPtr.baseAddress,
-                    UInt(usk.bytes.count),
-                    spendParamsPath.0,
-                    spendParamsPath.1,
-                    outputParamsPath.0,
-                    outputParamsPath.1,
-                    networkType.networkId,
-                    ovkPolicy.ffiValue,
-                    sizeBound.ffiValue
-                )
+        let create: (UnsafePointer<UInt8>?, UInt) -> UnsafeMutablePointer<FfiTxIds>? = { seedPtr, seedLen in
+            proposalBytes.withUnsafeBufferPointer { proposalPtr in
+                usk.bytes.withUnsafeBufferPointer { uskPtr in
+                    zcashlc_create_proposed_transactions(
+                        dbData.0,
+                        dbData.1,
+                        proposalPtr.baseAddress,
+                        UInt(proposalBytes.count),
+                        uskPtr.baseAddress,
+                        UInt(usk.bytes.count),
+                        spendParamsPath.0,
+                        spendParamsPath.1,
+                        outputParamsPath.0,
+                        outputParamsPath.1,
+                        networkType.networkId,
+                        ovkPolicy.ffiValue,
+                        sizeBound.ffiValue,
+                        seedPtr,
+                        seedLen
+                    )
+                }
             }
+        }
+
+        // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns. Without a
+        // seed, a proposal that spends post-quantum funds is refused.
+        let txIdsPtr: UnsafeMutablePointer<FfiTxIds>?
+        if let seed {
+            txIdsPtr = seed.withBytes { bytes in
+                bytes.withUnsafeBufferPointer { create($0.baseAddress, UInt($0.count)) }
+            }
+        } else {
+            txIdsPtr = create(nil, 0)
         }
 
         guard let txIdsPtr else {
@@ -1696,9 +1820,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                     throw ZcashError.rustTransactionDataRequests("Invalid output_status_filter")
                 }
 
+                let ffiReceiverKind = tDataRequestPtr.transactions_involving_address.receiver_kind
+                let isPostQuantum = if ffiReceiverKind == TransparentReceiverKind_Legacy {
+                    false
+                } else if ffiReceiverKind == TransparentReceiverKind_PostQuantum {
+                    true
+                } else {
+                    throw ZcashError.rustTransactionDataRequests("Invalid receiver_kind")
+                }
+
                 tDataRequest = TransactionDataRequest.transactionsInvolvingAddress(
                     TransactionsInvolvingAddress(
                         address: address,
+                        isPostQuantum: isPostQuantum,
                         blockRangeStart: tDataRequestPtr.transactions_involving_address.block_range_start,
                         blockRangeEnd: blockRangeEnd,
                         requestAt: requestAt,
@@ -1714,6 +1848,85 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         }
 
         return transactionDataRequests
+    }
+
+    @DBActor
+    func storePostQuantumHistory(_ transactions: [PostQuantumHistoryTransaction]) async throws {
+        // The reply crosses the FFI as one buffer of encodings with one entry per transaction, so that
+        // the Rust layer orders and stores it as a whole.
+        var txBytes: [UInt8] = []
+        txBytes.reserveCapacity(transactions.reduce(0) { $0 + $1.rawTransaction.count })
+        var entries: [FfiPqHistoryTransaction] = []
+        entries.reserveCapacity(transactions.count)
+        for transaction in transactions {
+            txBytes.append(contentsOf: transaction.rawTransaction)
+            entries.append(
+                FfiPqHistoryTransaction(
+                    tx_len: UInt(transaction.rawTransaction.count),
+                    mined_height: Int64(transaction.minedHeight ?? 0)
+                )
+            )
+        }
+
+        let success = txBytes.withUnsafeBufferPointer { txBytesPtr in
+            entries.withUnsafeBufferPointer { entriesPtr in
+                zcashlc_store_pq_history(
+                    dbData.0,
+                    dbData.1,
+                    networkType.networkId,
+                    txBytesPtr.baseAddress,
+                    UInt(txBytesPtr.count),
+                    entriesPtr.baseAddress,
+                    UInt(entriesPtr.count)
+                )
+            }
+        }
+
+        guard success else {
+            let report = lastErrorReport(fallback: "`storePostQuantumHistory` failed with unknown error")
+            if report.kind == .pqHistoryTransactionInvalid {
+                throw ZcashError.rustPostQuantumHistoryTransactionInvalid
+            }
+            throw ZcashError.rustStorePostQuantumHistory(report.message)
+        }
+    }
+
+    @DBActor
+    func notifyAddressChecked(_ request: TransactionsInvolvingAddress, asOf height: BlockHeight) async throws {
+        guard let asOfHeight = UInt32(exactly: height) else {
+            throw ZcashError.rustNotifyAddressChecked("`notifyAddressChecked` was given a height out of range")
+        }
+        let blockRangeEnd = request.blockRangeEnd.map { Int64($0) } ?? -1
+        // `transactionDataRequests()` reads whole seconds, so this gives back the value it read.
+        let requestAt = request.requestAt.map { Int64($0.timeIntervalSince1970) } ?? -1
+        let txStatusFilter = switch request.txStatusFilter {
+        case .mined: TransactionStatusFilter_Mined
+        case .mempool: TransactionStatusFilter_Mempool
+        case .all: TransactionStatusFilter_All
+        }
+        let outputStatusFilter = switch request.outputStatusFilter {
+        case .unspent: OutputStatusFilter_Unspent
+        case .all: OutputStatusFilter_All
+        }
+
+        let success = zcashlc_notify_address_checked(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            [CChar](request.address.utf8CString),
+            request.blockRangeStart,
+            blockRangeEnd,
+            requestAt,
+            txStatusFilter,
+            outputStatusFilter,
+            asOfHeight
+        )
+
+        guard success else {
+            throw ZcashError.rustNotifyAddressChecked(
+                lastErrorReport(fallback: "`notifyAddressChecked` failed with unknown error").message
+            )
+        }
     }
 
     @DBActor
@@ -1779,8 +1992,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         )
 
         guard let singleUseTaddrPtr else {
-            throw ZcashError.rustGetSingleUseTransparentAddress(
-                lastErrorMessage(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
+            throw singleUseAddressError(
+                for: lastErrorReport(fallback: "`getSingleUseTransparentAddress` failed with unknown error")
             )
         }
 
@@ -1791,6 +2004,119 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             gapPosition: singleUseTaddrPtr.pointee.gap_position,
             gapLimit: singleUseTaddrPtr.pointee.gap_limit
         )
+    }
+
+    @DBActor
+    func quantumSafeConditions(accountUUID: AccountUUID) async throws -> QuantumSafeConditions {
+        let conditionsPtr = zcashlc_quantum_safe_conditions(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id
+        )
+
+        guard let conditionsPtr else {
+            throw ZcashError.rustQuantumSafeConditions(lastErrorMessage(fallback: "`quantumSafeConditions` failed with unknown error"))
+        }
+
+        defer { zcashlc_free_quantum_safe_conditions(conditionsPtr) }
+
+        return QuantumSafeConditions(
+            isSeedAccount: conditionsPtr.pointee.is_seed_account,
+            isUpgradeActive: conditionsPtr.pointee.is_upgrade_active
+        )
+    }
+
+    // DB-READ: the quote and the proposal read the wallet and write nothing, as the FFI documents.
+    @DBActor
+    func quantumSafeMoveFee(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> Zatoshi {
+        let ffiSources = try quantumSafeMoveFFISources(from: sources)
+
+        let fee = zcashlc_quote_quantum_safe_move(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            ffiSources,
+            confirmationsPolicy.toBackend()
+        )
+
+        guard fee >= 0 else {
+            throw quantumSafeMoveError(for: lastErrorReport(fallback: "`quantumSafeMoveFee` failed with unknown error"))
+        }
+
+        return Zatoshi(fee)
+    }
+
+    // DB-READ: see `quantumSafeMoveFee`.
+    @DBActor
+    func proposeQuantumSafeMove(accountUUID: AccountUUID, sources: Set<QuantumSafeMoveSource>) async throws -> FfiProposal {
+        let ffiSources = try quantumSafeMoveFFISources(from: sources)
+
+        let proposal = zcashlc_propose_quantum_safe_move(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id,
+            ffiSources,
+            confirmationsPolicy.toBackend()
+        )
+
+        guard let proposal else {
+            throw quantumSafeMoveError(for: lastErrorReport(fallback: "`proposeQuantumSafeMove` failed with unknown error"))
+        }
+
+        defer { zcashlc_free_boxed_slice(proposal) }
+
+        return try FfiProposal(serializedBytes: Data(
+            bytes: proposal.pointee.ptr,
+            count: Int(proposal.pointee.len)
+        ))
+    }
+
+    @DBActor
+    func provisionQuantumSafeReceivers(accountUUID: AccountUUID, seed: WalletSeed) async throws {
+        // The seed is lent for this one call: `withBytes` wipes its temporary copy as soon as the call returns.
+        let success = seed.withBytes { bytes in
+            zcashlc_provision_pq_receivers(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                bytes,
+                UInt(bytes.count)
+            )
+        }
+
+        guard success else {
+            throw quantumSafeReceiversError(
+                for: lastErrorReport(fallback: "`provisionQuantumSafeReceivers` failed with unknown error")
+            )
+        }
+    }
+
+    @DBActor
+    func quantumSafeAddress(accountUUID: AccountUUID) async throws -> QuantumSafeAddress {
+        let addressCStr = zcashlc_get_quantum_safe_address(
+            dbData.0,
+            dbData.1,
+            networkType.networkId,
+            accountUUID.id
+        )
+
+        guard let addressCStr else {
+            throw quantumSafeAddressError(
+                for: lastErrorReport(fallback: "`quantumSafeAddress` failed with unknown error")
+            )
+        }
+
+        defer { zcashlc_string_free(addressCStr) }
+
+        guard let address = String(validatingUTF8: addressCStr) else {
+            throw ZcashError.rustQuantumSafeAddress("`quantumSafeAddress` returned an address that is not valid UTF-8")
+        }
+
+        return QuantumSafeAddress(encoding: address)
     }
 
     @DBActor
@@ -3051,7 +3377,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                         pcztsPtr.baseAddress,
                         lensPtr.baseAddress,
                         responseBytes,
-                        UInt(responseBytes.count)
+                        UInt(responseBytes.count),
+                        networkType.networkId
                     )
                 }
             }
@@ -3104,9 +3431,62 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         return BlockHeight(height)
     }
 
-    /// The ZIP 317 marginal fee, as librustzcash defines it. Stateless (no db access).
+    /// The ZIP 317 marginal fee before ZIP 2009, as librustzcash defines it. Stateless (no db access).
     static func zip317MarginalFee() -> Zatoshi {
         Zatoshi(Int64(zcashlc_zip317_marginal_fee()))
+    }
+
+    /// The ZIP 317 marginal fee for a transaction expected to be mined at `targetHeight` on
+    /// `networkType`, as librustzcash computes it. Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
+    static func zip317MarginalFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317MarginalFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_marginal_fee_at(networkType.networkId, height)
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MarginalFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
+    }
+
+    /// The ZIP 317 minimum fee for a transaction expected to be mined at `targetHeight` on
+    /// `networkType`: the marginal fee times the grace actions, as librustzcash computes it.
+    /// Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
+    static func zip317MinimumFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317MinimumFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_minimum_fee_at(networkType.networkId, height)
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317MinimumFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
+    }
+
+    /// The ZIP 317 fee of a transaction expected to be mined at `targetHeight` on `networkType`
+    /// that spends one coin of a post-quantum transparent address in full to one transparent
+    /// address, as librustzcash computes it. Stateless (no db access).
+    ///
+    /// - Throws: `ZcashError.rustZip317Fee` when `targetHeight` is negative or above `UInt32.max`,
+    ///   or when the Rust layer does not know the network, which is the case for `.regtest` before
+    ///   its parameters are registered.
+    static func zip317QuantumSafeCoinSpendFee(networkType: NetworkType, targetHeight: BlockHeight) throws -> Zatoshi {
+        guard let height = UInt32(exactly: targetHeight) else {
+            throw ZcashError.rustZip317Fee("`zip317QuantumSafeCoinSpendFee` was given a target height outside the UInt32 range of block heights")
+        }
+        let fee = zcashlc_zip317_pq_coin_spend_fee_at(networkType.networkId, height)
+        guard fee >= 0 else {
+            throw ZcashError.rustZip317Fee(lastErrorMessage(fallback: "`zip317QuantumSafeCoinSpendFee` failed with unknown error"))
+        }
+        return Zatoshi(fee)
     }
 
     /// Reports whether creating the transactions of `proposal` needs the Sapling proving
@@ -3145,8 +3525,13 @@ private extension ZcashRustBackend {
 }
 
 nonisolated func lastErrorMessage(fallback: String) -> String {
-    let errorLen = zcashlc_last_error_length()
     defer { zcashlc_clear_last_error() }
+    return unconsumedLastErrorMessage(fallback: fallback)
+}
+
+/// The message of the last rust error, which stays recorded for a read that follows.
+nonisolated func unconsumedLastErrorMessage(fallback: String) -> String {
+    let errorLen = zcashlc_last_error_length()
 
     if errorLen > 0 {
         let error = UnsafeMutablePointer<Int8>.allocate(capacity: Int(errorLen))
@@ -3224,9 +3609,171 @@ nonisolated func proposalError(
     case .transactionTooLarge:
         return .rustProposalTransactionTooLarge
 
+    case .transparentMemo:
+        return .rustProposalTransparentMemo
+
+    case .shieldedActionLimitExceeded:
+        return .rustProposalShieldedActionLimitExceeded
+
+    case .quantumSafeSeedRequired:
+        return .rustCreateToAddressQuantumSafeSeedRequired
+
     default:
         return wrap(report)
     }
+}
+
+/// Maps a failed single-use address reservation to the `ZcashError` the wallet should act on: a
+/// reached gap limit is its own case, and anything else is `rustGetSingleUseTransparentAddress`
+/// with the redacted message.
+nonisolated func singleUseAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .gapLimitReached:
+        return ZcashError.rustGetSingleUseTransparentAddressGapLimitReached
+
+    default:
+        return ZcashError.rustGetSingleUseTransparentAddress(report.message)
+    }
+}
+
+/// Maps a failed `provisionQuantumSafeReceivers` to the `ZcashError` the wallet should act on: an unknown account, an
+/// account not derived from a seed, a seed that is not the account's and an account still without its receiver after
+/// librustzcash's setup are each their own case, and anything else is `rustProvisionQuantumSafeReceivers` with the
+/// redacted message.
+nonisolated func quantumSafeReceiversError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustProvisionQuantumSafeReceiversAccountNotFound
+
+    case .quantumSafeAccountNotSeedDerived:
+        return ZcashError.rustProvisionQuantumSafeReceiversNotSeedAccount
+
+    case .quantumSafeSeedMismatch:
+        return ZcashError.rustProvisionQuantumSafeReceiversSeedMismatch
+
+    case .quantumSafeDerivationRefused:
+        return ZcashError.rustProvisionQuantumSafeReceiversDerivationRefused
+
+    default:
+        return ZcashError.rustProvisionQuantumSafeReceivers(report.message)
+    }
+}
+
+/// Maps a failed `quantumSafeAddress` to the `ZcashError` the wallet should act on: an unknown account, a wallet that must
+/// sync first, receivers that are not set up and an issue window with every receiver already used are each their own case, and
+/// anything else is `rustQuantumSafeAddress` with the redacted message.
+nonisolated func quantumSafeAddressError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .accountNotFound:
+        return ZcashError.rustQuantumSafeAddressAccountNotFound
+
+    case .scanRequired:
+        return ZcashError.rustQuantumSafeAddressScanRequired
+
+    case .quantumSafeReceiversNotProvisioned:
+        return ZcashError.rustQuantumSafeAddressReceiversNotProvisioned
+
+    case .quantumSafeAddressWindowFull:
+        return ZcashError.rustQuantumSafeAddressWindowFull
+
+    default:
+        return ZcashError.rustQuantumSafeAddress(report.message)
+    }
+}
+
+/// Maps a failed `quantumSafeMoveFee` or `proposeQuantumSafeMove` to the `ZcashError` the wallet should act on: each
+/// refusal of the move is its own case, a wallet that must scan further or lacks funds is reported as every proposal
+/// reports it, and anything else is `rustQuantumSafeMove` with the redacted message.
+nonisolated func quantumSafeMoveError(for report: RedactedRustError) -> ZcashError {
+    switch report.kind {
+    case .pqTransferNoReceiver:
+        return ZcashError.rustQuantumSafeMoveNoReceiver
+
+    case .pqTransferNoIronwoodReceiver:
+        return ZcashError.rustQuantumSafeMoveNoIronwoodReceiver
+
+    case .pqPaymentBelowDustThreshold:
+        return ZcashError.rustQuantumSafeMovePaymentBelowDustThreshold
+
+    case .pqTransferInsufficientSource:
+        return ZcashError.rustQuantumSafeMoveInsufficientSource
+
+    case .pqTransferExactLegacyUnsupported:
+        return ZcashError.rustQuantumSafeMoveExactLegacyUnsupported
+
+    case .shieldingIncomplete:
+        return ZcashError.rustQuantumSafeMoveShieldingIncomplete
+
+    case .incompatibleTxVersion:
+        return ZcashError.rustQuantumSafeMoveIncompatibleTxVersion
+
+    default:
+        return proposalError(for: report) { ZcashError.rustQuantumSafeMove($0.message) }
+    }
+}
+
+/// The kind of one shielded source of a move, as the FFI reads it.
+enum QuantumSafeSourceKind {
+    static let none = UInt32(QUANTUM_SAFE_SOURCE_NONE)
+    static let exact = UInt32(QUANTUM_SAFE_SOURCE_EXACT)
+    static let max = UInt32(QUANTUM_SAFE_SOURCE_MAX)
+}
+
+/// Converts the sources of a move to the struct the FFI reads. A pool may appear once, and an exact amount may not be
+/// negative: both are programming errors, refused here rather than resolved by picking one of the entries.
+nonisolated func quantumSafeMoveFFISources(from sources: Set<QuantumSafeMoveSource>) throws -> FfiQuantumSafeMoveSources {
+    var result = FfiQuantumSafeMoveSources(
+        sapling_kind: QuantumSafeSourceKind.none,
+        sapling_value: 0,
+        orchard_kind: QuantumSafeSourceKind.none,
+        orchard_value: 0,
+        ironwood_kind: QuantumSafeSourceKind.none,
+        ironwood_value: 0,
+        transparent: false
+    )
+    var seen: Set<ShieldedPool> = []
+
+    for source in sources {
+        switch source {
+        case .transparent:
+            result.transparent = true
+
+        case let .shielded(pool, amount):
+            guard seen.insert(pool).inserted else {
+                throw ZcashError.quantumSafeMoveDuplicateSource
+            }
+
+            let kind: UInt32
+            var value: UInt64 = 0
+            switch amount {
+            case .max:
+                kind = QuantumSafeSourceKind.max
+
+            case let .amount(zatoshi):
+                guard let exact = UInt64(exactly: zatoshi.amount) else {
+                    throw ZcashError.quantumSafeMoveInvalidAmount
+                }
+                kind = QuantumSafeSourceKind.exact
+                value = exact
+            }
+
+            switch pool {
+            case .sapling:
+                result.sapling_kind = kind
+                result.sapling_value = value
+
+            case .orchard:
+                result.orchard_kind = kind
+                result.orchard_value = value
+
+            case .ironwood:
+                result.ironwood_kind = kind
+                result.ironwood_value = value
+            }
+        }
+    }
+
+    return result
 }
 
 /// Maps a failed bounded `createPCZTFromProposal` to the `ZcashError` the wallet should act on:
@@ -3236,28 +3783,44 @@ nonisolated func pcztProposalError(for report: RedactedRustError) -> ZcashError 
     proposalError(for: report) { ZcashError.rustCreatePCZTFromProposal($0.message) }
 }
 
-/// Maps a failed send-max proposal to the `ZcashError` the wallet should act on.
-///
-/// On top of `proposalError(for:wrap:)`, a send-max reports a memo its recipient cannot receive
-/// and a recipient with no payable receiver as their own cases; anything else is
-/// `rustProposeSendMaxTransfer`.
-nonisolated func sendMaxProposalError(fallback: String) -> ZcashError {
-    sendMaxProposalError(for: lastErrorReport(fallback: fallback))
+/// Maps a failed `createPCZTFromProposal` with the consensus size bound to the `ZcashError` the wallet should
+/// act on: a transaction over a ZIP 218 action limit is `rustProposalShieldedActionLimitExceeded`, and every
+/// other failure is `rustCreatePCZTFromProposal` with the full message, as it always was for this bound.
+nonisolated func consensusPcztProposalError(for report: RedactedRustError, message: String) -> ZcashError {
+    switch report.kind {
+    case .shieldedActionLimitExceeded:
+        return .rustProposalShieldedActionLimitExceeded
+
+    default:
+        return .rustCreatePCZTFromProposal(message)
+    }
 }
 
-/// The mapping `sendMaxProposalError(fallback:)` applies, separated from the read of the last
+/// Maps a failed send-max proposal to the `ZcashError` the wallet should act on.
+///
+/// On top of `proposalError(for:wrap:)`, a send-max reports a recipient with no payable receiver as
+/// its own case; anything else is the per-call-site
+/// case supplied by `wrap`, `rustProposeSendMaxTransfer` unless the call site names another.
+nonisolated func sendMaxProposalError(
+    fallback: String,
+    wrap: (RedactedRustError) -> ZcashError = ZcashError.rustProposeSendMaxTransfer
+) -> ZcashError {
+    sendMaxProposalError(for: lastErrorReport(fallback: fallback), wrap: wrap)
+}
+
+/// The mapping `sendMaxProposalError(fallback:wrap:)` applies, separated from the read of the last
 /// rust error so it can be exercised with any report.
-nonisolated func sendMaxProposalError(for report: RedactedRustError) -> ZcashError {
+nonisolated func sendMaxProposalError(
+    for report: RedactedRustError,
+    wrap: (RedactedRustError) -> ZcashError = ZcashError.rustProposeSendMaxTransfer
+) -> ZcashError {
     proposalError(for: report) { report in
         switch report.kind {
-        case .transparentMemo:
-            return .rustProposalTransparentMemo
-
         case .noSupportedReceivers:
             return .rustProposalUnsupportedAddress
 
         default:
-            return .rustProposeSendMaxTransfer(report)
+            return wrap(report)
         }
     }
 }
@@ -3493,10 +4056,11 @@ extension FfiAccountBalance {
 
     /// Converts an [`FfiAccountBalance`] into a [`AccountBalance`].
     func toAccountBalance() -> AccountBalance {
-        .init(
+        AccountBalance(
             saplingBalance: self.sapling_balance.toPoolBalance(),
             orchardBalance: self.orchard_balance.toPoolBalance(),
             ironwoodBalance: self.ironwood_balance.toPoolBalance(),
+            quantumSafeBalance: self.quantum_safe_balance.toPoolBalance(),
             unshielded: Zatoshi(self.unshielded)
         )
     }
@@ -4005,4 +4569,14 @@ struct FfiTxId {
             [UInt8](buf)
         }
     }
+}
+
+/// The outcome of registering a custom network with the Rust core.
+enum CustomNetworkRegistration: Equatable {
+    /// A fresh registration, or one identical to the registration already in place.
+    case registered
+    /// A different registration was in place and is replaced.
+    case replaced
+    /// The Rust core refused the network and registered nothing.
+    case refused
 }

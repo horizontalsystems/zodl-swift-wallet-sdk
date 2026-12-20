@@ -28,8 +28,8 @@ final class RegtestActivationHeightsTests: XCTestCase {
         XCTAssertEqual(network.customActivationHeights, heights)
     }
 
-    func testRegtestSaplingActivationDefaultsToOneWhenUnset() {
-        let network = ZcashNetworkBuilder.regtest(activationHeights: NetworkActivationHeights(nu5: 100))
+    func testRegtestSaplingActivationDefaultsToOneWhenNoUpgradeHasAHeight() {
+        let network = ZcashNetworkBuilder.regtest(activationHeights: NetworkActivationHeights())
         XCTAssertEqual(network.saplingActivationHeight, 1)
     }
 
@@ -41,6 +41,16 @@ final class RegtestActivationHeightsTests: XCTestCase {
         XCTAssertNil(testnet.customActivationHeights)
         XCTAssertEqual(mainnet.saplingActivationHeight, 419_200)
         XCTAssertEqual(testnet.saplingActivationHeight, 280_000)
+    }
+
+    func testNU8ActivationHeightIsCarriedAndDefaultsToNotActivated() {
+        XCTAssertEqual(NetworkActivationHeights(nu8: 10).nu8, 10)
+        XCTAssertNil(NetworkActivationHeights().nu8)
+        XCTAssertNil(NetworkActivationHeights.allActiveFromGenesis.nu8)
+    }
+
+    func testNU8ConsensusBranchIDIsPublished() {
+        XCTAssertEqual(ZcashSDK.nu8ConsensusBranchID, 0x42E1_3092)
     }
 
     // MARK: - Checkpoints

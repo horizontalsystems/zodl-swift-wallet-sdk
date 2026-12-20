@@ -129,6 +129,23 @@ final class GiftCardRedeemRoundsTests: XCTestCase {
         XCTAssertTrue(completed.isEmpty, "nothing is created or broadcast")
     }
 
+    func testWithTheGateOffACardOverTheActionLimitFailsTypedAndNothingIsCreated() async {
+        let wallet = Wallet(proposals: [])
+        let rounds = Rounds(
+            sendWhatFits: false,
+            maxRounds: 8,
+            timing: .live,
+            propose: { _ in throw ZcashError.rustProposalShieldedActionLimitExceeded },
+            complete: { await wallet.complete($0) },
+            roundState: { _ in .mined },
+            progress: { _ in }
+        )
+
+        await expectError(.giftCardTooManyNotes) { _ = try await rounds.proposeFirst() }
+        let completed = await wallet.completed
+        XCTAssertTrue(completed.isEmpty, "nothing is created or broadcast")
+    }
+
     func testOtherProposalFailuresPassThrough() async {
         let rounds = Rounds(
             sendWhatFits: false,

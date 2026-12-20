@@ -71,6 +71,13 @@ extension WalletSummary {
                         + accountBalance.ironwoodBalance.spendableValue,
                         lockedValue: accountBalance.ironwoodBalance.lockedValue
                     ),
+                    quantumSafeBalance: PoolBalance(
+                        spendableValue: .zero,
+                        changePendingConfirmation: accountBalance.quantumSafeBalance.changePendingConfirmation,
+                        valuePendingSpendability: accountBalance.quantumSafeBalance.valuePendingSpendability
+                        + accountBalance.quantumSafeBalance.spendableValue,
+                        lockedValue: accountBalance.quantumSafeBalance.lockedValue
+                    ),
                     unshielded: .zero,
                     awaitingResolution: accountBalance.unshielded
                 )

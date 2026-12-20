@@ -25,6 +25,10 @@ final class OHTTPHealthTrafficTests: XCTestCase {
         )
     }
 
+    func testSwapkitAliasCountsAsSwaps() {
+        XCTAssertEqual(OHTTPHealthTraffic.scope("swapkit.zodl.com"), .swaps)
+    }
+
     func testDoH403DoesNotReplaceRelayFailure() async throws {
         try await assertDNSFailureIsAuxiliary(status: 403)
     }

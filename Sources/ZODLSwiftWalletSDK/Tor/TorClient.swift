@@ -647,14 +647,7 @@ public class TorLwdConn {
         }
 
         let buffer = UnsafeBufferPointer<UInt8>(start: rawPtr, count: Int(slice.len))
-        let data = Data(buffer: buffer)
-
-        do {
-            let info = try LightdInfo(serializedBytes: data)
-            return info
-        } catch {
-            throw ZcashError.rustTorLwdGetInfo("`TorLwdConn.getInfo` Failed to decode protobuf LightdInfo: \(error)")
-        }
+        return try Self.lightdInfo(from: Data(buffer: buffer))
     }
 
     /// Gets a block at the chain tip of the blockchain
@@ -800,6 +793,69 @@ public class TorLwdConn {
                 String(cString: addressCheckResultPtr.pointee.found.address)
             )
         }
+    }
+}
+
+// The post-quantum history calls, in an extension so that the class body stays within its length limit.
+extension TorLwdConn {
+    /// The server info that `zcashlc_tor_lwd_conn_get_info` encodes as `data`. The Rust layer decodes the server's info
+    /// with librustzcash's copy of the lightwalletd protocol and encodes it again, so this holds the fields that copy
+    /// has, `pqTransparentSupport` (field 19) among them since zcash_client_backend 0.26.0.
+    static func lightdInfo(from data: Data) throws -> LightWalletdInfo {
+        do {
+            return try LightdInfo(serializedBytes: data)
+        } catch {
+            throw ZcashError.rustTorLwdGetInfo("`TorLwdConn.getInfo` Failed to decode protobuf LightdInfo: \(error)")
+        }
+    }
+
+    /// Fetches the server's reply to a post-quantum history request for the post-quantum receiver whose lookup address on
+    /// `networkType` is `lookupAddress`, from `startHeight` through `endHeight`, both included. The reply is read no
+    /// further than its first transaction that passes one of `limits`, which is kept, so that a reader that applies
+    /// `limits` to what this returns meets that transaction and decides on it as it does on a stream. Each transaction is
+    /// returned as the server sent it, with the height the server reports for it, in the order the server sent them.
+    /// - Throws: `serviceGetTaddressTxidsFailed` when the call fails or is refused: an address that is not the lookup
+    ///   address of a post-quantum receiver, or a server that fails the request. Its message names no address.
+    func getPostQuantumHistory(
+        lookupAddress: String,
+        startHeight: UInt32,
+        endHeight: UInt32,
+        limits: TorPostQuantumHistoryLimits,
+        networkType: NetworkType
+    ) throws -> [RawTransaction] {
+        let replyPtr = zcashlc_tor_lwd_conn_fetch_pq_history(
+            conn,
+            networkType.networkId,
+            lookupAddress,
+            startHeight,
+            endHeight,
+            limits.maxTransactions,
+            limits.byteBudget,
+            limits.maxTransactionBytes,
+            limits.minTransactionBytes
+        )
+
+        guard let replyPtr else {
+            throw ZcashError.serviceGetTaddressTxidsFailed(
+                LightWalletServiceError.generalError(
+                    message: lastErrorMessage(fallback: "`TorLwdConn.getPostQuantumHistory` failed with unknown error")
+                )
+            )
+        }
+
+        defer { zcashlc_free_pq_history_raw_transactions(replyPtr) }
+
+        let reply = replyPtr.pointee
+        var transactions: [RawTransaction] = []
+        transactions.reserveCapacity(Int(reply.len))
+        for index in 0 ..< Int(reply.len) {
+            let item = reply.ptr.advanced(by: index).pointee
+            var transaction = RawTransaction()
+            transaction.data = Data(bytes: item.data, count: Int(item.data_len))
+            transaction.height = item.height
+            transactions.append(transaction)
+        }
+        return transactions
     }
 }
 
