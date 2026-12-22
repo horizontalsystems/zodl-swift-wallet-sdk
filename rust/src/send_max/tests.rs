@@ -40,10 +40,10 @@ use crate::error_report::Shortfall;
 use crate::test_networks::nu8_network;
 
 mod bounded;
-mod migration_lanes;
+pub(crate) mod migration_lanes;
 
 /// A synthetic wallet with one account, as `zcash_client_backend`'s test harness builds it.
-type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
+pub(crate) type TestWallet = TestState<BlockCache, TestDb, LocalNetwork>;
 
 /// A send-max proposal over a [`TestWallet`].
 type TestProposal = SendMaxProposal<ReceivedNoteId>;

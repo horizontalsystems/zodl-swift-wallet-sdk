@@ -2635,7 +2635,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             dbData.0,
             dbData.1,
             accountUUID.id,
-            networkType.networkId
+            networkType.networkId,
+            FfiMigrationSourcePool_Orchard
         )
 
         // Unlike the ambiguous sentinels above, `-1` here means only "error": `0` is the
@@ -2655,7 +2656,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             dbData.0,
             dbData.1,
             accountUUID.id,
-            networkType.networkId
+            networkType.networkId,
+            FfiMigrationSourcePool_Orchard
         )
 
         // `-1` means only "error" (`0` is the legitimate "nothing was locked" answer).

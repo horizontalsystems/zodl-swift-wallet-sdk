@@ -6,6 +6,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Changed
+
+- `unlockMigrationResidual(accountUUID:)` releases only the locks `lockMigrationResidual` placed on Orchard
+  notes; it released every output lock of the account before.
+
 # 9.1.0 - 2026-12-21
 
 ## Added
