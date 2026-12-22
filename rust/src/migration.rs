@@ -106,19 +106,14 @@ use ffi_helpers::panic::catch_panic;
 use orchard::keys::SpendingKey;
 use rand::CryptoRng;
 use rusqlite::{Connection, OptionalExtension};
-use zcash_client_backend::data_api::wallet::{
-    TargetHeight,
-    input_selection::{LockFilter, LockedInputPolicy},
-};
-use zcash_client_backend::data_api::{InputSource, OutputLockStore, WalletRead};
-use zcash_client_backend::wallet::{LockOwner, OutputRef};
+use zcash_client_backend::data_api::WalletRead;
 use zcash_client_sqlite::AccountUuid;
 use zcash_client_sqlite::error::SqliteClientError;
 use zcash_client_sqlite::pool_migration::orchard_ironwood::Error as PoolMigrationStoreError;
 use zcash_keys::keys::UnifiedSpendingKey;
+use zcash_protocol::TxId;
 use zcash_protocol::consensus::{BlockHeight, Network, NetworkUpgrade, Parameters};
 use zcash_protocol::value::Zatoshis;
-use zcash_protocol::{PoolType, ShieldedPool, TxId};
 
 use zcash_pool_migration::engine::{
     self, BuiltTransaction, MigrationBackend, MigrationPlan, MigrationState, MigrationTransaction,
@@ -4047,10 +4042,11 @@ pub unsafe extern "C" fn zcashlc_migration_residual_after_migration(
 /// when they fail.
 const RESIDUAL_CALL_FAILED: i64 = -1;
 
-/// Locks every unspent, not-already-locked note the account holds in the chosen `pool`, including
-/// notes still confirming, until an explicit unlock, and returns the TOTAL LOCKED VALUE in
-/// zatoshi. `0` is a legitimate result (there is no such note, or all of them are already
-/// locked); `-1` signals an error (see `zcashlc_last_error_message`).
+/// Locks every unspent, not-already-locked note worth more than the marginal fee that the account
+/// holds in the chosen `pool`, including notes still confirming, until an explicit unlock, and
+/// returns the TOTAL LOCKED VALUE in zatoshi. `0` is a legitimate result (there is no such note,
+/// all of them are already locked, or the pool holds only notes worth no more than the marginal
+/// fee); `-1` signals an error (see `zcashlc_last_error_message`).
 ///
 /// Intended to lock the sub-threshold leftover a migration does not move (the "Lock balance"
 /// choice): the lock expiry is permanent (`u32::MAX`), so no chain height ever releases it — only
@@ -5541,7 +5537,12 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-    use zcash_client_backend::data_api::WalletWrite;
+    use zcash_client_backend::data_api::wallet::{
+        TargetHeight,
+        input_selection::{LockFilter, LockedInputPolicy},
+    };
+    use zcash_client_backend::data_api::{InputSource, OutputLockStore, WalletWrite};
+    use zcash_client_backend::wallet::{LockOwner, OutputRef};
     use zcash_pool_migration::denomination::DenominationPlan;
     use zcash_pool_migration::denomination::MIGRATION_MAX_PREPARED_NOTES_PER_RUN;
     use zcash_pool_migration::engine::RunSizing;
@@ -5550,6 +5551,7 @@ mod tests {
     use zcash_pool_migration::scheduling::{self, AnchorBucketInterval, SchedulingParams};
     use zcash_pool_migration::signing_rounds::RunSigningCapacity;
     use zcash_pool_migration::signing_rounds::min_signing_rounds;
+    use zcash_protocol::{PoolType, ShieldedPool};
 
     fn zat(v: u64) -> Zatoshis {
         Zatoshis::from_u64(v).unwrap()
@@ -8056,6 +8058,62 @@ mod tests {
             };
             assert_eq!(unlocked, 0, "no lock can exist without a chain tip");
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Another connection writing to the wallet database (the sync, say) delays an unlock instead
+    /// of failing it: the call waits up to [`crate::WALLET_DB_BUSY_TIMEOUT`].
+    #[test]
+    fn unlocking_the_leftover_waits_for_a_concurrent_writer() {
+        let path = init_fixture_db("zcashlc_migration_unlock_residual_busy");
+        let (account_bytes, usk_bytes) = create_fixture_account_with_usk(&path);
+        fund_fixture_account_with_orchard_notes(&path, &usk_bytes, &[300_000, 200_000]);
+        let path_bytes = path.to_str().unwrap().as_bytes();
+        assert!(
+            unsafe {
+                crate::zcashlc_update_chain_tip(
+                    path_bytes.as_ptr(),
+                    path_bytes.len(),
+                    3_600_000,
+                    NETWORK_ID_MAINNET,
+                )
+            },
+            "chain-tip update must succeed"
+        );
+        let locked = unsafe {
+            zcashlc_migration_lock_residual(
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account_bytes.as_ptr(),
+                NETWORK_ID_MAINNET,
+                ffi::MigrationSourcePool::Orchard,
+            )
+        };
+        assert_eq!(locked, 500_000, "both notes must be locked");
+
+        let (writing, writer_started) = std::sync::mpsc::channel();
+        let writer_path = path.clone();
+        let writer = std::thread::spawn(move || {
+            let conn = Connection::open(writer_path).expect("the second connection opens");
+            conn.execute_batch("BEGIN IMMEDIATE")
+                .expect("the write lock is free");
+            writing.send(()).expect("the test is waiting");
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            conn.execute_batch("COMMIT").expect("the writer commits");
+        });
+        writer_started.recv().expect("the writer takes the lock");
+
+        let unlocked = unsafe {
+            zcashlc_migration_unlock_residual(
+                path_bytes.as_ptr(),
+                path_bytes.len(),
+                account_bytes.as_ptr(),
+                NETWORK_ID_MAINNET,
+                ffi::MigrationSourcePool::Orchard,
+            )
+        };
+        writer.join().expect("the writer thread finishes");
+        assert_eq!(unlocked, 2, "the unlock must wait for the writer");
         let _ = std::fs::remove_file(&path);
     }
 

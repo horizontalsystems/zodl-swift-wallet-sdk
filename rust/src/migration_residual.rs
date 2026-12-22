@@ -84,9 +84,10 @@ fn residual_lock_owner(account: AccountUuid) -> LockOwner {
     LockOwner::new(bytes)
 }
 
-/// Locks every unspent, not-already-locked note the account holds in `pool`, including notes
-/// still confirming at `chain_tip`, and returns their total value. Writes nothing when there is
-/// no such note.
+/// Locks every unspent, not-already-locked note worth more than the marginal fee that the account
+/// holds in `pool`, including notes still confirming at `chain_tip`, and returns their total value.
+/// Writes nothing and returns zero when there is no such note, as when the pool holds only notes
+/// worth no more than the marginal fee.
 pub(crate) fn lock_residual<W>(
     wallet: &mut W,
     account: AccountUuid,
@@ -160,10 +161,22 @@ where
 {
     let pool_type = PoolType::Shielded(pool.shielded_pool());
     let owner = residual_lock_owner(account);
+    // Listed outside the transaction, so that the transaction starts with a write: SQLite does not
+    // run the busy handler when a transaction that has already read goes on to write, and a
+    // concurrent writer would fail the unlock at once. An entry that is stale by the time of the
+    // release is harmless, since `unlock_output` releases only a lock this owner still holds.
+    let outputs: Vec<OutputRef> = wallet
+        .get_locked_outputs(account)?
+        .into_iter()
+        .filter(|output| output.pool() == pool_type)
+        .collect();
+    if outputs.is_empty() {
+        return Ok(0);
+    }
     wallet.transactionally(|wdb| {
         let mut unlocked = 0;
-        for output in wdb.get_locked_outputs(account)? {
-            if output.pool() == pool_type && wdb.unlock_output(&output, owner)? {
+        for output in &outputs {
+            if wdb.unlock_output(output, owner)? {
                 unlocked += 1;
             }
         }
