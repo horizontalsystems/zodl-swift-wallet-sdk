@@ -2948,12 +2948,12 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         try await migrationHost.migration(for: accountUUID).residualAfterMigration()
     }
 
-    public func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
-        try await migrationHost.migration(for: accountUUID).lockMigrationResidual()
+    public func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
+        try await migrationHost.migration(for: accountUUID).lockMigrationResidual(sourcePool: sourcePool)
     }
 
-    public func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
-        try await migrationHost.migration(for: accountUUID).unlockMigrationResidual()
+    public func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
+        try await migrationHost.migration(for: accountUUID).unlockMigrationResidual(sourcePool: sourcePool)
     }
 
     public func estimateMigrationRuns(accountUUID: AccountUUID) async throws -> MigrationRunEstimate {

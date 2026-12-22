@@ -1817,32 +1817,35 @@ public protocol Synchronizer: AnyObject {
     ///   returning `nil`.
     func residualAfterMigration(accountUUID: AccountUUID) async throws -> Zatoshi?
 
-    /// Locks every currently-spendable, not-already-locked legacy-Orchard note of `accountUUID`
-    /// until explicit unlock and returns the total value locked — the "Lock balance" choice at
-    /// migration `Complete`: the sub-threshold residual a migration would not cross stays in
-    /// Orchard, out of spending, until ``unlockMigrationResidual(accountUUID:)`` releases it (the
-    /// lock never expires on its own). Locked value leaves `PoolBalance.spendableValue` but stays
-    /// in `PoolBalance.lockedValue`, and therefore in the account's total balance — locked funds
-    /// never vanish from app-visible sums.
-    /// Offer it only once ``proposeMigrationTransfers(accountUUID:)`` returns the empty schedule: it
-    /// locks EVERY spendable note, so with runs still to go it would lock what those runs migrate.
-    /// - Parameter accountUUID: the account whose residual should be locked.
-    /// - Note: `Zatoshi(0)` is a legitimate result (nothing was spendable, or everything spendable
-    ///   was already locked). Idempotent-additive: already-locked notes are excluded from
-    ///   selection, so repeating the call locks (and reports) only notes that became spendable
-    ///   since.
+    /// Locks every unspent, not-yet-locked note of `accountUUID` in `sourcePool` that is worth more
+    /// than the marginal fee, notes still confirming included, until explicit unlock, and returns
+    /// the total value locked — the "Lock balance" choice: the sub-threshold leftover a migration
+    /// would not cross stays in its pool, out of spending, until
+    /// ``unlockMigrationResidual(accountUUID:sourcePool:)`` releases it (the lock never expires on
+    /// its own). Locked value leaves `PoolBalance.spendableValue` but stays in
+    /// `PoolBalance.lockedValue`, and therefore in the account's total balance — locked funds never
+    /// vanish from app-visible sums.
+    /// Offer it only when no migration of that pool is left to do: it locks EVERY such note, so for
+    /// Orchard with runs still to go (``proposeMigrationTransfers(accountUUID:)`` does not yet
+    /// return the empty schedule) it would lock what those runs migrate.
+    /// - Parameter accountUUID: the account whose leftover should be locked.
+    /// - Parameter sourcePool: the pool whose notes to lock.
+    /// - Note: `Zatoshi(0)` is a legitimate result (there was no such note, or every one was already
+    ///   locked). Idempotent-additive: already-locked notes are not taken again, so repeating the
+    ///   call locks (and reports) only notes that are new since.
     /// - Throws: ``ZcashError/rustMigrationLockResidual(_:)`` if the engine reports an error —
     ///   including a concurrent-lock race, which the caller may retry.
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi
 
-    /// Clears ALL of `accountUUID`'s output locks — the release half of
-    /// ``lockMigrationResidual(accountUUID:)`` — and returns the number of outputs unlocked (`0`
-    /// when nothing was locked; the blanket clear is safe because the SDK never creates
-    /// proposal-scoped output locks). "Migrate anyway" over a locked residual composes as this
-    /// call followed by ``proposeImmediateMigration(accountUUID:)``: locked notes are excluded
-    /// from note selection, so the unlock must come first.
-    /// - Parameter accountUUID: the account whose output locks should be cleared.
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int
+    /// Releases the locks ``lockMigrationResidual(accountUUID:sourcePool:)`` placed on the notes of
+    /// `accountUUID` in `sourcePool`, and only those, and returns the number of outputs unlocked
+    /// (`0` when there were none). "Migrate anyway" over a locked leftover is this call followed by
+    /// ``proposeImmediateMigration(accountUUID:sourcePool:)`` with the same pool: locked notes are
+    /// excluded from note selection, so the unlock must come first.
+    /// - Parameter accountUUID: the account whose locks should be released.
+    /// - Parameter sourcePool: the pool whose locks to release.
+    /// - Throws: ``ZcashError/rustMigrationUnlockResidual(_:)`` if the engine reports an error.
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int
 
     /// Estimates how `accountUUID` migrates its whole spendable Orchard balance — the rounds
     /// preview for the multi-round migration UI, answered before anything is planned or
@@ -2736,12 +2739,24 @@ public extension Synchronizer {
         throw MigrationUnimplemented(member: #function)
     }
 
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
         throw MigrationUnimplemented(member: #function)
     }
 
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
+    /// Locks the account's leftover Orchard notes. Forwards to
+    /// ``lockMigrationResidual(accountUUID:sourcePool:)`` with ``MigrationSourcePool/orchard``.
+    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
+        try await lockMigrationResidual(accountUUID: accountUUID, sourcePool: .orchard)
+    }
+
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
         throw MigrationUnimplemented(member: #function)
+    }
+
+    /// Releases the locks on the account's leftover Orchard notes. Forwards to
+    /// ``unlockMigrationResidual(accountUUID:sourcePool:)`` with ``MigrationSourcePool/orchard``.
+    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
+        try await unlockMigrationResidual(accountUUID: accountUUID, sourcePool: .orchard)
     }
 
     func estimateMigrationRuns(accountUUID: AccountUUID) async throws -> MigrationRunEstimate {

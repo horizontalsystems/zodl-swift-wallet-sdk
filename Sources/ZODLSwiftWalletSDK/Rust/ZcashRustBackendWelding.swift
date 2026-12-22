@@ -819,24 +819,26 @@ protocol ZcashRustBackendWelding {
     ///   rather than returning `nil`.
     func migrationResidualAfterMigration(for account: AccountUUID) async throws -> Zatoshi?
 
-    /// Locks EVERY currently-spendable, not-already-locked legacy-Orchard note of the account
-    /// until explicit unlock and returns the total value locked (`Zatoshi(0)` when nothing was
-    /// spendable — a legitimate result). Intended to be called at migration `Complete` to lock
-    /// the sub-threshold residual that stays in Orchard (the "Lock balance" choice); the lock
-    /// never expires on its own, so only `unlockMigrationResidual` releases it. Already-locked
-    /// notes are excluded from selection, so repeating the call locks (and reports) only notes
-    /// that became spendable since. Locked value leaves `PoolBalance.spendableValue` but stays
-    /// in `PoolBalance.lockedValue` (and therefore in `total()`).
+    /// Locks every unspent, not-yet-locked note of the account in `sourcePool` that is worth more
+    /// than the marginal fee, notes still confirming included, until explicit unlock, and returns
+    /// the total value locked (`Zatoshi(0)` when there was no such note, a legitimate result).
+    /// Intended to lock the sub-threshold leftover a migration would not move (the "Lock balance"
+    /// choice). The lock never expires on its own, so only
+    /// `unlockMigrationResidual(accountUUID:sourcePool:)` releases it. Already-locked notes are not
+    /// taken again, so repeating the call locks (and reports) only notes that are new since. Locked
+    /// value leaves `PoolBalance.spendableValue` but stays in `PoolBalance.lockedValue` (and
+    /// therefore in `total()`).
+    /// - Parameter sourcePool: the pool whose notes to lock.
     /// - Throws: `rustMigrationLockResidual` if the rust layer returns an error (including a
     ///   concurrent-lock race, which the caller may retry).
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi
 
-    /// Unlocks the account's locked outputs — the release half of `lockMigrationResidual` — and
-    /// returns the number of outputs unlocked (`0` when nothing was locked). Clears ALL locks
-    /// held for the account; that blanket clear is safe because the SDK never creates
-    /// proposal-scoped output locks.
+    /// Releases the locks `lockMigrationResidual(accountUUID:sourcePool:)` placed on the account's
+    /// notes in `sourcePool`, and only those, and returns the number of outputs unlocked (`0` when
+    /// there were none).
+    /// - Parameter sourcePool: the pool whose locks to release.
     /// - Throws: `rustMigrationUnlockResidual` if the rust layer returns an error.
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int
 
     /// Estimates how the account migrates its whole spendable Orchard balance: the number of
     /// migration RUNS ("rounds") it takes, and for each run both what it migrates and what

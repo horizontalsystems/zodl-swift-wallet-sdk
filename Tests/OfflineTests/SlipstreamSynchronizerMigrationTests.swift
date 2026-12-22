@@ -508,24 +508,25 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
     /// nothing is broadcast).
     func testLockMigrationResidualForwardsToTheAccountsActor() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDReturnValue = Zatoshi(21_500)
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi(21_500)
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
-        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
 
         XCTAssertEqual(locked, Zatoshi(21_500))
-        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
     }
 
     /// A lock failure (in particular the concurrent-lock race, which the caller may retry)
     /// propagates through the `Synchronizer` surface untouched.
     func testLockMigrationResidualPropagatesTheWeldingError() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDThrowableError = ZcashError.rustMigrationLockResidual("concurrent lock race")
+        welding.lockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationLockResidual("concurrent lock race")
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
         do {
-            _ = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+            _ = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
             XCTFail("expected rustMigrationLockResidual to propagate")
         } catch ZcashError.rustMigrationLockResidual {
             // expected
@@ -535,17 +536,57 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
     }
 
     /// `unlockMigrationResidual` — the release half; "Migrate anyway" composes as this call
-    /// followed by `proposeImmediateMigration` — forwards to the per-account actor and returns the
+    /// followed by `proposeImmediateMigration` with the same pool — forwards to the per-account actor and returns the
     /// cleared-lock count untouched.
     func testUnlockMigrationResidualForwardsToTheAccountsActor() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.unlockMigrationResidualAccountUUIDReturnValue = 7
+        welding.unlockMigrationResidualAccountUUIDSourcePoolReturnValue = 7
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        let cleared = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
+
+        XCTAssertEqual(cleared, 7)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
+    }
+
+    func testUnlockMigrationResidualPropagatesTheWeldingError() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.unlockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationUnlockResidual("boom")
+        let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        do {
+            _ = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
+            XCTFail("expected rustMigrationUnlockResidual to propagate")
+        } catch ZcashError.rustMigrationUnlockResidual {
+            // expected
+        } catch {
+            XCTFail("expected rustMigrationUnlockResidual, got \(error)")
+        }
+    }
+
+    func testOneArgumentLockMigrationResidualMeansOrchard() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi(21_500)
+        let synchronizer: any Synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+
+        XCTAssertEqual(locked, Zatoshi(21_500))
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .orchard)
+    }
+
+    func testOneArgumentUnlockMigrationResidualMeansOrchard() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.unlockMigrationResidualAccountUUIDSourcePoolReturnValue = 7
+        let synchronizer: any Synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
         let cleared = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID)
 
         XCTAssertEqual(cleared, 7)
-        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .orchard)
     }
 
     /// `estimateMigrationRuns` forwards to the per-account actor and hands the engine's
