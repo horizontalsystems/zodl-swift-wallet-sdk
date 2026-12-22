@@ -825,9 +825,11 @@ protocol ZcashRustBackendWelding {
     /// Intended to lock the sub-threshold leftover a migration would not move (the "Lock balance"
     /// choice). The lock never expires on its own, so only
     /// `unlockMigrationResidual(accountUUID:sourcePool:)` releases it. Already-locked notes are not
-    /// taken again, so repeating the call locks (and reports) only notes that are new since. Locked
-    /// value leaves `PoolBalance.spendableValue` but stays in `PoolBalance.lockedValue` (and
-    /// therefore in `total()`).
+    /// taken again, so repeating the call locks (and reports) only notes that are new since. A locked
+    /// note counts in `PoolBalance.lockedValue`, not `spendableValue`, only once it is confirmed; while
+    /// still confirming it stays in `changePendingConfirmation` or `valuePendingSpendability`, so the
+    /// returned total can exceed `lockedValue`. `total()` is the same throughout — locked funds never
+    /// vanish from sums.
     /// - Parameter sourcePool: the pool whose notes to lock.
     /// - Throws: `rustMigrationLockResidual` if the rust layer returns an error (including a
     ///   concurrent-lock race, which the caller may retry).

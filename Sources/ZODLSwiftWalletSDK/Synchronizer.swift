@@ -1822,9 +1822,11 @@ public protocol Synchronizer: AnyObject {
     /// the total value locked — the "Lock balance" choice: the sub-threshold leftover a migration
     /// would not cross stays in its pool, out of spending, until
     /// ``unlockMigrationResidual(accountUUID:sourcePool:)`` releases it (the lock never expires on
-    /// its own). Locked value leaves `PoolBalance.spendableValue` but stays in
-    /// `PoolBalance.lockedValue`, and therefore in the account's total balance — locked funds never
-    /// vanish from app-visible sums.
+    /// its own). A locked note counts in `PoolBalance.lockedValue`, not `spendableValue`, only once it is
+    /// confirmed; while still confirming it stays in `changePendingConfirmation` or
+    /// `valuePendingSpendability`, so right after the call the returned total can exceed `lockedValue`.
+    /// The account's total balance is the same throughout — locked funds never vanish from app-visible
+    /// sums.
     /// Offer it only when no migration of that pool is left to do: it locks EVERY such note, so for
     /// Orchard with runs still to go (``proposeMigrationTransfers(accountUUID:)`` does not yet
     /// return the empty schedule) it would lock what those runs migrate.

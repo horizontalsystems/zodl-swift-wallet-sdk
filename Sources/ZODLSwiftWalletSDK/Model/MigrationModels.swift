@@ -915,11 +915,12 @@ public struct MigrationRunEstimate: Equatable, Sendable {
     }
 }
 
-/// The shielded pool an immediate migration sweep spends from.
+/// The shielded pool a migration call acts on: the pool an immediate migration sweep spends from, or
+/// the pool whose leftover notes are locked or unlocked.
 public enum MigrationSourcePool: Equatable, Sendable {
-    /// Spends the account's spendable Orchard notes only.
+    /// Orchard notes only: a sweep spends the account's spendable ones, lock and unlock act on its leftover.
     case orchard
-    /// Spends the account's spendable Sapling notes only.
+    /// Sapling notes only: a sweep spends the account's spendable ones, lock and unlock act on its leftover.
     case sapling
 }
 
