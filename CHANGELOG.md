@@ -26,6 +26,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A lightwalletd connect over Tor (a server that is not an OHTTP gateway) gives up after at most two attempts of
   20 seconds, each on a fresh circuit; a stuck circuit could hold it for 90 seconds.
+- The Orchard migration's broadcasts over Tor ride the synchronizer's Tor client, on isolated circuits, instead of a
+  second Tor client in a `migration_tor` subdirectory of the Tor directory, which bootstrapped on its own (and is
+  now deleted). Two synchronizers of one Tor directory in the process share one Tor client too.
 
 # 9.1.0 - 2026-12-21
 

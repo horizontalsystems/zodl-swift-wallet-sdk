@@ -79,8 +79,7 @@ actor OrchardMigration {
         let network: ZcashNetwork
         /// The account this migration is bound to.
         let accountUUID: AccountUUID
-        /// The main Tor directory; the dedicated migration Tor client is provisioned in its
-        /// `migration_tor` subdirectory.
+        /// The main Tor directory, whose process-wide Tor client the broadcasts ride.
         let torDirURL: URL
         /// Directory for the SDK's general storage; the per-account sync-gate file lives here.
         let generalStorageURL: URL
@@ -195,8 +194,7 @@ actor OrchardMigration {
     /// Creates an `OrchardMigration` from `config`, building its own Rust backend, a dedicated
     /// ``MigrationBroadcaster``, and sync gate. Standalone construction: use
     /// ``init(config:sharedBroadcaster:)`` instead when several accounts must share one broadcaster
-    /// (as ``OrchardMigrationHost`` does) so they do not each race an independent Tor bootstrap
-    /// against the shared `migration_tor` directory.
+    /// (as ``OrchardMigrationHost`` does) so they do not each race a Tor bootstrap of their own.
     init(config: Config) {
         let logger = config.loggingPolicy.makeLogger(category: "migrationLogs")
         self.init(

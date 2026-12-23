@@ -10,8 +10,7 @@ import Foundation
 ///
 /// `SDKSynchronizer` (and, later, `SlipstreamSynchronizer`) each hold exactly one host. It owns the
 /// lazily-created, per-account ``OrchardMigration`` actors, a single ``MigrationBroadcaster`` shared
-/// across every account (so two accounts never race two independent Tor bootstraps against the shared
-/// `migration_tor` directory), and the wallet-scope sync-blocked predicate/stream the synchronizer's
+/// across every account (so two accounts never race two Tor bootstraps), and the wallet-scope sync-blocked predicate/stream the synchronizer's
 /// sync loop consults.
 ///
 /// The per-account actors resolve everything from the wallet's paths and hold their own Rust backend

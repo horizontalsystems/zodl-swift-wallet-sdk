@@ -183,6 +183,11 @@ public class Initializer {
     ///                       a subdirectory of the `Documents` directory. If this information is stored in `Documents` then the system itself won't
     ///                       remove these data.
     ///  - dataDbURL: Location of the data db
+    ///  - torDirURL: Location of the directory of the Tor client's state (its directory cache and guards). Keep it where the
+    ///               system does not purge it, such as a subdirectory of `Documents` or Application Support, never in `Caches`
+    ///               or the temporary directory: a purged directory costs a full Tor bootstrap at the next start, and new
+    ///               guards. The Slipstream engine keeps its own Tor state in its `slipstream` subdirectory. One Tor client
+    ///               serves each directory in the process.
     ///  - endpoint: the endpoint representing the lightwalletd instance you want to point to
     ///  - spendParamsURL: location of the spend parameters
     ///  - outputParamsURL: location of the output parameters
