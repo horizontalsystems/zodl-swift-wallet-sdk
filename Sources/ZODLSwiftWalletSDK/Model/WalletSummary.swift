@@ -11,10 +11,11 @@ public struct PoolBalance: Equatable {
     public let spendableValue: Zatoshi
     public let changePendingConfirmation: Zatoshi
     public let valuePendingSpendability: Zatoshi
-    /// The value currently locked by an explicit output lock (e.g. the Orchard migration residual
-    /// locked via the "Lock balance" choice) and therefore excluded from `spendableValue`. Locked
-    /// value still belongs to the account — it is part of `total()` — it just cannot be selected
-    /// for spending until it is unlocked.
+    /// The value currently locked by an explicit output lock (e.g. the Orchard or Sapling migration
+    /// leftover locked via the "Lock balance" choice) and therefore excluded from `spendableValue`. A
+    /// locked note counts here once it is confirmed; while still confirming it stays in
+    /// `changePendingConfirmation` or `valuePendingSpendability`. Locked value still belongs to the
+    /// account — it is part of `total()` — it just cannot be selected for spending until it is unlocked.
     public let lockedValue: Zatoshi
 
     static let zero = PoolBalance(

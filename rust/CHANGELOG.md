@@ -10,9 +10,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `FfiSendMaxLane`, an enum with the constants `UserSendMax`, `OrchardMigrationSweep` and
   `SaplingMigrationSweep`, which selects the proposal `zcashlc_propose_send_max_transfer` builds.
+- `FfiMigrationSourcePool`, an enum with the constants `FfiMigrationSourcePool_Orchard` and
+  `FfiMigrationSourcePool_Sapling`, which selects the pool whose migration leftover is locked or
+  unlocked.
 
 ### Changed
 
+- `zcashlc_migration_lock_residual` and `zcashlc_migration_unlock_residual` take a trailing
+  `FfiMigrationSourcePool pool`: pass `FfiMigrationSourcePool_Orchard` for the previous selection.
+  `zcashlc_migration_unlock_residual` now releases only the locks that
+  `zcashlc_migration_lock_residual` placed for the account in that pool, where it released every lock
+  of the account before.
 - `zcashlc_propose_send_max_transfer` takes `FfiSendMaxLane lane` in place of `bool orchard_only`: pass
   `UserSendMax` where you passed `false` and `OrchardMigrationSweep` where you passed `true`. The new
   `SaplingMigrationSweep` sweeps the account's spendable Sapling notes only into Ironwood, with no size

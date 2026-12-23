@@ -124,6 +124,7 @@ mod migration_finalize;
 mod migration_gate;
 mod migration_keystone;
 mod migration_plan_cache;
+mod migration_residual;
 mod migration_turnstile;
 mod ohttp;
 mod ohttp_config;

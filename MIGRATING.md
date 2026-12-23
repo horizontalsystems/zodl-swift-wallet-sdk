@@ -1,5 +1,47 @@
 # Migrating from previous versions to _Unreleased_
 
+## `lockMigrationResidual` and `unlockMigrationResidual` take a source pool
+
+`lockMigrationResidual(accountUUID:sourcePool:)` and `unlockMigrationResidual(accountUUID:sourcePool:)`
+are now the `Synchronizer` requirements. `lockMigrationResidual(accountUUID:)` and
+`unlockMigrationResidual(accountUUID:)` stay as protocol extension methods that forward `.orchard`, so
+callers compile unchanged.
+
+The unlock is narrower than before: it releases only the locks `lockMigrationResidual` placed on notes
+of the chosen pool, where it released every output lock of the account.
+
+A conformer or test double that implements only the one-argument forms still compiles, but those
+methods no longer satisfy a requirement. A call through `Synchronizer` (an `any Synchronizer`
+value, or a generic constrained to `Synchronizer`) reaches the default two-argument method instead,
+and that default throws. The error is not a `ZcashError`; its `localizedDescription` is, for the lock,
+"Synchronizer.lockMigrationResidual(accountUUID:sourcePool:) has no default implementation.
+Override this member in your Synchronizer conformer to provide migration support.", and the same with
+`unlockMigrationResidual` for the unlock. Implement the two-argument forms instead.
+
+Before:
+
+```swift
+func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
+    // ...
+}
+
+func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
+    // ...
+}
+```
+
+After:
+
+```swift
+func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
+    // ...
+}
+
+func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
+    // ...
+}
+```
+
 ## `proposeImmediateMigration` takes a source pool
 
 `proposeImmediateMigration(accountUUID:sourcePool:)` is now the `Synchronizer` requirement.

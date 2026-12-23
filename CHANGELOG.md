@@ -6,6 +6,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- `Synchronizer.lockMigrationResidual(accountUUID:sourcePool:)` and
+  `Synchronizer.unlockMigrationResidual(accountUUID:sourcePool:)`, so the migration leftover can be locked and
+  unlocked in Orchard or in Sapling.
+
+## Changed
+
+- `unlockMigrationResidual(accountUUID:)` releases only the locks `lockMigrationResidual` placed on Orchard
+  notes; it released every output lock of the account before.
+- The `Synchronizer` requirements are now the two-argument forms. Callers of
+  `lockMigrationResidual(accountUUID:)` and `unlockMigrationResidual(accountUUID:)` compile unchanged and act on
+  Orchard, because these are now protocol extension methods that forward `.orchard`. A conformer or test double
+  that implements only a one-argument form still compiles, but that method no longer satisfies a requirement; see
+  MIGRATING.md.
+
 # 9.1.0 - 2026-12-21
 
 ## Added

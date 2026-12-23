@@ -762,21 +762,22 @@ actor OrchardMigration {
         return try await welding.migrationResidualAfterMigration(for: accountUUID)
     }
 
-    /// Locks every currently-spendable, not-already-locked legacy-Orchard note until explicit
-    /// unlock and returns the total value locked — the "Lock balance" choice at migration
-    /// `Complete`. A straight delegation to the welding lock call, bound to this actor's own
-    /// account; not broadcast-performing, so it is not gated by ``serializedBroadcastFlow(_:)``.
-    func lockMigrationResidual() async throws -> Zatoshi {
+    /// Locks every unspent, not-yet-locked note of `sourcePool` that is worth more than the marginal
+    /// fee, notes still confirming included, until explicit unlock, and returns the total value
+    /// locked — the "Lock balance" choice. A straight delegation to the welding lock call, bound to
+    /// this actor's own account; not broadcast-performing, so it is not gated by
+    /// ``serializedBroadcastFlow(_:)``.
+    func lockMigrationResidual(sourcePool: MigrationSourcePool) async throws -> Zatoshi {
         try requireRegisteredNetwork()
-        return try await welding.lockMigrationResidual(accountUUID: accountUUID)
+        return try await welding.lockMigrationResidual(accountUUID: accountUUID, sourcePool: sourcePool)
     }
 
-    /// Unlocks the account's locked outputs — the release half of ``lockMigrationResidual()`` —
-    /// and returns the number of outputs unlocked. A straight delegation to the welding unlock
-    /// call, bound to this actor's own account.
-    func unlockMigrationResidual() async throws -> Int {
+    /// Releases only the locks ``lockMigrationResidual(sourcePool:)`` placed in `sourcePool` and
+    /// returns the number of outputs unlocked. A straight delegation to the welding unlock call,
+    /// bound to this actor's own account.
+    func unlockMigrationResidual(sourcePool: MigrationSourcePool) async throws -> Int {
         try requireRegisteredNetwork()
-        return try await welding.unlockMigrationResidual(accountUUID: accountUUID)
+        return try await welding.unlockMigrationResidual(accountUUID: accountUUID, sourcePool: sourcePool)
     }
 
     /// The multi-run ("rounds") estimate for migrating the whole spendable Orchard balance. A

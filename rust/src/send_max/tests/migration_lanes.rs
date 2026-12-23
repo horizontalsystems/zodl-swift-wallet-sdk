@@ -94,7 +94,10 @@ fn ironwood_wallet_with_note_count(count: usize) -> TestWallet {
 
 /// An Ironwood-era wallet holding one spendable note of each value in `sapling` in the Sapling
 /// pool and of each value in `orchard` in the Orchard pool.
-fn ironwood_wallet_with_sapling_and_orchard_notes(sapling: &[u64], orchard: &[u64]) -> TestWallet {
+pub(crate) fn ironwood_wallet_with_sapling_and_orchard_notes(
+    sapling: &[u64],
+    orchard: &[u64],
+) -> TestWallet {
     let mut st = unscanned_ironwood_wallet();
     let sapling_key = st.test_account_sapling().unwrap().clone();
     let fvk = orchard_fvk(&st);

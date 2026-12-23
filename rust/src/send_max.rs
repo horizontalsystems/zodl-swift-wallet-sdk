@@ -37,7 +37,7 @@ use crate::error_report::{ClassifiedError, ErrorKind};
 use crate::size_bound::{self, TransactionSizeBound};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// A send-max proposal over a wallet whose received notes are identified by `NoteRef`.
 pub(crate) type SendMaxProposal<NoteRef> = Proposal<StandardFeeRule, NoteRef>;
