@@ -409,31 +409,63 @@ public actor TorClient {
         return newValue
     }
 
-    public func connectToLightwalletd(endpoint: String) async throws -> TorLwdConn {
-        try await prepareRuntime()
-        guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
-
+    /// Connects to the lightwalletd server at `endpoint` on an isolated circuit of its own.
+    ///
+    /// The connect runs off this actor, on an isolated runtime this actor hands over (as ``httpGet(for:retryLimit:timeoutMilliseconds:)``
+    /// does): a connect can take tens of seconds over Tor, and it used to hold this client, and every caller isolating
+    /// from it, for all that time. The native connect is bounded (two attempts of at most 20 s), and a submission's
+    /// budget bounds it further.
+    public nonisolated func connectToLightwalletd(endpoint: String) async throws -> TorLwdConn {
         guard !endpoint.containsCStringNullBytesBeforeStringEnding() else {
             throw ZcashError.rustTorConnectToLightwalletd("endpoint string contains null bytes")
         }
-
-        let lwdConnPtr: OpaquePointer?
-        if let budget = SubmissionBudget.current {
-            lwdConnPtr = httpGetNative.connectLightwalletdWithTimeout(
-                runtime, [CChar](endpoint.utf8CString), try budget.remainingMilliseconds()
-            )
-        } else {
-            lwdConnPtr = httpGetNative.connectLightwalletd(runtime, [CChar](endpoint.utf8CString))
+        let native = httpGetNative
+        let (isolated, timeout) = try await isolatedRuntimeForConnect()
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.connectQueue.async {
+                let endpointCString = [CChar](endpoint.utf8CString)
+                let connection: OpaquePointer?
+                if let timeout {
+                    connection = native.connectLightwalletdWithTimeout(isolated.pointer, endpointCString, timeout)
+                } else {
+                    connection = native.connectLightwalletd(isolated.pointer, endpointCString)
+                }
+                // The error is this thread's; read it before anything else runs here.
+                let failure = connection == nil
+                    ? lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` failed with unknown error")
+                    : nil
+                // The connection holds its own handle of the Tor client, so the runtime it was opened on is no longer needed.
+                native.freeRuntime(isolated.pointer)
+                if let connection {
+                    continuation.resume(returning: TorLwdConn(connPtr: connection, free: native.freeLightwalletd))
+                } else {
+                    continuation.resume(throwing: ZcashError.rustTorConnectToLightwalletd(failure ?? ""))
+                }
+            }
         }
-
-        guard let lwdConnPtr else {
-            throw ZcashError.rustTorConnectToLightwalletd(
-                lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` failed with unknown error")
-            )
-        }
-
-        return TorLwdConn(connPtr: lwdConnPtr, free: httpGetNative.freeLightwalletd)
     }
+
+    /// The queue of the blocking native connects, concurrent: one stuck connect holds up no other.
+    private static let connectQueue = DispatchQueue(label: "cash.z.tor.connect", qos: .userInitiated, attributes: .concurrent)
+
+    /// An isolated runtime of this client, owned by the caller, who frees it with `freeRuntime`, and what is
+    /// left of a submission's budget once the runtime is ready (nil outside a submission).
+    private func isolatedRuntimeForConnect() async throws -> (TorOwnedRuntime, UInt64?) {
+        try await prepareRuntime()
+        guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
+        let timeout = try SubmissionBudget.current?.remainingMilliseconds()
+        guard let isolated = httpGetNative.isolateRuntime(runtime) else {
+            throw ZcashError.rustTorConnectToLightwalletd(
+                lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` could not isolate the runtime")
+            )
+        }
+        return (TorOwnedRuntime(pointer: isolated), timeout)
+    }
+}
+
+/// A native runtime handed from a ``TorClient`` to the one operation that frees it.
+private struct TorOwnedRuntime: @unchecked Sendable {
+    let pointer: OpaquePointer
 }
 
 private struct TorRuntimeAttempt {

@@ -1,4 +1,5 @@
 import Combine
+import os
 import XCTest
 
 @testable import TestUtils
@@ -575,9 +576,12 @@ final class GiftCardCleanupTests: ZcashTestCase {
             XCTFail("Gift cleanup must not create a runtime")
             return nil
         }
-        native.isolateRuntime = { _ in
-            XCTFail("Gift cleanup must not isolate a runtime")
-            return nil
+        // A connect runs on an isolated runtime of its own, freed as soon as it has connected; cleanup
+        // isolates nothing (counted below).
+        let isolations = OSAllocatedUnfairLock(initialState: 0)
+        native.isolateRuntime = { pointer in
+            isolations.withLock { $0 += 1 }
+            return runtimes.clone(pointer)
         }
         native.get = { _, _, _, _, _, _ in
             XCTFail("Gift cleanup must not send traffic")
@@ -585,6 +589,7 @@ final class GiftCardCleanupTests: ZcashTestCase {
         }
         native.connectLightwalletd = { pointer, _ in
             XCTAssertTrue(runtimes.isAlive(pointer))
+            XCTAssertNotEqual(pointer, runtimes.parent, "a connect rides an isolated runtime")
             if events.appendOnce("connect:default") { return OpaquePointer(bitPattern: 2) }
             events.append("connect:group")
             return OpaquePointer(bitPattern: 3)
@@ -601,6 +606,11 @@ final class GiftCardCleanupTests: ZcashTestCase {
             }
         }
         native.freeRuntime = { pointer in
+            guard pointer == runtimes.parent else {
+                // A connect's own runtime.
+                runtimes.free(pointer)
+                return
+            }
             XCTAssertEqual(events.events.filter { $0 == "free:default" }.count, 1)
             XCTAssertEqual(events.events.filter { $0 == "free:group" }.count, 1)
             XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
@@ -624,6 +634,7 @@ final class GiftCardCleanupTests: ZcashTestCase {
         _ = try await service.serviceConnections.connectToLightwalletd(.defaultTor)
         _ = try await service.serviceConnections.connectToLightwalletd(.torInGroup("card-test"))
         XCTAssertEqual(events.events, ["connect:default", "connect:group"])
+        XCTAssertEqual(isolations.withLock { $0 }, 2, "one isolated runtime per connect")
         await fixture.engine.onCall("close") { events.append("engine:close") }
 
         fixture.engine.stopReport = .passStillRunning
@@ -661,6 +672,7 @@ final class GiftCardCleanupTests: ZcashTestCase {
             "connect:default", "connect:group", "engine:close", "free:default", "free:group", "free:runtime"
         ]))
         XCTAssertEqual(events.events.count, 6)
+        XCTAssertEqual(isolations.withLock { $0 }, 2, "Gift cleanup must not isolate a runtime")
         XCTAssertFalse(runtimes.isAlive(runtimes.parent))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
 

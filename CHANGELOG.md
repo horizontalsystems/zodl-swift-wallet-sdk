@@ -29,6 +29,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Orchard migration's broadcasts over Tor ride the synchronizer's Tor client, on isolated circuits, instead of a
   second Tor client in a `migration_tor` subdirectory of the Tor directory, which bootstrapped on its own (and is
   now deleted). Two synchronizers of one Tor directory in the process share one Tor client too.
+- A lightwalletd connect over Tor no longer holds the `TorClient` it connects from while it connects, so the other
+  Tor calls of the synchronizer do not wait for it.
 
 # 9.1.0 - 2026-12-21
 
