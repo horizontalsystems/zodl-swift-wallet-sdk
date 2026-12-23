@@ -27,7 +27,7 @@ final class TorGroupExpiryTests: XCTestCase {
             return OpaquePointer(bitPattern: 100 + number)
         }
         native.freeLightwalletd = { pointer in
-            if let pointer { freed.withLock { $0.append(Int(bitPattern: UnsafeRawPointer(pointer))) } }
+            if let pointer { freed.withLock { $0.append(Int(bitPattern: pointer)) } }
         }
         let tor = TorClient(runtimePtr: runtimes.parent, torDir: FileManager.default.temporaryDirectory, httpGetNative: native)
         let connections = ServiceConnections(

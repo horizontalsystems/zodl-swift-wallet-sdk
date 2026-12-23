@@ -17,12 +17,12 @@ final class TorConnectIsolationTests: XCTestCase {
         let runtimes = TorTestRuntimes()
         let entered = expectation(description: "the native connect started")
         let release = DispatchSemaphore(value: 0)
-        let connectedOn = OSAllocatedUnfairLock<OpaquePointer?>(initialState: nil)
+        let connectedOn = OSAllocatedUnfairLock<Int?>(initialState: nil)
         var native = TorHTTPGetNative()
         native.isolateRuntime = { runtimes.clone($0) }
         native.freeRuntime = { runtimes.free($0) }
         native.connectLightwalletd = { pointer, _ in
-            connectedOn.withLock { $0 = pointer }
+            connectedOn.withLock { $0 = Int(bitPattern: pointer) }
             entered.fulfill()
             release.wait()
             return OpaquePointer(bitPattern: 7)
@@ -30,9 +30,12 @@ final class TorConnectIsolationTests: XCTestCase {
         native.freeLightwalletd = { _ in }
         let tor = TorClient(runtimePtr: runtimes.parent, torDir: FileManager.default.temporaryDirectory, httpGetNative: native)
 
-        let connect = Task { try await tor.connectToLightwalletd(endpoint: "https://lwd.example.com:443") }
+        let connect = Task {
+            // The connection is dropped at once: only the native ownership is under test.
+            _ = try await tor.connectToLightwalletd(endpoint: "https://lwd.example.com:443")
+        }
         await fulfillment(of: [entered], timeout: 5)
-        let connectRuntime = try XCTUnwrap(connectedOn.withLock { $0 })
+        let connectRuntime = OpaquePointer(bitPattern: try XCTUnwrap(connectedOn.withLock { $0 }))
         XCTAssertNotEqual(connectRuntime, runtimes.parent, "the connect rides an isolated runtime, not the client's own")
 
         // The client answers while the connect is stuck.
@@ -40,20 +43,19 @@ final class TorConnectIsolationTests: XCTestCase {
         withExtendedLifetime(isolated) {}
 
         release.signal()
-        let connection = try await connect.value
-        withExtendedLifetime(connection) {}
+        try await connect.value
         XCTAssertFalse(runtimes.isAlive(connectRuntime), "the connect frees its runtime")
         XCTAssertTrue(runtimes.isAlive(runtimes.parent))
     }
 
     func testAFailedConnectFreesItsRuntime() async throws {
         let runtimes = TorTestRuntimes()
-        let connectedOn = OSAllocatedUnfairLock<OpaquePointer?>(initialState: nil)
+        let connectedOn = OSAllocatedUnfairLock<Int?>(initialState: nil)
         var native = TorHTTPGetNative()
         native.isolateRuntime = { runtimes.clone($0) }
         native.freeRuntime = { runtimes.free($0) }
         native.connectLightwalletd = { pointer, _ in
-            connectedOn.withLock { $0 = pointer }
+            connectedOn.withLock { $0 = Int(bitPattern: pointer) }
             return nil
         }
         let tor = TorClient(runtimePtr: runtimes.parent, torDir: FileManager.default.temporaryDirectory, httpGetNative: native)
@@ -63,7 +65,7 @@ final class TorConnectIsolationTests: XCTestCase {
         } catch {
             XCTAssertEqual((error as? ZcashError)?.code, .rustTorConnectToLightwalletd)
         }
-        let connectRuntime = try XCTUnwrap(connectedOn.withLock { $0 })
+        let connectRuntime = OpaquePointer(bitPattern: try XCTUnwrap(connectedOn.withLock { $0 }))
         XCTAssertFalse(runtimes.isAlive(connectRuntime))
     }
 }
