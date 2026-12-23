@@ -952,7 +952,12 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                     exchangeRateTor = try await torClient.isolatedClient()
                 }
                 // broadcast new value in case of success
-                exchangeRateUSDSubject.send(try await exchangeRateTor?.getExchangeRateUSD())
+                let rateTor = exchangeRateTor
+                exchangeRateUSDSubject.send(
+                    try await ExchangeRateFetch.run { timeout in
+                        try await rateTor?.getExchangeRateUSD(timeoutMilliseconds: timeout)
+                    }
+                )
             } catch {
                 // broadcast cached value but update the state
                 var errorState = await exchangeRateTor?.cachedFiatCurrencyResult

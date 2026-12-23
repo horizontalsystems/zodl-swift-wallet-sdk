@@ -384,11 +384,13 @@ public actor TorClient {
         )
     }
 
-    public func getExchangeRateUSD() async throws -> FiatCurrencyResult {
+    /// Fetches the ZEC/USD rate over Tor in one attempt, which ends within `timeoutMilliseconds`: the
+    /// native call cannot be interrupted any other way. ``ExchangeRateFetch`` retries it.
+    public func getExchangeRateUSD(timeoutMilliseconds: UInt64 = 30_000) async throws -> FiatCurrencyResult {
         try await prepareRuntime()
         guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
 
-        let rate = zcashlc_get_exchange_rate_usd(runtime)
+        let rate = zcashlc_get_exchange_rate_usd_with_timeout(runtime, max(1, timeoutMilliseconds))
 
         if rate.is_sign_negative {
             throw ZcashError.rustTorClientGet(lastErrorMessage(fallback: "`TorClient.get` failed with unknown error"))

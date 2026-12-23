@@ -6882,6 +6882,52 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd(
     )
 }
 
+/// Fetches the current ZEC-USD exchange rate over Tor, as [`zcashlc_get_exchange_rate_usd`] does,
+/// within `timeout_ms` milliseconds for the whole call: the caller cannot interrupt a blocked
+/// native call any other way. A zero timeout fails without fetching.
+///
+/// Returns a negative value on error.
+///
+/// # Safety
+///
+/// As for [`zcashlc_get_exchange_rate_usd`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    timeout_ms: u64,
+) -> ffi::Decimal {
+    let tor_runtime = AssertUnwindSafe(tor_runtime);
+
+    let res = catch_panic(|| {
+        let tor_runtime =
+            unsafe { tor_runtime.as_mut() }.ok_or_else(|| anyhow!("A Tor runtime is required"))?;
+
+        let exchanges = cryptex::Exchanges::builder(cryptex::exchanges::Gemini::unauthenticated())
+            .with(cryptex::exchanges::Binance::unauthenticated())
+            .with(cryptex::exchanges::Coinbase::unauthenticated())
+            .with(cryptex::exchanges::Kraken::unauthenticated())
+            .with(cryptex::exchanges::KuCoin::unauthenticated())
+            .with(cryptex::exchanges::Mexc::unauthenticated())
+            .build();
+
+        let rate = tor_runtime
+            .runtime()
+            .block_on(tor::http::with_http_timeout(timeout_ms, async {
+                Ok(tor_runtime
+                    .client()
+                    .get_latest_zec_to_usd_rate(&mut system_rng(), &exchanges)
+                    .await?)
+            }))?;
+
+        ffi::Decimal::from_rust(rate)
+            .ok_or_else(|| anyhow!("Exchange rate has too many significant figures: {}", rate))
+    });
+    unwrap_exc_or(
+        res,
+        ffi::Decimal::from_rust(rust_decimal::Decimal::NEGATIVE_ONE).expect("fits"),
+    )
+}
+
 /// Fetches the current ZEC-USD exchange rate over Tor from the specified exchanges.
 ///
 /// The result is a [`Decimal`] struct containing the fields necessary to construct an

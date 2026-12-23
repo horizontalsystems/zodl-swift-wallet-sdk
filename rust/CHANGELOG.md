@@ -8,6 +8,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_get_exchange_rate_usd_with_timeout(tor_runtime, timeout_ms)`: `zcashlc_get_exchange_rate_usd`
+  within `timeout_ms` for the whole call. It returns a negative value on error, as the other does.
 - `FfiSendMaxLane`, an enum with the constants `UserSendMax`, `OrchardMigrationSweep` and
   `SaplingMigrationSweep`, which selects the proposal `zcashlc_propose_send_max_transfer` builds.
 - `FfiMigrationSourcePool`, an enum with the constants `FfiMigrationSourcePool_Orchard` and

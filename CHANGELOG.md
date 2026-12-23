@@ -11,6 +11,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Synchronizer.lockMigrationResidual(accountUUID:sourcePool:)` and
   `Synchronizer.unlockMigrationResidual(accountUUID:sourcePool:)`, so the migration leftover can be locked and
   unlocked in Orchard or in Sapling.
+- `TorClient.getExchangeRateUSD(timeoutMilliseconds:)`: one attempt at the ZEC/USD rate that ends within
+  `timeoutMilliseconds` (30 seconds by default). Calls of `getExchangeRateUSD()` compile unchanged and now end
+  within 30 seconds; they had no deadline of their own.
 
 ## Changed
 
@@ -33,6 +36,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tor calls of the synchronizer do not wait for it.
 - The Tor connections of a transaction's group, opened to fetch it, are closed after 10 minutes; one stayed open
   for each transaction fetched for the life of the synchronizer.
+- The ZEC/USD rate over Tor (`refreshExchangeRateUSD()`, `exchangeRateUSDStream`) is fetched again after a failed
+  attempt, up to 3 attempts within 60 seconds. It made one attempt with no deadline before.
 
 # 9.1.0 - 2026-12-21
 

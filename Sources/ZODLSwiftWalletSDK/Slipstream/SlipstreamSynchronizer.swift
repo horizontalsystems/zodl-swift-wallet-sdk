@@ -2579,7 +2579,11 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             do {
                 try await sdkFlags.routeAdmission.withLease {
                     let isolatedClient = try await torClient.isolatedClient()
-                    exchangeRateSubject.send(try await isolatedClient.getExchangeRateUSD())
+                    exchangeRateSubject.send(
+                        try await ExchangeRateFetch.run { timeout in
+                            try await isolatedClient.getExchangeRateUSD(timeoutMilliseconds: timeout)
+                        }
+                    )
                 }
             } catch {
                 // swallow exchange rate fetch errors (best-effort)
