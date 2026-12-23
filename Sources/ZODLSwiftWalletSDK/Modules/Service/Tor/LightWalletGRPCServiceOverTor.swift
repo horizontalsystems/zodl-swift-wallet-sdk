@@ -8,14 +8,37 @@
 import Foundation
 
 actor ServiceConnections {
+    /// How long a group's connection is reused, from when it was opened. A group named after a transaction
+    /// (``ServiceMode/txIdGroup(prefix:txId:)``) is used once or twice and then never again, so its
+    /// connection, and the Tor circuit under it, used to stay open for the life of the synchronizer, one per
+    /// transaction fetched. An expired group is closed and opened again on its next use. Arti keeps no
+    /// circuit taking new streams for longer than this either.
+    static let groupLifetimeNanoseconds: UInt64 = 10 * 60 * 1_000_000_000
+
     var tor: TorClient
     var endpointString: String?
     var groups: [String: TorLwdConn] = [:]
     var defaultTorLwdConn: TorLwdConn?
+    private var groupOpened: [String: UInt64] = [:]
+    private let now: @Sendable () -> UInt64
 
-    init(endpoint: LightWalletEndpoint, tor: TorClient) {
+    init(
+        endpoint: LightWalletEndpoint,
+        tor: TorClient,
+        now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+    ) {
         self.tor = tor
+        self.now = now
         endpointString = String(format: "%@://%@:%d", endpoint.secure ? "https" : "http", endpoint.host, endpoint.port)
+    }
+
+    /// Closes the groups opened more than ``groupLifetimeNanoseconds`` ago.
+    private func closeExpiredGroups() {
+        let instant = now()
+        for (name, opened) in groupOpened where instant &- opened >= Self.groupLifetimeNanoseconds {
+            groups.removeValue(forKey: name)
+            groupOpened.removeValue(forKey: name)
+        }
     }
 
     func connectToLightwalletd(_ mode: ServiceMode) async throws -> TorLwdConn {
@@ -44,10 +67,12 @@ actor ServiceConnections {
             return connection
         } else if case let .torInGroup(groupName) = mode {
             // torInGroup
+            closeExpiredGroups()
             guard let torInGroup = groups[groupName] else {
                 let torInGroupNamed = try await tor.connectToLightwalletd(endpoint: endpointString)
 
                 groups[groupName] = torInGroupNamed
+                groupOpened[groupName] = now()
 
                 return torInGroupNamed
             }
@@ -63,11 +88,13 @@ actor ServiceConnections {
             defaultTorLwdConn = nil
         } else if case let .torInGroup(groupName) = mode {
             groups.removeValue(forKey: groupName)
+            groupOpened.removeValue(forKey: groupName)
         }
     }
 
     func closeConnections() {
         groups.removeAll()
+        groupOpened.removeAll()
         defaultTorLwdConn = nil
     }
 }

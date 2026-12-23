@@ -31,6 +31,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now deleted). Two synchronizers of one Tor directory in the process share one Tor client too.
 - A lightwalletd connect over Tor no longer holds the `TorClient` it connects from while it connects, so the other
   Tor calls of the synchronizer do not wait for it.
+- The Tor connections of a transaction's group, opened to fetch it, are closed after 10 minutes; one stayed open
+  for each transaction fetched for the life of the synchronizer.
 
 # 9.1.0 - 2026-12-21
 
