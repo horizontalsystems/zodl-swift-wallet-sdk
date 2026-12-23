@@ -18,7 +18,9 @@ pub(crate) unsafe fn post_body(
 #[path = "http_post_body_tests.rs"]
 mod post_body_tests;
 
-use std::future::Future;
+use std::{future::Future, num::NonZeroU64, time::Duration};
+
+use zcash_client_backend::tor::http::cryptex;
 
 #[cfg(test)]
 #[path = "http_network_tests.rs"]
@@ -48,6 +50,128 @@ pub(crate) async fn with_http_timeout<T>(
     tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), operation)
         .await
         .map_err(|_| anyhow::Error::new(HttpDeadline))?
+}
+
+/// Why [`zec_to_usd_within`], and so `zcashlc_get_exchange_rate_usd_with_timeout`, gave no rate.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum ExchangeRateError {
+    /// No Tor runtime was passed.
+    NoRuntime,
+    /// The deadline was zero.
+    ZeroTimeout,
+    /// The fetch did not end within its deadline.
+    TimedOut,
+    /// Too few exchanges answered.
+    Fetch(zcash_client_backend::tor::Error),
+    /// The rate does not fit the FFI decimal.
+    TooPrecise(rust_decimal::Decimal),
+}
+
+impl std::fmt::Display for ExchangeRateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRuntime => f.write_str("A Tor runtime is required"),
+            Self::ZeroTimeout => f.write_str("Tor HTTP timeout must be positive"),
+            Self::TimedOut => f.write_str("Tor HTTP request timed out"),
+            Self::Fetch(error) => write!(f, "{error}"),
+            Self::TooPrecise(rate) => {
+                write!(f, "Exchange rate has too many significant figures: {rate}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExchangeRateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Fetch(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An exchange whose query ends by `deadline`. [`Client::get_latest_zec_to_usd_rate`] waits for
+/// every exchange before it takes the median of those that answered, so without this one silent
+/// exchange would hold the whole fetch until the caller's deadline and the other answers would be
+/// lost with it. Cut at `deadline`, it counts as one failed source.
+///
+/// [`Client::get_latest_zec_to_usd_rate`]: zcash_client_backend::tor::Client::get_latest_zec_to_usd_rate
+pub(crate) struct BoundedExchange<E> {
+    inner: E,
+    deadline: tokio::time::Instant,
+}
+
+impl<E> BoundedExchange<E> {
+    pub(crate) fn new(inner: E, deadline: tokio::time::Instant) -> Self {
+        Self { inner, deadline }
+    }
+}
+
+impl<E: cryptex::Exchange + Sync> cryptex::Exchange for BoundedExchange<E> {
+    async fn query_zec_to_usd(
+        &self,
+        client: &zcash_client_backend::tor::Client,
+    ) -> Result<cryptex::ExchangeData, zcash_client_backend::tor::Error> {
+        query_by(self.deadline, self.inner.query_zec_to_usd(client)).await
+    }
+}
+
+/// `query`, or a request timeout at `deadline`.
+pub(crate) async fn query_by<T>(
+    deadline: tokio::time::Instant,
+    query: impl Future<Output = Result<T, zcash_client_backend::tor::Error>>,
+) -> Result<T, zcash_client_backend::tor::Error> {
+    tokio::time::timeout_at(deadline, query)
+        .await
+        .unwrap_or_else(|_| {
+            Err(zcash_client_backend::tor::Error::Http(
+                zcash_client_backend::tor::http::HttpError::Timeout(
+                    zcash_client_backend::tor::http::TimeoutPhase::Request,
+                ),
+            ))
+        })
+}
+
+/// The longest deadline [`zec_to_usd_within`] takes; a longer one is taken as this.
+const MAX_EXCHANGE_RATE_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When each exchange query of a fetch with `timeout` must end: a tenth of the deadline before the
+/// fetch's own, so the answers that came are still combined into a rate.
+pub(crate) fn exchange_deadline(
+    start: tokio::time::Instant,
+    timeout: Duration,
+) -> tokio::time::Instant {
+    start + (timeout - timeout / 10)
+}
+
+/// The ZEC/USD rate from the known exchanges, within `timeout` milliseconds for the whole fetch.
+/// Each exchange's query is cut at [`exchange_deadline`], so a silent exchange is one failed
+/// source and the others still give a rate.
+pub(crate) async fn zec_to_usd_within(
+    client: &zcash_client_backend::tor::Client,
+    timeout: NonZeroU64,
+) -> Result<rust_decimal::Decimal, ExchangeRateError> {
+    use cryptex::exchanges::{Binance, Coinbase, Gemini, Kraken, KuCoin, Mexc};
+
+    let timeout = Duration::from_millis(timeout.get()).min(MAX_EXCHANGE_RATE_TIMEOUT);
+    let start = tokio::time::Instant::now();
+    let by = exchange_deadline(start, timeout);
+    let exchanges =
+        cryptex::Exchanges::builder(BoundedExchange::new(Gemini::unauthenticated(), by))
+            .with(BoundedExchange::new(Binance::unauthenticated(), by))
+            .with(BoundedExchange::new(Coinbase::unauthenticated(), by))
+            .with(BoundedExchange::new(Kraken::unauthenticated(), by))
+            .with(BoundedExchange::new(KuCoin::unauthenticated(), by))
+            .with(BoundedExchange::new(Mexc::unauthenticated(), by))
+            .build();
+    tokio::time::timeout_at(
+        start + timeout,
+        client.get_latest_zec_to_usd_rate(&mut crate::system_rng(), &exchanges),
+    )
+    .await
+    .map_err(|_| ExchangeRateError::TimedOut)?
+    .map_err(ExchangeRateError::Fetch)
 }
 
 #[cfg(test)]
@@ -370,6 +494,45 @@ mod tests {
                 Some("Tor HTTP timeout must be positive")
             );
         }
+        zcashlc_clear_last_error();
+    }
+
+    /// A silent exchange is cut at its deadline as a request timeout, so it counts as one failed
+    /// source; one that answers in time keeps its answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_exchange_is_cut_at_its_deadline() {
+        let start = tokio::time::Instant::now();
+        let by = super::exchange_deadline(start, Duration::from_secs(30));
+        assert_eq!(by, start + Duration::from_secs(27));
+
+        let silent = super::query_by(by, future::pending::<Result<(), _>>()).await;
+        assert!(matches!(
+            silent,
+            Err(zcash_client_backend::tor::Error::Http(
+                zcash_client_backend::tor::http::HttpError::Timeout(
+                    zcash_client_backend::tor::http::TimeoutPhase::Request
+                )
+            ))
+        ));
+        assert_eq!(tokio::time::Instant::now(), by);
+
+        let answered = super::query_by(
+            tokio::time::Instant::now() + Duration::from_secs(1),
+            async { Ok::<_, zcash_client_backend::tor::Error>(7) },
+        )
+        .await;
+        assert_eq!(answered.ok(), Some(7));
+    }
+
+    #[test]
+    fn exchange_rate_with_a_zero_deadline_fails_without_fetching() {
+        zcashlc_clear_last_error();
+        // The deadline is checked first: a null runtime would give another error.
+        let _rate = unsafe { zcashlc_get_exchange_rate_usd_with_timeout(std::ptr::null_mut(), 0) };
+        assert_eq!(
+            last_error_message().as_deref(),
+            Some("Tor HTTP timeout must be positive")
+        );
         zcashlc_clear_last_error();
     }
 

@@ -28,21 +28,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `httpRequestOverTor(for:maxBytes:retryLimit:)`, end within `request.timeoutInterval`, the retries and the
   body included: 60 seconds for a `URLRequest` that does not set it. Before, each of up to `retryLimit + 1`
   attempts had the Tor client's own connect, request and body deadlines. A caller that needs longer, for a large
-  download, sets a longer `timeoutInterval`.
+  download, sets a longer `timeoutInterval`; see MIGRATING.md.
 
 ## Fixed
 
 - A lightwalletd connect over Tor (a server that is not an OHTTP gateway) gives up after at most two attempts of
   20 seconds, each on a fresh circuit; a stuck circuit could hold it for 90 seconds.
 - The Orchard migration's broadcasts over Tor ride the synchronizer's Tor client, on isolated circuits, instead of a
-  second Tor client in a `migration_tor` subdirectory of the Tor directory, which bootstrapped on its own (and is
-  now deleted). Two synchronizers of one Tor directory in the process share one Tor client too.
+  second Tor client in a `migration_tor` subdirectory of the Tor directory, which bootstrapped on its own. That
+  subdirectory is deleted at the next migration broadcast over Tor; a wallet that makes none keeps it, unused. Two synchronizers of one Tor directory in the process share one Tor client too.
 - A lightwalletd connect over Tor no longer holds the `TorClient` it connects from while it connects, so the other
   Tor calls of the synchronizer do not wait for it.
 - The Tor connections of a transaction's group, opened to fetch it, are closed after 10 minutes; one stayed open
   for each transaction fetched for the life of the synchronizer.
 - The ZEC/USD rate over Tor (`refreshExchangeRateUSD()`, `exchangeRateUSDStream`) is fetched again after a failed
-  attempt, up to 3 attempts within 60 seconds. It made one attempt with no deadline before.
+  attempt, up to 3 attempts within 60 seconds, each on a fresh isolated client and, in `SlipstreamSynchronizer`,
+  under a route lease of its own. No attempt starts once the rate is turned off. Within an attempt, an exchange that
+  does not answer is cut before the attempt's deadline and counts as one failed source, so the others still give a
+  rate. It made one attempt with no deadline before.
 
 # 9.1.0 - 2026-12-21
 

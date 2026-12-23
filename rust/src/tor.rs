@@ -70,38 +70,72 @@ pub(crate) fn client_timeouts() -> Timeouts {
     Timeouts::default().with_connect(TOR_CONNECT_TIMEOUT)
 }
 
-/// Runs `attempt` up to `attempts` times, each bounded by `per_attempt`, until one succeeds. The
-/// closure gets the attempt number (from 1) and must open a fresh circuit each time. Returns the
-/// last error. The total is bounded by `attempts * per_attempt`; a caller's own deadline (a
-/// submission's) still bounds the whole.
-pub(crate) async fn with_bounded_retry<T, F, Fut>(
-    attempts: u32,
-    per_attempt: Duration,
-    what: &str,
-    mut attempt: F,
-) -> anyhow::Result<T>
-where
-    F: FnMut(u32) -> Fut,
-    Fut: Future<Output = anyhow::Result<T>>,
-{
-    let attempts = attempts.max(1);
-    let mut last = anyhow!("{what}: no attempt made");
-    for n in 1..=attempts {
-        match tokio::time::timeout(per_attempt, attempt(n)).await {
-            Ok(Ok(value)) => return Ok(value),
-            Ok(Err(error)) => last = error,
-            Err(_) => {
-                last = anyhow!(
-                    "{what}: attempt timed out after {} s",
-                    per_attempt.as_secs()
-                )
+/// Why [`with_bounded_retry`] gave up: what its last attempt ended with.
+#[derive(Debug)]
+#[non_exhaustive]
+pub(crate) enum BoundedRetryError<E> {
+    /// The last attempt did not end within its deadline.
+    TimedOut {
+        /// What was attempted.
+        what: &'static str,
+        /// The deadline of one attempt.
+        after: Duration,
+    },
+    /// The last attempt failed.
+    Failed(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for BoundedRetryError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut { what, after } => {
+                write!(f, "{what}: attempt timed out after {} s", after.as_secs())
             }
-        }
-        if n < attempts {
-            tracing::info!(attempt = n, "{what}: retrying on a fresh circuit");
+            Self::Failed(error) => write!(f, "{error}"),
         }
     }
-    Err(last)
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for BoundedRetryError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::TimedOut { .. } => None,
+            Self::Failed(error) => Some(error),
+        }
+    }
+}
+
+/// Runs `attempt` up to `attempts` times (at least once), each bounded by `per_attempt`, until one
+/// succeeds. The closure gets the attempt number (from 1) and must open a fresh circuit each time.
+/// Returns how the last attempt ended. The total is bounded by `attempts * per_attempt`; a
+/// caller's own deadline (a submission's) still bounds the whole.
+pub(crate) async fn with_bounded_retry<T, E, F, Fut>(
+    attempts: u32,
+    per_attempt: Duration,
+    what: &'static str,
+    mut attempt: F,
+) -> Result<T, BoundedRetryError<E>>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    let attempts = attempts.max(1);
+    let mut n = 1;
+    loop {
+        let last = match tokio::time::timeout(per_attempt, attempt(n)).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => BoundedRetryError::Failed(error),
+            Err(_) => BoundedRetryError::TimedOut {
+                what,
+                after: per_attempt,
+            },
+        };
+        if n >= attempts {
+            return Err(last);
+        }
+        tracing::info!(attempt = n, "{what}: retrying on a fresh circuit");
+        n += 1;
+    }
 }
 
 pub struct TorRuntime {
@@ -219,10 +253,8 @@ impl TorRuntime {
         let allow_onion_services = false;
         // Each attempt on an isolated client of its own, so a retry escapes a stuck circuit. A
         // submission's deadline still bounds the whole (`run_lwd`).
-        let (client, conn) = run_lwd(
-            &runtime,
-            submission.as_ref(),
-            with_bounded_retry(
+        let (client, conn) = run_lwd(&runtime, submission.as_ref(), async {
+            Ok(with_bounded_retry(
                 CONNECT_ATTEMPTS,
                 CONNECT_ATTEMPT_TIMEOUT,
                 "lightwalletd connect over Tor",
@@ -233,11 +265,12 @@ impl TorRuntime {
                         let conn = client
                             .connect_to_lightwalletd(endpoint, allow_onion_services)
                             .await?;
-                        Ok((client, conn))
+                        Ok::<_, zcash_client_backend::tor::Error>((client, conn))
                     }
                 },
-            ),
-        )?;
+            )
+            .await?)
+        })?;
 
         Ok(LwdConn {
             runtime,

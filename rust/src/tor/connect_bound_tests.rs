@@ -3,12 +3,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::anyhow;
-
 use super::{
-    CONNECT_ATTEMPT_TIMEOUT, CONNECT_ATTEMPTS, SubmissionRuntime, TOR_CONNECT_TIMEOUT,
-    client_timeouts, run_lwd, with_bounded_retry,
+    BoundedRetryError, CONNECT_ATTEMPT_TIMEOUT, CONNECT_ATTEMPTS, SubmissionRuntime,
+    TOR_CONNECT_TIMEOUT, client_timeouts, run_lwd, with_bounded_retry,
 };
+
+type Result<T> = std::result::Result<T, BoundedRetryError<std::io::Error>>;
 
 #[tokio::test]
 async fn a_failed_attempt_is_retried_once() {
@@ -17,7 +17,7 @@ async fn a_failed_attempt_is_retried_once() {
         calls.fetch_add(1, Ordering::SeqCst);
         async move {
             if n == 1 {
-                Err(anyhow!("bad circuit"))
+                Err(std::io::Error::other("bad circuit"))
             } else {
                 Ok(n)
             }
@@ -33,7 +33,7 @@ async fn a_success_stops_at_once() {
     let calls = AtomicU32::new(0);
     let result = with_bounded_retry(3, Duration::from_secs(5), "t", |n| {
         calls.fetch_add(1, Ordering::SeqCst);
-        async move { Ok(n) }
+        async move { Ok::<_, std::io::Error>(n) }
     })
     .await;
     assert_eq!(result.unwrap(), 1);
@@ -44,14 +44,17 @@ async fn a_success_stops_at_once() {
 async fn a_stuck_attempt_is_cut_and_the_total_is_bounded() {
     let calls = AtomicU32::new(0);
     let started = Instant::now();
-    let result: anyhow::Result<()> =
+    let result: Result<()> =
         with_bounded_retry(CONNECT_ATTEMPTS, Duration::from_millis(200), "t", |_| {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::pending()
         })
         .await;
     let took = started.elapsed();
-    assert!(result.unwrap_err().to_string().contains("timed out"));
+    assert!(matches!(
+        result,
+        Err(BoundedRetryError::TimedOut { what: "t", .. })
+    ));
     assert_eq!(calls.load(Ordering::SeqCst), CONNECT_ATTEMPTS);
     assert!(took >= Duration::from_millis(400), "{took:?}");
     assert!(took < Duration::from_secs(3), "{took:?}");
@@ -59,11 +62,11 @@ async fn a_stuck_attempt_is_cut_and_the_total_is_bounded() {
 
 #[tokio::test]
 async fn the_last_error_is_returned_and_names_no_endpoint() {
-    let result: anyhow::Result<()> = with_bounded_retry(
+    let result: Result<()> = with_bounded_retry(
         CONNECT_ATTEMPTS,
         Duration::from_secs(5),
         "connect",
-        |n| async move { Err(anyhow!("failure {n}")) },
+        |n| async move { Err(std::io::Error::other(format!("failure {n}"))) },
     )
     .await;
     assert_eq!(result.unwrap_err().to_string(), "failure 2");
@@ -79,14 +82,15 @@ fn a_submission_deadline_bounds_the_retries() {
     let runtime = tor_rtcompat::PreferredRuntime::create().unwrap();
     let calls = AtomicU32::new(0);
     let started = Instant::now();
-    let result: anyhow::Result<()> = run_lwd(
-        &runtime,
-        Some(&submission),
-        with_bounded_retry(CONNECT_ATTEMPTS, Duration::from_secs(10), "t", |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            std::future::pending()
-        }),
-    );
+    let result: anyhow::Result<()> = run_lwd(&runtime, Some(&submission), async {
+        let retried: Result<()> =
+            with_bounded_retry(CONNECT_ATTEMPTS, Duration::from_secs(10), "t", |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::pending()
+            })
+            .await;
+        Ok(retried?)
+    });
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(started.elapsed() < Duration::from_secs(3));

@@ -13,7 +13,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `uint64_t timeout_ms` that bounds the whole call, retries and body included; the body is read under that
   deadline instead of the 60 s one. A zero timeout fails without sending.
 - `zcashlc_get_exchange_rate_usd_with_timeout(tor_runtime, timeout_ms)`: `zcashlc_get_exchange_rate_usd`
-  within `timeout_ms` for the whole call. It returns a negative value on error, as the other does.
+  within `timeout_ms` for the whole call. Each exchange's query is cut a tenth of `timeout_ms` earlier, so an
+  exchange that does not answer counts as one failed source and the others still give a rate. A zero timeout
+  fails without fetching. It returns a negative value on error, as the other does.
 - `FfiSendMaxLane`, an enum with the constants `UserSendMax`, `OrchardMigrationSweep` and
   `SaplingMigrationSweep`, which selects the proposal `zcashlc_propose_send_max_transfer` builds.
 - `FfiMigrationSourcePool`, an enum with the constants `FfiMigrationSourcePool_Orchard` and

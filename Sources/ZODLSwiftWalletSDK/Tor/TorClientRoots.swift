@@ -51,8 +51,11 @@ final class TorClientRoots: @unchecked Sendable {
     }
 
     /// Two spellings of one directory (a trailing slash, `.` or `..` components, a symbolic link) are the
-    /// same directory.
+    /// same directory. The directory is created first: `resolvingSymlinksInPath()` drops a leading
+    /// `/private` only from a path that exists, so the key of a missing directory would change once it
+    /// is created.
     static func key(for torDir: URL) -> String {
+        try? FileManager.default.createDirectory(at: torDir, withIntermediateDirectories: true)
         let path = torDir.standardizedFileURL.resolvingSymlinksInPath().path
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }

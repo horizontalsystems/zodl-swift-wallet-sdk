@@ -2577,14 +2577,19 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             guard await sdkFlags.exchangeRateEnabled else { return }
             let torClient = initializer.container.resolve(TorClient.self)
             do {
-                try await sdkFlags.routeAdmission.withLease {
-                    let isolatedClient = try await torClient.isolatedClient()
-                    exchangeRateSubject.send(
-                        try await ExchangeRateFetch.run { timeout in
-                            try await isolatedClient.getExchangeRateUSD(timeoutMilliseconds: timeout)
-                        }
-                    )
+                // A lease per attempt, so a Tor switch waits for one attempt only and a fenced route ends the
+                // fetch; a fresh isolated client per attempt, so a retry gets other circuits.
+                let rate = try await ExchangeRateFetch.run(
+                    shouldAttempt: { await sdkFlags.exchangeRateEnabled },
+                    endsFetch: { $0 is TorTransitionState.Failure }
+                ) { _, timeout in
+                    try await sdkFlags.routeAdmission.withLease {
+                        let isolatedClient = try await torClient.isolatedClient()
+                        return try await isolatedClient.getExchangeRateUSD(timeoutMilliseconds: timeout)
+                    }
                 }
+                guard await sdkFlags.exchangeRateEnabled else { return }
+                exchangeRateSubject.send(rate)
             } catch {
                 // swallow exchange rate fetch errors (best-effort)
             }

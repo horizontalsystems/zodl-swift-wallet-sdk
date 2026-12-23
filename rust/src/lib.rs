@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::{Infallible, TryFrom, TryInto};
 use std::error::Error;
 use std::ffi::{CStr, CString, OsStr};
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::AssertUnwindSafe;
@@ -7023,7 +7023,9 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd(
 
 /// Fetches the current ZEC-USD exchange rate over Tor, as [`zcashlc_get_exchange_rate_usd`] does,
 /// within `timeout_ms` milliseconds for the whole call: the caller cannot interrupt a blocked
-/// native call any other way. A zero timeout fails without fetching.
+/// native call any other way. Each exchange's query is cut a tenth of the deadline earlier, so a
+/// silent exchange counts as one failed source and the others still give a rate. A zero timeout
+/// fails without fetching.
 ///
 /// Returns a negative value on error.
 ///
@@ -7038,28 +7040,16 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd_with_timeout(
     let tor_runtime = AssertUnwindSafe(tor_runtime);
 
     let res = catch_panic(|| {
-        let tor_runtime =
-            unsafe { tor_runtime.as_mut() }.ok_or_else(|| anyhow!("A Tor runtime is required"))?;
+        use tor::http::ExchangeRateError;
 
-        let exchanges = cryptex::Exchanges::builder(cryptex::exchanges::Gemini::unauthenticated())
-            .with(cryptex::exchanges::Binance::unauthenticated())
-            .with(cryptex::exchanges::Coinbase::unauthenticated())
-            .with(cryptex::exchanges::Kraken::unauthenticated())
-            .with(cryptex::exchanges::KuCoin::unauthenticated())
-            .with(cryptex::exchanges::Mexc::unauthenticated())
-            .build();
+        let timeout = NonZeroU64::new(timeout_ms).ok_or(ExchangeRateError::ZeroTimeout)?;
+        let tor_runtime = unsafe { tor_runtime.as_mut() }.ok_or(ExchangeRateError::NoRuntime)?;
 
         let rate = tor_runtime
             .runtime()
-            .block_on(tor::http::with_http_timeout(timeout_ms, async {
-                Ok(tor_runtime
-                    .client()
-                    .get_latest_zec_to_usd_rate(&mut system_rng(), &exchanges)
-                    .await?)
-            }))?;
+            .block_on(tor::http::zec_to_usd_within(tor_runtime.client(), timeout))?;
 
-        ffi::Decimal::from_rust(rate)
-            .ok_or_else(|| anyhow!("Exchange rate has too many significant figures: {}", rate))
+        Ok(ffi::Decimal::from_rust(rate).ok_or(ExchangeRateError::TooPrecise(rate))?)
     });
     unwrap_exc_or(
         res,

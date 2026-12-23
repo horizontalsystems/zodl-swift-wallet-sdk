@@ -48,4 +48,26 @@ final class TorClientRootsTests: XCTestCase {
         let migrationClient = TorClient.root(for: directory)
         XCTAssertTrue(synchronizerClient === migrationClient)
     }
+
+    /// `resolvingSymlinksInPath()` drops a leading `/private` only from a path that exists; the key must not
+    /// change when the directory appears between two lookups.
+    func testTheKeyOfAPrivatePathDoesNotChangeOnceTheDirectoryExists() throws {
+        let base = URL(fileURLWithPath: "/private/var/tmp", isDirectory: true)
+        guard FileManager.default.isWritableFile(atPath: base.path) else {
+            throw XCTSkip("no writable /private/var/tmp here")
+        }
+        let parent = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let directory = parent.appendingPathComponent("tor", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+
+        let roots = TorClientRoots()
+        let first = roots.root(for: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let again = roots.root(for: directory)
+        XCTAssertTrue(first === again, "one directory has one root, before and after it exists")
+        XCTAssertEqual(TorClientRoots.key(for: directory), TorClientRoots.key(for: parent.appendingPathComponent("tor")))
+        XCTAssertEqual(roots.liveCount, 1)
+        withExtendedLifetime([first, again]) {}
+    }
 }
