@@ -239,22 +239,6 @@ public actor TorClient {
         return response
     }
 
-    /// The native deadline of ``httpRequest(for:maxBytes:retryLimit:)``: `request.timeoutInterval` for the
-    /// whole call, so a stuck exit or a slow body cannot hold it past what its caller asked for. Without
-    /// it, each of up to `retryLimit + 1` attempts had the client's own connect, request and body
-    /// deadlines (minutes in all). A missing or nonpositive interval gets the `URLRequest` default.
-    static func totalTimeoutMilliseconds(of request: URLRequest) -> UInt64 {
-        let seconds = request.timeoutInterval
-        guard seconds.isFinite, seconds > 0 else { return defaultTimeoutMilliseconds }
-        return UInt64(max(1, (min(seconds, maximumTimeoutSeconds) * 1000).rounded(.up)))
-    }
-
-    /// `URLRequest`'s default `timeoutInterval`, in milliseconds.
-    static let defaultTimeoutMilliseconds: UInt64 = 60_000
-
-    /// A day: a longer interval is taken as this.
-    private static let maximumTimeoutSeconds: TimeInterval = 86_400
-
     /// Posts `request` over Tor and returns as soon as the response head has arrived. The request is never
     /// resent; only a failure to reach the server, before any of it was sent, is tried again on a new circuit.
     /// The body follows as it arrives, at most `maxBytes` of it. Iterating the body no longer closes the
@@ -431,6 +415,24 @@ public actor TorClient {
 
         return newValue
     }
+}
+
+extension TorClient {
+    /// The native deadline of ``httpRequest(for:maxBytes:retryLimit:)``: `request.timeoutInterval` for the
+    /// whole call, so a stuck exit or a slow body cannot hold it past what its caller asked for. Without
+    /// it, each of up to `retryLimit + 1` attempts had the client's own connect, request and body
+    /// deadlines (minutes in all). A missing or nonpositive interval gets the `URLRequest` default.
+    static func totalTimeoutMilliseconds(of request: URLRequest) -> UInt64 {
+        let seconds = request.timeoutInterval
+        guard seconds.isFinite, seconds > 0 else { return defaultTimeoutMilliseconds }
+        return UInt64(max(1, (min(seconds, maximumTimeoutSeconds) * 1000).rounded(.up)))
+    }
+
+    /// `URLRequest`'s default `timeoutInterval`, in milliseconds.
+    static let defaultTimeoutMilliseconds: UInt64 = 60_000
+
+    /// A day: a longer interval is taken as this.
+    private static let maximumTimeoutSeconds: TimeInterval = 86_400
 
     /// Connects to the lightwalletd server at `endpoint` on an isolated circuit of its own.
     ///
