@@ -28,7 +28,7 @@ use transparent::{
 use zcash_client_backend::{
     encoding::AddressCodec as _,
     proto::service::{self, compact_tx_streamer_client::CompactTxStreamerClient},
-    tor::{Client, DormantMode},
+    tor::{Client, DormantMode, Timeouts},
     wallet::WalletTransparentOutput,
 };
 use zcash_primitives::block::BlockHash;
@@ -46,6 +46,64 @@ use crate::pq_history::tor_reply::{
     AddressTransactions, FetchError, HistoryRequest, ReportedHeight, ServerTransaction,
 };
 
+/// Connect deadline of the FFI Tor client, per attempt: the Tor stream plus, for TLS endpoints, the
+/// handshake. zcash_client_backend's default is 30 s. A healthy circuit connects in a few seconds,
+/// so a stuck one is cut sooner and a lightwalletd connect retries on a fresh circuit
+/// ([`CONNECT_ATTEMPTS`]).
+pub(crate) const TOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Attempts of one lightwalletd connect, each on a fresh isolated circuit and each bounded by
+/// [`CONNECT_ATTEMPT_TIMEOUT`]: a connect gives up after at most 2 x 20 s, where a stuck one could
+/// take 90 s before (three 30 s connects inside the transport).
+pub(crate) const CONNECT_ATTEMPTS: u32 = 2;
+
+/// Deadline of one lightwalletd connect attempt: the client's connect deadline plus a margin for
+/// the gRPC channel set-up around it.
+pub(crate) const CONNECT_ATTEMPT_TIMEOUT: Duration =
+    TOR_CONNECT_TIMEOUT.saturating_add(Duration::from_secs(5));
+
+/// The timeouts of every Tor client the SDK creates: zcash_client_backend's defaults, but for
+/// [`TOR_CONNECT_TIMEOUT`]. The response-body deadline stays at the default: the HTTP calls with an
+/// explicit deadline read their bodies outside it (`tor_http_get_response`), so a large download is
+/// bounded by its own deadline only.
+pub(crate) fn client_timeouts() -> Timeouts {
+    Timeouts::default().with_connect(TOR_CONNECT_TIMEOUT)
+}
+
+/// Runs `attempt` up to `attempts` times, each bounded by `per_attempt`, until one succeeds. The
+/// closure gets the attempt number (from 1) and must open a fresh circuit each time. Returns the
+/// last error. The total is bounded by `attempts * per_attempt`; a caller's own deadline (a
+/// submission's) still bounds the whole.
+pub(crate) async fn with_bounded_retry<T, F, Fut>(
+    attempts: u32,
+    per_attempt: Duration,
+    what: &str,
+    mut attempt: F,
+) -> anyhow::Result<T>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = anyhow::Result<T>>,
+{
+    let attempts = attempts.max(1);
+    let mut last = anyhow!("{what}: no attempt made");
+    for n in 1..=attempts {
+        match tokio::time::timeout(per_attempt, attempt(n)).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => last = error,
+            Err(_) => {
+                last = anyhow!(
+                    "{what}: attempt timed out after {} s",
+                    per_attempt.as_secs()
+                )
+            }
+        }
+        if n < attempts {
+            tracing::info!(attempt = n, "{what}: retrying on a fresh circuit");
+        }
+    }
+    Err(last)
+}
+
 pub struct TorRuntime {
     runtime: PreferredRuntime,
     client: Client,
@@ -59,11 +117,15 @@ impl TorRuntime {
         crate::ohttp_engine::install_tls_provider();
         let runtime = PreferredRuntime::create()?;
         let client = runtime.block_on(async {
-            Client::create(tor_dir, |permissions: &mut fs_mistrust::MistrustBuilder| {
-                if dangerously_trust_everyone {
-                    permissions.dangerously_trust_everyone();
-                }
-            })
+            Client::create_with_timeouts(
+                tor_dir,
+                |permissions: &mut fs_mistrust::MistrustBuilder| {
+                    if dangerously_trust_everyone {
+                        permissions.dangerously_trust_everyone();
+                    }
+                },
+                client_timeouts(),
+            )
             .await
         })?;
         Ok(Self { runtime, client })
@@ -153,14 +215,29 @@ impl TorRuntime {
     ) -> anyhow::Result<LwdConn> {
         Self::refuse_ohttp_gateway(&installed_networks(), &endpoint)?;
 
-        let Self { runtime, client } = self.isolated_client();
-
+        let runtime = self.runtime.clone();
         let allow_onion_services = false;
-        let conn = run_lwd(&runtime, submission.as_ref(), async {
-            Ok(client
-                .connect_to_lightwalletd(endpoint, allow_onion_services)
-                .await?)
-        })?;
+        // Each attempt on an isolated client of its own, so a retry escapes a stuck circuit. A
+        // submission's deadline still bounds the whole (`run_lwd`).
+        let (client, conn) = run_lwd(
+            &runtime,
+            submission.as_ref(),
+            with_bounded_retry(
+                CONNECT_ATTEMPTS,
+                CONNECT_ATTEMPT_TIMEOUT,
+                "lightwalletd connect over Tor",
+                |_| {
+                    let client = self.client.isolated_client();
+                    let endpoint = endpoint.clone();
+                    async move {
+                        let conn = client
+                            .connect_to_lightwalletd(endpoint, allow_onion_services)
+                            .await?;
+                        Ok((client, conn))
+                    }
+                },
+            ),
+        )?;
 
         Ok(LwdConn {
             runtime,
@@ -450,6 +527,10 @@ mod submission_tests;
 #[cfg(test)]
 #[path = "tor/lightd_info_tests.rs"]
 mod lightd_info_tests;
+
+#[cfg(test)]
+#[path = "tor/connect_bound_tests.rs"]
+mod connect_bound_tests;
 
 #[cfg(test)]
 mod gateway_tests {

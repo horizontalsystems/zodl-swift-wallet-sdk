@@ -22,6 +22,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that implements only a one-argument form still compiles, but that method no longer satisfies a requirement; see
   MIGRATING.md.
 
+## Fixed
+
+- A lightwalletd connect over Tor (a server that is not an OHTTP gateway) gives up after at most two attempts of
+  20 seconds, each on a fresh circuit; a stuck circuit could hold it for 90 seconds.
+
 # 9.1.0 - 2026-12-21
 
 ## Added

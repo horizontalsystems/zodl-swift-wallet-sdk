@@ -16,6 +16,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Tor runtimes (`zcashlc_create_tor_runtime`, `zcashlc_tor_startup_begin_v1`) give a connect, the Tor
+  stream and its TLS handshake, 15 s instead of 30 s. `zcashlc_tor_connect_to_lightwalletd` and
+  `zcashlc_tor_connect_to_lightwalletd_with_timeout` make at most two attempts of 20 s, each on a fresh
+  isolated circuit, where a stuck circuit could hold one for 90 s; a submission's `timeout_ms` still bounds
+  both.
 - `zcashlc_migration_lock_residual` and `zcashlc_migration_unlock_residual` take a trailing
   `FfiMigrationSourcePool pool`: pass `FfiMigrationSourcePool_Orchard` for the previous selection.
   `zcashlc_migration_unlock_residual` now releases only the locks that
