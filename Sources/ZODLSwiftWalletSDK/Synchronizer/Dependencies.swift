@@ -53,8 +53,10 @@ enum Dependencies {
             )
         }
 
+        // One Tor client per Tor directory in the process: a second synchronizer of the same directory
+        // shares this one rather than bootstrapping a read-only second client beside it.
         container.register(type: TorClient.self, isSingleton: true) { _ in
-            TorClient(torDir: urls.torDirURL)
+            TorClient.root(for: urls.torDirURL)
         }
 
         container.register(type: SubmitPlanStoring.self, isSingleton: true) { di in

@@ -1096,6 +1096,10 @@ public protocol Synchronizer: AnyObject {
     ///
     /// The Swift's signature aligns with `URLSession.data(for request: URLRequest)`.
     ///
+    /// The request, its retries and the response body included, ends within `request.timeoutInterval`
+    /// (60 seconds unless the request sets another value). Set a longer interval for a large download.
+    /// Starting Tor, when it is not running yet, comes before that and is not included.
+    ///
     /// - Parameters:
     ///    - for: URLRequest
     ///    - retryLimit: How many times the request will be retried in case of failure
@@ -1109,7 +1113,7 @@ public protocol Synchronizer: AnyObject {
     /// each slot held through disposal. Cleanup, including final-owner runtime shutdown, can extend caller
     /// completion beyond the HTTP timer.
     /// Requires successful Tor enablement (a prepared runtime); throws torClientUnavailable otherwise.
-    /// Existing HTTP request APIs are unchanged. Custom conformers must implement this requirement.
+    /// Custom conformers must implement this requirement.
     func httpGetOverTor(
         for request: URLRequest,
         retryLimit: UInt8,

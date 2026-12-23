@@ -817,19 +817,36 @@ final class LightWalletOHTTPService: LightWalletGRPCServiceOverTor {
 
 /// The OHTTP clients of one service, by Tor circuit (nil: no Tor). Each keeps its transport, and so its
 /// relay connection; the key configuration itself is shared process-wide (`OHTTPKeyCache`). A circuit's
-/// client is made once: concurrent first calls wait for the one creation under way.
+/// client is made once: concurrent first calls wait for the one creation under way. A client is replaced
+/// once it is ``clientLifetimeNanoseconds`` old: a group named after a transaction is used once or twice,
+/// and its client, with the isolated Tor client under it, used to stay for the life of the service, one
+/// per transaction fetched.
 actor OHTTPClientPool {
-    private var clients: [String: OHTTPGRPCClient] = [:]
-    private var creations: [String: Task<OHTTPGRPCClient, Error>] = [:]
+    /// How long a circuit's client is reused, from when it was made. Arti keeps no circuit taking new
+    /// streams for longer than this either.
+    static let clientLifetimeNanoseconds: UInt64 = 10 * 60 * 1_000_000_000
 
-    /// The client of `circuit`, made by `make` when there is none and no creation is under way.
+    private var clients: [String: (client: OHTTPGRPCClient, made: UInt64)] = [:]
+    private var creations: [String: Task<OHTTPGRPCClient, Error>] = [:]
+    private let now: @Sendable () -> UInt64
+
+    init(now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
+        self.now = now
+    }
+
+    /// The number of clients held, for tests.
+    var count: Int { clients.count }
+
+    /// The client of `circuit`, made by `make` when there is none alive and no creation is under way.
     func client(
         for circuit: String?,
         make: @escaping @Sendable () async throws -> OHTTPGRPCClient
     ) async throws -> OHTTPGRPCClient {
         let key = circuit ?? ""
+        let instant = now()
+        clients = clients.filter { instant &- $0.value.made < Self.clientLifetimeNanoseconds }
         if let existing = clients[key] {
-            return existing
+            return existing.client
         }
         if let running = creations[key] {
             return try await running.value
@@ -838,7 +855,7 @@ actor OHTTPClientPool {
         creations[key] = creation
         defer { creations[key] = nil }
         let client = try await creation.value
-        clients[key] = client
+        clients[key] = (client, now())
         return client
     }
 }

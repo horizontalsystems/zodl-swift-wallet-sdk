@@ -1,5 +1,28 @@
 # Migrating from previous versions to _Unreleased_
 
+## Tor HTTP requests end within `timeoutInterval`
+
+`TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`,
+now end within `request.timeoutInterval`: every attempt, the retries and the response body. Starting Tor, when it
+is not running yet, comes before that and is not included. A `URLRequest` that does not set `timeoutInterval`
+gets its default of 60 seconds. Before, each of up to
+`retryLimit + 1` attempts had the Tor client's own connect, request and body deadlines, so a call could take
+minutes. Signatures are unchanged.
+
+A caller that downloads something large, or over a slow circuit, sets a longer interval:
+
+```swift
+// Before: no overall deadline
+let (data, response) = try await synchronizer.httpRequestOverTor(for: URLRequest(url: url), retryLimit: 3)
+
+// After: the default would cut the call at 60 s
+var request = URLRequest(url: url)
+request.timeoutInterval = 600
+let (data, response) = try await synchronizer.httpRequestOverTor(for: request, retryLimit: 3)
+```
+
+`TorClient.getExchangeRateUSD()` now ends within 30 seconds; pass `timeoutMilliseconds:` for another limit.
+
 ## `lockMigrationResidual` and `unlockMigrationResidual` take a source pool
 
 `lockMigrationResidual(accountUUID:sourcePool:)` and `unlockMigrationResidual(accountUUID:sourcePool:)`
@@ -1549,8 +1572,9 @@ All clients share a limit of two active bounded GETs, and a slot remains occupie
 disposal finishes. Cleanup, including shutdown when the request is the runtime's final
 owner, can extend caller completion beyond the HTTP timer.
 
-`httpRequestOverTor(for:retryLimit:)` and its existing GET/POST behavior remain
-available unchanged. The admission and cleanup hardening adds no further public
+`httpRequestOverTor(for:retryLimit:)` keeps its signature and its GET/POST behavior, but
+now ends within `request.timeoutInterval` (see "Tor HTTP requests end within
+`timeoutInterval`"). The admission and cleanup hardening adds no further public
 signature changes.
 
 Custom `Synchronizer` conformers and test doubles must add:

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::{Infallible, TryFrom, TryInto};
 use std::error::Error;
 use std::ffi::{CStr, CString, OsStr};
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::AssertUnwindSafe;
@@ -5625,6 +5625,108 @@ pub unsafe extern "C" fn zcashlc_tor_http_post_once_bounded(
     }
 }
 
+/// Makes an HTTP GET request over Tor as [`zcashlc_tor_http_get_bounded`] does, within
+/// `timeout_ms` milliseconds for the whole call: every attempt, the retries and the body. A zero
+/// timeout fails without sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_get_bounded`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_tor_http_get_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    retry_limit: u8,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_get_impl(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            retry_limit,
+            Some(timeout_ms),
+            Some(max_bytes),
+        )
+    }
+}
+
+/// Makes an HTTP POST request over Tor as [`zcashlc_tor_http_post_bounded`] does, within
+/// `timeout_ms` milliseconds for the whole call. A zero timeout fails without sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_post_bounded`].
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zcashlc_tor_http_post_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    retry_limit: u8,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            retry_limit,
+            |res| {
+                res.is_err()
+                    .then_some(zcash_client_backend::tor::http::Retry::Same)
+            },
+            Some(timeout_ms),
+        )
+    }
+}
+
+/// Makes an HTTP POST request over Tor as [`zcashlc_tor_http_post_once_bounded`] does (sent
+/// once), within `timeout_ms` milliseconds for the whole call. A zero timeout fails without
+/// sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_post_once_bounded`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_tor_http_post_once_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            TOR_HTTP_UNSENT_RETRIES,
+            retry_if_unsent,
+            Some(timeout_ms),
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn tor_http_post_bounded_impl(
     tor_runtime: *mut TorRuntime,
@@ -5639,6 +5741,39 @@ unsafe fn tor_http_post_bounded_impl(
         Result<http::StatusCode, &zcash_client_backend::tor::Error>,
     ) -> Option<zcash_client_backend::tor::http::Retry>,
 ) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            retry_limit,
+            retry_filter,
+            None,
+        )
+    }
+}
+
+/// [`tor_http_post_bounded_impl`] under `timeout_ms` for the whole call when it is set; the body is
+/// then read under that deadline instead of the legacy 60 s one, as for a GET.
+#[allow(clippy::too_many_arguments)]
+unsafe fn tor_http_post_bounded_impl_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    max_bytes: usize,
+    retry_limit: u8,
+    retry_filter: impl Fn(
+        Result<http::StatusCode, &zcash_client_backend::tor::Error>,
+    ) -> Option<zcash_client_backend::tor::http::Retry>,
+    timeout_ms: Option<u64>,
+) -> *mut ffi::HttpResponseBytes {
     set_tor_http_outcome(FfiTorHttpOutcome {
         kind: 3,
         ..Default::default()
@@ -5647,6 +5782,9 @@ unsafe fn tor_http_post_bounded_impl(
     let retry_filter = AssertUnwindSafe(retry_filter);
 
     let res = catch_panic(|| {
+        if timeout_ms == Some(0) {
+            return Err(anyhow::Error::new(tor::http::ZeroHttpTimeout));
+        }
         let tor_runtime =
             unsafe { tor_runtime.as_mut() }.ok_or_else(|| anyhow!("A Tor runtime is required"))?;
 
@@ -5669,10 +5807,11 @@ unsafe fn tor_http_post_bounded_impl(
             |res: Result<http::StatusCode, &zcash_client_backend::tor::Error>| (*retry_filter)(res);
 
         let client = tor_runtime.client();
-        let response = tor_runtime.runtime().block_on(tor_http_with_body_guard(
+        let response = tor_runtime.runtime().block_on(tor_http_get_response(
             max_bytes,
+            timeout_ms,
             retry_filter,
-            |guard| async move {
+            |guard, explicit_deadline| async move {
                 client
                     .http_post(
                         url,
@@ -5682,7 +5821,7 @@ unsafe fn tor_http_post_bounded_impl(
                             })
                         },
                         body,
-                        |body| guard.parse_get(body, false),
+                        |body| guard.parse_get(body, explicit_deadline),
                         retry_limit,
                         |res| guard.filter(res),
                     )
@@ -6875,6 +7014,48 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd(
 
         ffi::Decimal::from_rust(rate)
             .ok_or_else(|| anyhow!("Exchange rate has too many significant figures: {}", rate))
+    });
+    unwrap_exc_or(
+        res,
+        ffi::Decimal::from_rust(rust_decimal::Decimal::NEGATIVE_ONE).expect("fits"),
+    )
+}
+
+/// Fetches the current ZEC-USD exchange rate over Tor, as [`zcashlc_get_exchange_rate_usd`] does,
+/// within `timeout_ms` milliseconds for the whole call: the caller cannot interrupt a blocked
+/// native call any other way. Each exchange's query is cut a tenth of the deadline earlier, so a
+/// silent exchange counts as one failed source and the others still give a rate. A zero timeout
+/// fails without fetching.
+///
+/// Returns a negative value on error.
+///
+/// # Safety
+///
+/// As for [`zcashlc_get_exchange_rate_usd`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    timeout_ms: u64,
+) -> ffi::Decimal {
+    let tor_runtime = AssertUnwindSafe(tor_runtime);
+
+    let res = catch_panic(|| {
+        use tor::http::ExchangeRateError;
+
+        let timeout = NonZeroU64::new(timeout_ms).ok_or(ExchangeRateError::ZeroTimeout)?;
+        let tor_runtime = unsafe { tor_runtime.as_mut() }.ok_or(ExchangeRateError::NoRuntime)?;
+
+        let start = tokio::time::Instant::now();
+        let rate = tor_runtime
+            .runtime()
+            .block_on(tor::http::zec_to_usd_within(
+                tor_runtime.client(),
+                &mut system_rng(),
+                start,
+                timeout,
+            ))?;
+
+        Ok(ffi::Decimal::from_rust(rate).ok_or(ExchangeRateError::TooPrecise(rate))?)
     });
     unwrap_exc_or(
         res,

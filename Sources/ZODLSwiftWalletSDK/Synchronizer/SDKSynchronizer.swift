@@ -946,13 +946,29 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             }
 
             do {
+                let torClient = initializer.container.resolve(TorClient.self)
                 if exchangeRateTor == nil {
                     logger.info("Bootstrapping Tor client for fetching exchange rates")
-                    let torClient = initializer.container.resolve(TorClient.self)
                     exchangeRateTor = try await torClient.isolatedClient()
                 }
+                // Turning the rate off drops `exchangeRateTor`: no attempt starts after that.
+                let rate = try await ExchangeRateFetch.run(
+                    shouldAttempt: { await self.sdkFlags.exchangeRateEnabled && self.exchangeRateTor != nil }
+                ) { index, timeout in
+                    if index > 0, let previous = self.exchangeRateTor {
+                        // A retry on the same client normally gets the same circuit; a fresh isolated client
+                        // gets other ones. It takes over the cached rate.
+                        let fresh = try await torClient.isolatedClient()
+                        await fresh.updateCachedFiatCurrencyResult(await previous.cachedFiatCurrencyResult)
+                        guard self.exchangeRateTor === previous else { throw CancellationError() }
+                        self.exchangeRateTor = fresh
+                    }
+                    guard let rateTor = self.exchangeRateTor else { throw ZcashError.torClientUnavailable }
+                    return try await rateTor.getExchangeRateUSD(timeoutMilliseconds: timeout)
+                }
                 // broadcast new value in case of success
-                exchangeRateUSDSubject.send(try await exchangeRateTor?.getExchangeRateUSD())
+                guard await sdkFlags.exchangeRateEnabled else { return }
+                exchangeRateUSDSubject.send(rate)
             } catch {
                 // broadcast cached value but update the state
                 var errorState = await exchangeRateTor?.cachedFiatCurrencyResult
