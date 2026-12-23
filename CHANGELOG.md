@@ -24,6 +24,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Orchard, because these are now protocol extension methods that forward `.orchard`. A conformer or test double
   that implements only a one-argument form still compiles, but that method no longer satisfies a requirement; see
   MIGRATING.md.
+- `TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`
+  and `httpRequestOverTor(for:maxBytes:retryLimit:)`, end within `request.timeoutInterval`, the retries and the
+  body included: 60 seconds for a `URLRequest` that does not set it. Before, each of up to `retryLimit + 1`
+  attempts had the Tor client's own connect, request and body deadlines. A caller that needs longer, for a large
+  download, sets a longer `timeoutInterval`.
 
 ## Fixed
 

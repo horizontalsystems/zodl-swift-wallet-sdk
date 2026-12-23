@@ -124,7 +124,8 @@ public actor TorClient {
         try? await setDormant(mode: Normal)
     }
 
-    /// Makes an HTTP request over Tor.
+    /// Makes an HTTP request over Tor. The whole request, its retries and its body included, ends within
+    /// `request.timeoutInterval` (60 seconds unless the request sets another value).
     ///
     /// - Parameter maxBytes: Nonnegative maximum allowed response size in bytes (defaults to 257 MiB)
     /// - Parameter retryLimit: the maximum number of times that a failed request should be retried.
@@ -157,6 +158,7 @@ public actor TorClient {
             throw ZcashError.rustTorHttpRequest("`TorClient.httpRequest` requires a URL")
         }
 
+        let timeoutMilliseconds = Self.totalTimeoutMilliseconds(of: request)
         let headers = request.allHTTPHeaderFields ?? [:]
         // Duplicate the header names and values into C strings.
         let cHeadersMut = headers.map { key, value in
@@ -178,28 +180,30 @@ public actor TorClient {
         try cHeaders.withUnsafeBufferPointer { headersPtr in
             switch request.httpMethod?.lowercased() {
             case "get":
-                responsePtr = zcashlc_tor_http_get_bounded(
+                responsePtr = zcashlc_tor_http_get_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
                     UInt(headersPtr.count),
                     retryLimit,
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             case "post" where postOnce:
                 let data = request.httpBody ?? Data()
-                responsePtr = zcashlc_tor_http_post_once_bounded(
+                responsePtr = zcashlc_tor_http_post_once_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
                     UInt(headersPtr.count),
                     data.bytes,
                     UInt(data.count),
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             case "post":
                 let data = request.httpBody ?? Data()
-                responsePtr = zcashlc_tor_http_post_bounded(
+                responsePtr = zcashlc_tor_http_post_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
@@ -207,7 +211,8 @@ public actor TorClient {
                     data.bytes,
                     UInt(data.count),
                     retryLimit,
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             default:
                 throw ZcashError.rustTorHttpRequest("Only GET and POST requests are supported")
@@ -233,6 +238,22 @@ public actor TorClient {
 
         return response
     }
+
+    /// The native deadline of ``httpRequest(for:maxBytes:retryLimit:)``: `request.timeoutInterval` for the
+    /// whole call, so a stuck exit or a slow body cannot hold it past what its caller asked for. Without
+    /// it, each of up to `retryLimit + 1` attempts had the client's own connect, request and body
+    /// deadlines (minutes in all). A missing or nonpositive interval gets the `URLRequest` default.
+    static func totalTimeoutMilliseconds(of request: URLRequest) -> UInt64 {
+        let seconds = request.timeoutInterval
+        guard seconds.isFinite, seconds > 0 else { return defaultTimeoutMilliseconds }
+        return UInt64(max(1, (min(seconds, maximumTimeoutSeconds) * 1000).rounded(.up)))
+    }
+
+    /// `URLRequest`'s default `timeoutInterval`, in milliseconds.
+    static let defaultTimeoutMilliseconds: UInt64 = 60_000
+
+    /// A day: a longer interval is taken as this.
+    private static let maximumTimeoutSeconds: TimeInterval = 86_400
 
     /// Posts `request` over Tor and returns as soon as the response head has arrived. The request is never
     /// resent; only a failure to reach the server, before any of it was sent, is tried again on a new circuit.

@@ -67,9 +67,12 @@ mod tests {
     use super::with_http_timeout;
     use crate::tor::TorRuntime;
     use crate::{
-        ffi, zcashlc_clear_last_error, zcashlc_error_message_utf8, zcashlc_last_error_length,
-        zcashlc_tor_http_get, zcashlc_tor_http_get_with_timeout, zcashlc_tor_http_post,
-        zcashlc_tor_http_post_bounded, zcashlc_tor_http_post_once_bounded,
+        ffi, zcashlc_clear_last_error, zcashlc_error_message_utf8,
+        zcashlc_get_exchange_rate_usd_with_timeout, zcashlc_last_error_length,
+        zcashlc_tor_http_get, zcashlc_tor_http_get_bounded_with_timeout,
+        zcashlc_tor_http_get_with_timeout, zcashlc_tor_http_post, zcashlc_tor_http_post_bounded,
+        zcashlc_tor_http_post_bounded_with_timeout, zcashlc_tor_http_post_once_bounded,
+        zcashlc_tor_http_post_once_bounded_with_timeout,
     };
 
     struct Dropped(Arc<AtomicBool>);
@@ -283,6 +286,104 @@ mod tests {
         );
         zcashlc_clear_last_error();
     }
+    /// The deadline variants of the bounded calls refuse a zero deadline before they touch the
+    /// runtime, as the GET with a deadline does, and keep their argument order.
+    #[test]
+    fn bounded_calls_with_a_deadline_reject_zero() {
+        let _get: unsafe extern "C" fn(
+            *mut TorRuntime,
+            *const std::ffi::c_char,
+            *const ffi::HttpRequestHeader,
+            usize,
+            u8,
+            usize,
+            u64,
+        ) -> *mut ffi::HttpResponseBytes = zcashlc_tor_http_get_bounded_with_timeout;
+        let _post: unsafe extern "C" fn(
+            *mut TorRuntime,
+            *const std::ffi::c_char,
+            *const ffi::HttpRequestHeader,
+            usize,
+            *const u8,
+            usize,
+            u8,
+            usize,
+            u64,
+        ) -> *mut ffi::HttpResponseBytes = zcashlc_tor_http_post_bounded_with_timeout;
+        let _post_once: unsafe extern "C" fn(
+            *mut TorRuntime,
+            *const std::ffi::c_char,
+            *const ffi::HttpRequestHeader,
+            usize,
+            *const u8,
+            usize,
+            usize,
+            u64,
+        ) -> *mut ffi::HttpResponseBytes = zcashlc_tor_http_post_once_bounded_with_timeout;
+
+        let url = std::ffi::CString::new("https://example.com").expect("the URL contains no NUL");
+        let headers = std::ptr::NonNull::<ffi::HttpRequestHeader>::dangling().as_ptr();
+        let body = std::ptr::NonNull::<u8>::dangling().as_ptr();
+        let calls: [&dyn Fn() -> *mut ffi::HttpResponseBytes; 3] = [
+            &|| unsafe {
+                zcashlc_tor_http_get_bounded_with_timeout(
+                    std::ptr::null_mut(),
+                    url.as_ptr(),
+                    headers,
+                    0,
+                    0,
+                    1024,
+                    0,
+                )
+            },
+            &|| unsafe {
+                zcashlc_tor_http_post_bounded_with_timeout(
+                    std::ptr::null_mut(),
+                    url.as_ptr(),
+                    headers,
+                    0,
+                    body,
+                    0,
+                    0,
+                    1024,
+                    0,
+                )
+            },
+            &|| unsafe {
+                zcashlc_tor_http_post_once_bounded_with_timeout(
+                    std::ptr::null_mut(),
+                    url.as_ptr(),
+                    headers,
+                    0,
+                    body,
+                    0,
+                    1024,
+                    0,
+                )
+            },
+        ];
+        for call in calls {
+            zcashlc_clear_last_error();
+            assert!(call().is_null());
+            assert_eq!(
+                last_error_message().as_deref(),
+                Some("Tor HTTP timeout must be positive")
+            );
+        }
+        zcashlc_clear_last_error();
+    }
+
+    #[test]
+    fn exchange_rate_with_a_deadline_needs_a_runtime() {
+        zcashlc_clear_last_error();
+        let _rate = unsafe { zcashlc_get_exchange_rate_usd_with_timeout(std::ptr::null_mut(), 1) };
+        assert_eq!(
+            last_error_message().as_deref(),
+            Some("A Tor runtime is required")
+        );
+        zcashlc_clear_last_error();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn classified_post_deadline_drops_body_and_retains_rejection() {
         use http_body_util::StreamBody;

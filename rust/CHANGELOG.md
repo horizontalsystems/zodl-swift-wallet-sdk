@@ -8,6 +8,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_tor_http_get_bounded_with_timeout`, `zcashlc_tor_http_post_bounded_with_timeout` and
+  `zcashlc_tor_http_post_once_bounded_with_timeout`: the bounded GET, POST and sent-once POST with a trailing
+  `uint64_t timeout_ms` that bounds the whole call, retries and body included; the body is read under that
+  deadline instead of the 60 s one. A zero timeout fails without sending.
 - `zcashlc_get_exchange_rate_usd_with_timeout(tor_runtime, timeout_ms)`: `zcashlc_get_exchange_rate_usd`
   within `timeout_ms` for the whole call. It returns a negative value on error, as the other does.
 - `FfiSendMaxLane`, an enum with the constants `UserSendMax`, `OrchardMigrationSweep` and
