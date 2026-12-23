@@ -55,13 +55,14 @@ final class TorClientRoots: @unchecked Sendable {
     /// exists, so the key would change once a missing directory is created: the deepest existing parent
     /// is resolved and the missing components appended. Nothing is created.
     static func key(for torDir: URL) -> String {
-        var existing = torDir.standardizedFileURL
+        // Component by component, so the walk ends at the root whatever the URL looks like.
+        var existing = (torDir.standardizedFileURL.path as NSString).pathComponents
         var missing: [String] = []
-        while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
-            missing.insert(existing.lastPathComponent, at: 0)
-            existing.deleteLastPathComponent()
+        while existing.count > 1, !FileManager.default.fileExists(atPath: NSString.path(withComponents: existing)) {
+            missing.insert(existing.removeLast(), at: 0)
         }
-        let path = missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
+        let resolved = URL(fileURLWithPath: NSString.path(withComponents: existing)).resolvingSymlinksInPath()
+        let path = missing.reduce(resolved) { $0.appendingPathComponent($1) }.path
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 }
