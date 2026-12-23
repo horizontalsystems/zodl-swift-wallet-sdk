@@ -3,8 +3,9 @@
 ## Tor HTTP requests end within `timeoutInterval`
 
 `TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`,
-now end within `request.timeoutInterval` for the whole call: every attempt, the retries and the response body.
-A `URLRequest` that does not set `timeoutInterval` gets its default of 60 seconds. Before, each of up to
+now end within `request.timeoutInterval`: every attempt, the retries and the response body. Starting Tor, when it
+is not running yet, comes before that and is not included. A `URLRequest` that does not set `timeoutInterval`
+gets its default of 60 seconds. Before, each of up to
 `retryLimit + 1` attempts had the Tor client's own connect, request and body deadlines, so a call could take
 minutes. Signatures are unchanged.
 

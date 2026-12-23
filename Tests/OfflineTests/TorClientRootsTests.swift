@@ -63,6 +63,7 @@ final class TorClientRootsTests: XCTestCase {
 
         let roots = TorClientRoots()
         let first = roots.root(for: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "a lookup creates nothing")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let again = roots.root(for: directory)
         XCTAssertTrue(first === again, "one directory has one root, before and after it exists")

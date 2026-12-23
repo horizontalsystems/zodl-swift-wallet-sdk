@@ -26,7 +26,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MIGRATING.md.
 - `TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`
   and `httpRequestOverTor(for:maxBytes:retryLimit:)`, end within `request.timeoutInterval`, the retries and the
-  body included: 60 seconds for a `URLRequest` that does not set it. Before, each of up to `retryLimit + 1`
+  body included: 60 seconds for a `URLRequest` that does not set it. Starting Tor, when it is not running yet,
+  is not included. Before, each of up to `retryLimit + 1`
   attempts had the Tor client's own connect, request and body deadlines. A caller that needs longer, for a large
   download, sets a longer `timeoutInterval`; see MIGRATING.md.
 

@@ -124,8 +124,9 @@ public actor TorClient {
         try? await setDormant(mode: Normal)
     }
 
-    /// Makes an HTTP request over Tor. The whole request, its retries and its body included, ends within
-    /// `request.timeoutInterval` (60 seconds unless the request sets another value).
+    /// Makes an HTTP request over Tor. The request, its retries and its body included, ends within
+    /// `request.timeoutInterval` (60 seconds unless the request sets another value). Starting Tor, when it
+    /// is not running yet, comes before that and is not included.
     ///
     /// - Parameter maxBytes: Nonnegative maximum allowed response size in bytes (defaults to 257 MiB)
     /// - Parameter retryLimit: the maximum number of times that a failed request should be retried.

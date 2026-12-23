@@ -52,6 +52,18 @@ pub(crate) async fn with_http_timeout<T>(
         .map_err(|_| anyhow::Error::new(HttpDeadline))?
 }
 
+/// A Tor HTTP call was given a zero deadline.
+#[derive(Debug)]
+pub(crate) struct ZeroHttpTimeout;
+
+impl std::fmt::Display for ZeroHttpTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tor HTTP timeout must be positive")
+    }
+}
+
+impl std::error::Error for ZeroHttpTimeout {}
+
 /// Why [`zec_to_usd_within`], and so `zcashlc_get_exchange_rate_usd_with_timeout`, gave no rate.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -145,17 +157,19 @@ pub(crate) fn exchange_deadline(
     start + (timeout - timeout / 10)
 }
 
-/// The ZEC/USD rate from the known exchanges, within `timeout` milliseconds for the whole fetch.
-/// Each exchange's query is cut at [`exchange_deadline`], so a silent exchange is one failed
-/// source and the others still give a rate.
+/// The ZEC/USD rate from the known exchanges, within `timeout` milliseconds of `start` for the
+/// whole fetch. Each exchange's query is cut at [`exchange_deadline`], so a silent exchange is one
+/// failed source and the others still give a rate. `rng` picks the rate dropped to get an odd
+/// count.
 pub(crate) async fn zec_to_usd_within(
     client: &zcash_client_backend::tor::Client,
+    rng: &mut impl rand::Rng,
+    start: tokio::time::Instant,
     timeout: NonZeroU64,
 ) -> Result<rust_decimal::Decimal, ExchangeRateError> {
     use cryptex::exchanges::{Binance, Coinbase, Gemini, Kraken, KuCoin, Mexc};
 
     let timeout = Duration::from_millis(timeout.get()).min(MAX_EXCHANGE_RATE_TIMEOUT);
-    let start = tokio::time::Instant::now();
     let by = exchange_deadline(start, timeout);
     let exchanges =
         cryptex::Exchanges::builder(BoundedExchange::new(Gemini::unauthenticated(), by))
@@ -167,7 +181,7 @@ pub(crate) async fn zec_to_usd_within(
             .build();
     tokio::time::timeout_at(
         start + timeout,
-        client.get_latest_zec_to_usd_rate(&mut crate::system_rng(), &exchanges),
+        client.get_latest_zec_to_usd_rate(rng, &exchanges),
     )
     .await
     .map_err(|_| ExchangeRateError::TimedOut)?

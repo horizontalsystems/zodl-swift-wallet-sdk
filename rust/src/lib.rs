@@ -5783,7 +5783,7 @@ unsafe fn tor_http_post_bounded_impl_with_timeout(
 
     let res = catch_panic(|| {
         if timeout_ms == Some(0) {
-            anyhow::bail!("Tor HTTP timeout must be positive");
+            return Err(anyhow::Error::new(tor::http::ZeroHttpTimeout));
         }
         let tor_runtime =
             unsafe { tor_runtime.as_mut() }.ok_or_else(|| anyhow!("A Tor runtime is required"))?;
@@ -7045,9 +7045,15 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd_with_timeout(
         let timeout = NonZeroU64::new(timeout_ms).ok_or(ExchangeRateError::ZeroTimeout)?;
         let tor_runtime = unsafe { tor_runtime.as_mut() }.ok_or(ExchangeRateError::NoRuntime)?;
 
+        let start = tokio::time::Instant::now();
         let rate = tor_runtime
             .runtime()
-            .block_on(tor::http::zec_to_usd_within(tor_runtime.client(), timeout))?;
+            .block_on(tor::http::zec_to_usd_within(
+                tor_runtime.client(),
+                &mut system_rng(),
+                start,
+                timeout,
+            ))?;
 
         Ok(ffi::Decimal::from_rust(rate).ok_or(ExchangeRateError::TooPrecise(rate))?)
     });
