@@ -6,6 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.2.0 - 2026-12-24
+
 ## Added
 
 - `Synchronizer.lockMigrationResidual(accountUUID:sourcePool:)` and
