@@ -50,6 +50,16 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not answer is cut before the attempt's deadline and counts as one failed source, so the others still give a
   rate. It made one attempt with no deadline before.
 
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3702500.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3707500.json
+````
+
 # 9.1.0 - 2026-12-21
 
 ## Added
