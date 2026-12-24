@@ -9617,8 +9617,8 @@ dependencies = [
 
 [[package]]
 name = "zodl-slipstream"
-version = "0.9.0"
-source = "git+https://github.com/zodl-inc/slipstream?tag=zodl_slipstream-0.9.0#4ccb35ca8059f1924ac790ce44f0eba831de7ce3"
+version = "0.10.0"
+source = "git+https://github.com/zodl-inc/slipstream-internal.git?rev=5610b6f5afb4f8f1e5087f0ef898d1becbc456bf#5610b6f5afb4f8f1e5087f0ef898d1becbc456bf"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -9654,6 +9654,8 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tonic-prost",
+ "tor-proto",
+ "tor-protover",
  "tor-rtcompat",
  "tower-service",
  "tracing",
@@ -9676,7 +9678,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/zodl-inc/slipstream?tag=zodl_slipstream-0.9.0#4ccb35ca8059f1924ac790ce44f0eba831de7ce3"
+source = "git+https://github.com/zodl-inc/slipstream-internal.git?rev=5610b6f5afb4f8f1e5087f0ef898d1becbc456bf#5610b6f5afb4f8f1e5087f0ef898d1becbc456bf"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",

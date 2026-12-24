@@ -315,6 +315,40 @@ public actor SlipstreamEngine: SlipstreamTorStarting {
         _ = zcashlc_slipstream_notify_tx_change(handlePtr)
     }
 
+    /// Holds back the late transaction lookups for a migration broadcast; see
+    /// `SlipstreamBroadcastGuarding`. Release the guard once the broadcast has returned.
+    ///
+    /// Waits for lookups already in progress to stop, which can take as long as the batch in
+    /// flight. Only the first native call needs the handle, so a stop, a snapshot or a close goes
+    /// ahead during the wait, and a stop or a close ends it. A sync pass is not held back and may
+    /// start meanwhile, so check the sync status after this returns.
+    ///
+    /// - Returns: `nil` when the engine is not open: it has nothing to hold back.
+    /// - Throws: `ZcashError.migrationBroadcastDuringSync` when the engine could not hold its
+    ///   lookups back, so that nothing is broadcast next to them.
+    func broadcastGuard() async throws -> (any SlipstreamBroadcastGuarding)? {
+        guard let waiter = try await broadcastGuardWaiter() else { return nil }
+        let beforeBlockingFFI = beforeBlockingFFI
+        let guardPointer: OpaquePointer? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                beforeBlockingFFI()
+                continuation.resume(returning: zcashlc_slipstream_broadcast_guard_wait(waiter))
+            }
+        }
+        guard let guardPointer else { throw ZcashError.migrationBroadcastDuringSync }
+        return SlipstreamBroadcastGuard(pointer: guardPointer)
+    }
+
+    private func broadcastGuardWaiter() async throws -> OpaquePointer? {
+        await acquireFFI()
+        defer { releaseFFI() }
+        guard let handlePtr = handle else { return nil }
+        guard let waiter = zcashlc_slipstream_broadcast_guard_waiter(handlePtr) else {
+            throw ZcashError.migrationBroadcastDuringSync
+        }
+        return waiter
+    }
+
     /// Frees the engine handle exactly once and nils the pointer.
     ///
     /// Called by `wipe()` so the Rust-side tokio runtime and all associated state are

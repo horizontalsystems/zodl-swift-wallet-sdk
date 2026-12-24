@@ -186,6 +186,15 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
     nonisolated let reopenGate = Gate()
     nonisolated let startGate = Gate()
     nonisolated let snapshotGate = Gate()
+    nonisolated let broadcastGuardGate = Gate()
+    /// The guard `broadcastGuard()` hands out, which knows whether it is held.
+    nonisolated let broadcastGuardDouble = FakeSlipstreamBroadcastGuard()
+    /// When set, `broadcastGuard` throws it once its gate has been passed.
+    private var broadcastGuardError: Error?
+
+    func setBroadcastGuardError(_ error: Error?) {
+        broadcastGuardError = error
+    }
 
     init(openGates: Bool = true) {
         if openGates {
@@ -193,6 +202,7 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
             reopenGate.open()
             startGate.open()
             snapshotGate.open()
+            broadcastGuardGate.open()
         }
     }
 
@@ -321,6 +331,16 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
         record("notifyTxChange")
     }
 
+    /// Hands out `broadcastGuardDouble`, once `broadcastGuardGate` lets the call through: the real
+    /// engine makes a broadcast wait here while its late lookups stop.
+    func broadcastGuard() async throws -> (any SlipstreamBroadcastGuarding)? {
+        record("broadcastGuard")
+        await broadcastGuardGate.wait()
+        if let broadcastGuardError { throw broadcastGuardError }
+        broadcastGuardDouble.take()
+        return broadcastGuardDouble
+    }
+
     func close() {
         record("close")
         isOpen = false
@@ -379,6 +399,23 @@ extension SlipstreamStopReport {
         settleWait: .zero,
         drainWait: .seconds(10)
     )
+}
+
+/// Counts how often it was taken and released, so a test can ask whether it is held right now.
+final class FakeSlipstreamBroadcastGuard: SlipstreamBroadcastGuarding {
+    private struct Counts {
+        var taken = 0
+        var released = 0
+    }
+
+    private let counts = OSAllocatedUnfairLock(initialState: Counts())
+
+    var isHeld: Bool { counts.withLock { $0.taken > $0.released } }
+    var takenCount: Int { counts.withLock { $0.taken } }
+    var releasedCount: Int { counts.withLock { $0.released } }
+
+    func take() { counts.withLock { $0.taken += 1 } }
+    func release() { counts.withLock { $0.released += 1 } }
 }
 
 final class FakeSlipstreamTorStartup: @unchecked Sendable, SlipstreamTorStartupControlling {

@@ -32,6 +32,27 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is not included. Before, each of up to `retryLimit + 1`
   attempts had the Tor client's own connect, request and body deadlines. A caller that needs longer, for a large
   download, sets a longer `timeoutInterval`; see MIGRATING.md.
+- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.10.0 (was 0.9.0; see its changelog,
+  section "0.10.0"). The SDK's Tor circuits to an exit, those of `TorClient` included, can now use Tor's
+  congestion control; there is nothing to change for it.
+- With Tor on, `SynchronizerState.syncStatus` on `SlipstreamSynchronizer` becomes `.upToDate` when the blocks are
+  scanned. The memos, sent outputs and fees of transactions that cannot spend a transparent output of the wallet
+  are stored after that and announced by `SynchronizerEvent.foundTransactions`; before, they were fetched first.
+  Code that reads transactions once at `.upToDate` must read them again on `foundTransactions`, and a
+  synchronizer stopped at `.upToDate` fetches what is left after a later sync. With Tor off, `.upToDate` still
+  comes after them; see MIGRATING.md.
+- With Tor on, a transparent output found by those later fetches is locked until the server's answer shows whether
+  it was spent, for 100 blocks at most. `AccountBalance.unshielded` counts it, and
+  `Synchronizer.proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` leaves it out.
+- `performMigrationBroadcast(accountUUID:_:options:)` and `submitNoteSplit(accountUUID:proposal:usk:options:)` on
+  `SlipstreamSynchronizer` hold those later fetches back until they return. The server would otherwise be asked for
+  the wallet's earlier transactions next to the new one, and could link them by their timing. With Tor on, a call
+  can first wait for the fetches in progress to stop, a batch of 256 transactions at most. The check that throws
+  `migrationBroadcastDuringSync` comes after that wait, and a call whose task is cancelled by then throws
+  `CancellationError` and sends nothing.
+- With Tor on or off, a request for the history of a transparent address that fails in transport is sent once more
+  on a fresh connection and is then left for a later sync, and the sync goes on. `.upToDate` can therefore come
+  with the history of one or two addresses not read yet.
 
 ## Fixed
 

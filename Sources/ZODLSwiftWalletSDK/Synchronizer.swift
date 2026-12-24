@@ -1711,6 +1711,12 @@ public protocol Synchronizer: AnyObject {
     /// and not submitted, and a server whose height cannot be read gets nothing: the result is
     /// ``MigrationTransferResult/networkError(retryable:)`` and nothing was signed or recorded.
     ///
+    /// On `SlipstreamSynchronizer` with Tor on, the call first waits for the transaction details the
+    /// engine is fetching after a sync, a batch of 256 transactions at most, and holds the rest back
+    /// until it returns. The server would otherwise be asked for the wallet's earlier transactions
+    /// next to the new one, and could link them by their timing. Stopping the synchronizer ends that
+    /// wait. A call whose task is cancelled by then throws `CancellationError` and sends nothing.
+    ///
     /// - Parameters:
     ///   - accountUUID: the account whose note split is being submitted.
     ///   - proposal: the note-split proposal to sign and broadcast, from ``prepareNoteSplit(accountUUID:)``.
@@ -1926,6 +1932,12 @@ public protocol Synchronizer: AnyObject {
     /// be read gets nothing either: no transaction is taken, and the result is
     /// ``MigrationTransferResult/networkError(retryable:)``, so the next crank offers the
     /// instruction again.
+    ///
+    /// On `SlipstreamSynchronizer` with Tor on, the call first waits for the transaction details the
+    /// engine is fetching after a sync, a batch of 256 transactions at most, and holds the rest back
+    /// until it returns. The server would otherwise be asked for the wallet's earlier transactions
+    /// next to the new one, and could link them by their timing. Stopping the synchronizer ends that
+    /// wait. A call whose task is cancelled by then throws `CancellationError` and sends nothing.
     ///
     /// - Parameters:
     ///   - accountUUID: the account the instruction belongs to.

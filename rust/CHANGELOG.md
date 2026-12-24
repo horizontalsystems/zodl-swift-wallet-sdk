@@ -8,6 +8,12 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `zcashlc_slipstream_broadcast_guard_waiter`, `zcashlc_slipstream_broadcast_guard_wait` and
+  `zcashlc_slipstream_broadcast_guard_free`, with the opaque types `FfiSlipstreamBroadcastGuardWaiter` and
+  `FfiSlipstreamBroadcastGuard`: hold back the lookups the engine makes after `state` 3 with Tor on while a
+  migration broadcast is sent. The server could otherwise link the two by their timing. The first call returns at
+  once and is the only one that needs the handle. The second blocks until the lookups in progress have stopped and
+  always consumes the waiter; check for a running sync after it. Free the guard when the broadcast has returned.
 - `zcashlc_tor_http_get_bounded_with_timeout`, `zcashlc_tor_http_post_bounded_with_timeout` and
   `zcashlc_tor_http_post_once_bounded_with_timeout`: the bounded GET, POST and sent-once POST with a trailing
   `uint64_t timeout_ms` that bounds the whole call, retries and body included; the body is read under that
@@ -24,6 +30,17 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Slipstream engine is `zodl-slipstream` 0.10.0 (was 0.9.0; see its changelog, section "0.10.0"). With Tor
+  on, `state` in `FfiSlipstreamSnapshot` becomes `3` (done) when the blocks are scanned; the memos, sent outputs
+  and fees of transactions that cannot spend a transparent output of the wallet are stored after that, which
+  moves `tx_set_version`. They were stored before `3` until now: read the transactions again whenever
+  `tx_set_version` moves, also in state `3`. A handle closed at `3` leaves the rest to a later sync. A
+  transparent output those later fetches find is locked until the server's answer shows whether it was spent, for
+  100 blocks at most: `unshielded` counts it and `zcashlc_propose_shielding` leaves it out. With Tor off, `3` still
+  comes after all of them. With Tor on or off, a request for the history of a transparent address that fails in
+  transport is sent once more and is then left for a later sync, so `3` can come with the history of one or two
+  addresses not read yet. The Tor runtimes can use Tor's congestion control on circuits to an exit. The struct
+  layout and the signatures of the existing functions are unchanged.
 - The Tor runtimes (`zcashlc_create_tor_runtime`, `zcashlc_tor_startup_begin_v1`) give a connect, the Tor
   stream and its TLS handshake, 15 s instead of 30 s. `zcashlc_tor_connect_to_lightwalletd` and
   `zcashlc_tor_connect_to_lightwalletd_with_timeout` make at most two attempts of 20 s, each on a fresh

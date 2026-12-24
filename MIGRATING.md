@@ -1,5 +1,39 @@
 # Migrating from previous versions to _Unreleased_
 
+## `.upToDate` with Tor on comes before the last transaction details
+
+With Tor on, `SlipstreamSynchronizer` now reports `.upToDate` when the blocks are scanned. The shielded balances
+are ready then. The memos, sent outputs and fees of transactions that cannot spend a transparent output of the
+wallet follow: `eventStream` sends `foundTransactions` when some are stored. Before, they were fetched first, so a
+sync took longer to finish. With Tor off, `.upToDate` still comes after them.
+
+Code that reads transactions only when the status becomes `.upToDate` reads them again on `foundTransactions`:
+
+```swift
+// Before: enough, because every detail was stored by then
+synchronizer.stateStream
+    .map(\.syncStatus)
+    .removeDuplicates()
+    .filter { $0 == .upToDate }
+    .sink { _ in reloadTransactions() }
+
+// After: also reload when more details arrive
+synchronizer.eventStream
+    .sink { event in
+        if case .foundTransactions = event { reloadTransactions() }
+    }
+```
+
+An app that stops the synchronizer at `.upToDate`, for example at the end of a background task, loses nothing: what
+is left is fetched after a later sync that is left running. Until then those transactions show no memo, sent output
+or fee.
+
+`performMigrationBroadcast(accountUUID:_:options:)` and `submitNoteSplit(accountUUID:proposal:usk:options:)` hold
+these later fetches back while they run. With Tor on, such a call can take longer to begin, because it waits for the
+batch being fetched, 256 transactions at most. An app that gives a migration broadcast a time limit has to allow for
+that. Stopping the synchronizer ends the wait. A call whose task is cancelled by the time the wait ends throws
+`CancellationError` and sends nothing.
+
 ## Tor HTTP requests end within `timeoutInterval`
 
 `TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`,

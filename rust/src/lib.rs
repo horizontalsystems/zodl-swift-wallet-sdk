@@ -11630,6 +11630,106 @@ pub unsafe extern "C" fn zcashlc_slipstream_notify_tx_change(
     unwrap_exc_or(res, false)
 }
 
+/// A broadcast guard that is counted but may not be ready yet, from
+/// [`zcashlc_slipstream_broadcast_guard_waiter`]. Pass it to
+/// [`zcashlc_slipstream_broadcast_guard_wait`] exactly once.
+pub struct FfiSlipstreamBroadcastGuardWaiter {
+    waiter: slipstream_core::BroadcastGuardWaiter,
+}
+
+/// A broadcast guard that is ready, from [`zcashlc_slipstream_broadcast_guard_wait`]. Release it
+/// with [`zcashlc_slipstream_broadcast_guard_free`] once the broadcast has returned.
+pub struct FfiSlipstreamBroadcastGuard {
+    _guard: slipstream_core::BroadcastGuard,
+}
+
+/// Asks the engine to hold back its late transaction lookups for a broadcast: the first of three
+/// calls around a migration broadcast.
+///
+/// With Tor on, the engine fetches the details of the wallet's own transactions by transaction id
+/// after a sync is reported done (`state` 3). A broadcast sent meanwhile reaches the same server at
+/// the same time, which lets the server link the new transaction to the wallet's earlier ones. From
+/// this call until the guard is freed, no such run starts and a run in progress stops at its next
+/// safe point. Sync passes, stops and frees of the handle are not held back. With Tor off nothing is
+/// fetched late, and the guard is ready at once.
+///
+/// Returns at once. Only this call needs the handle: the wait and the release may overlap any other
+/// call on it, and stay valid after [`zcashlc_slipstream_free`]. Returns null on a null handle or an
+/// internal panic.
+///
+/// # Safety
+///
+/// - `handle` must be null, or a pointer returned by [`zcashlc_slipstream_open`] that has not
+///   previously been freed.
+/// - `handle` must not be passed to two FFI calls at the same time.
+/// - A non-null result must be passed to [`zcashlc_slipstream_broadcast_guard_wait`] exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_waiter(
+    handle: *const SlipstreamHandle,
+) -> *mut FfiSlipstreamBroadcastGuardWaiter {
+    let handle = AssertUnwindSafe(handle);
+    let res = catch_panic(|| {
+        // SAFETY: null, or a live handle that no other call uses (caller contract).
+        let Some(handle) = (unsafe { handle.as_ref() }) else {
+            return Ok(std::ptr::null_mut());
+        };
+        Ok(Box::into_raw(Box::new(FfiSlipstreamBroadcastGuardWaiter {
+            waiter: handle.inner.broadcast_guard_waiter(),
+        })))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Blocks the calling thread until the guard is ready: until the run of late lookups in progress
+/// has stopped, at most the batch in flight (256 transactions) and the read of the chain tip after
+/// it. Stopping or freeing the handle ends the wait. Call it from a thread that may block.
+///
+/// Check whether the engine is syncing after this call, not before it: the guard does not hold sync
+/// passes back, and one may have started meanwhile.
+///
+/// Always consumes `waiter`. Returns null on a null waiter or an internal panic, and then no guard
+/// is held.
+///
+/// # Safety
+///
+/// - `waiter` must be null, or a pointer returned by [`zcashlc_slipstream_broadcast_guard_waiter`]
+///   that has not been passed to this function before.
+/// - A non-null result must be passed to [`zcashlc_slipstream_broadcast_guard_free`] exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_wait(
+    waiter: *mut FfiSlipstreamBroadcastGuardWaiter,
+) -> *mut FfiSlipstreamBroadcastGuard {
+    let waiter = AssertUnwindSafe(waiter);
+    let res = catch_panic(|| {
+        if waiter.is_null() {
+            return Ok(std::ptr::null_mut());
+        }
+        // SAFETY: non-null and from `Box::into_raw`, consumed once (caller contract).
+        let waiter = unsafe { Box::from_raw(*waiter) };
+        Ok(Box::into_raw(Box::new(FfiSlipstreamBroadcastGuard {
+            _guard: waiter.waiter.wait(),
+        })))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Releases a broadcast guard. Guards are counted: the engine resumes its late lookups after the
+/// last one is released, no sooner than 5 s later. No-op on null.
+///
+/// # Safety
+///
+/// - `guard` must be null, or a pointer returned by [`zcashlc_slipstream_broadcast_guard_wait`] that
+///   has not previously been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_free(
+    guard: *mut FfiSlipstreamBroadcastGuard,
+) {
+    if !guard.is_null() {
+        // SAFETY: non-null and from `Box::into_raw`, freed once (caller contract).
+        drop(unsafe { Box::from_raw(guard) });
+    }
+}
+
 /// [API v2.1 E-6] The engine-owned wallet-provisioning anchor (policy in slipstream-core
 /// `anchor.rs`): the chain facts a host needs BEFORE creating/restoring a wallet, with the
 /// offline fallback policy INSIDE — no host re-implements provisioning math.
@@ -14147,7 +14247,7 @@ mod tor_startup_ffi_tests {
         assert_eq!((snapshot.generation, snapshot.status), (19, 4));
     }
 
-    fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
+    pub(super) fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
         let (dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         let handle = unsafe {
@@ -14545,6 +14645,57 @@ mod tor_startup_ffi_tests {
             zcashlc_slipstream_stop(handle);
             zcashlc_slipstream_tor_startup_free_v1(startup);
             zcashlc_slipstream_free(handle);
+        }
+    }
+}
+
+#[cfg(test)]
+mod slipstream_broadcast_guard_ffi_tests {
+    use super::tor_startup_ffi_tests::open;
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn null_arguments_give_no_guard() {
+        unsafe {
+            assert!(zcashlc_slipstream_broadcast_guard_waiter(ptr::null()).is_null());
+            assert!(zcashlc_slipstream_broadcast_guard_wait(ptr::null_mut()).is_null());
+            zcashlc_slipstream_broadcast_guard_free(ptr::null_mut());
+        }
+    }
+
+    /// Nothing is fetched on a handle that runs no session, so its guards are ready at once, and
+    /// several can be held together.
+    #[test]
+    fn guards_on_an_idle_handle_are_ready_at_once() {
+        let (_dir, handle) = open();
+        unsafe {
+            let first = zcashlc_slipstream_broadcast_guard_wait(
+                zcashlc_slipstream_broadcast_guard_waiter(handle),
+            );
+            let second = zcashlc_slipstream_broadcast_guard_wait(
+                zcashlc_slipstream_broadcast_guard_waiter(handle),
+            );
+            assert!(!first.is_null());
+            assert!(!second.is_null());
+            zcashlc_slipstream_broadcast_guard_free(first);
+            zcashlc_slipstream_broadcast_guard_free(second);
+            zcashlc_slipstream_free(handle);
+        }
+    }
+
+    /// Only the first call needs the handle: a wallet that closes the engine while a broadcast
+    /// waits, or while it is sent, neither strands the wait nor invalidates the guard.
+    #[test]
+    fn a_wait_and_a_guard_outlive_the_handle() {
+        let (_dir, handle) = open();
+        unsafe {
+            let waiter = zcashlc_slipstream_broadcast_guard_waiter(handle);
+            assert!(!waiter.is_null());
+            zcashlc_slipstream_free(handle);
+            let guard = zcashlc_slipstream_broadcast_guard_wait(waiter);
+            assert!(!guard.is_null());
+            zcashlc_slipstream_broadcast_guard_free(guard);
         }
     }
 }
