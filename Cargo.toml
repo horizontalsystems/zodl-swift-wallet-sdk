@@ -163,8 +163,8 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 # With Tor on, 0.10 fetches transactions over a pool of circuits and leaves the details of those
 # that cannot spend a transparent output until the scan is done, and it builds Arti with congestion
 # control. It carries the post-quantum engine (zodl-ohttp-client 2.7.0, the release this package
-# uses), is built against the librustzcash releases below, and comes from its release candidate
-# through `[patch.crates-io]` below. Since 0.7.0 it reports a catch-up's own progress (MOB-2651),
+# uses), is built against the librustzcash releases below, and comes from its release tag through
+# `[patch.crates-io]` below. Since 0.7.0 it reports a catch-up's own progress (MOB-2651),
 # and since 0.6.0 it sends the fixed OHTTP User-Agent that every Zodl client sends.
 slipstream-core = { version = "0.10", package = "zodl-slipstream" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
@@ -294,18 +294,16 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Slipstream 0.10.0 is not released yet, so it comes from the head of its release candidate, by
-# revision, from the private repository, and zodl-slipstream-gpuhash, a path dependency in that
-# repository, comes from the same revision with the same 0.1.2 code as on crates.io. It builds
-# against the librustzcash releases this package uses and carries the post-quantum engine: the TLS
-# provider with X25519MLKEM768 (`tls::install_default_crypto_provider`), the version 2 envelope
-# installation this package hands its verifiers to (`envelope_v2::install_verifier`), the engine's
-# sender-context pool and the typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client
-# =2.7.0 from crates.io with the same two features as this package, so the graph keeps one copy of
-# that crate. Before this package is released, replace the revision with the released 0.10.0: its
-# public release tag, or no patch at all once zodl-slipstream 0.10.0 or a later 0.10 release is on
-# crates.io.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal.git", rev = "5610b6f5afb4f8f1e5087f0ef898d1becbc456bf" }
+# Slipstream 0.10.0 is not on crates.io yet, so it comes from its signed release tag in the public
+# repository, and zodl-slipstream-gpuhash, a path dependency in that repository, comes from the
+# same tag with the same 0.1.2 code as on crates.io. The release builds against the librustzcash
+# releases this package uses and carries the post-quantum engine: the TLS provider with
+# X25519MLKEM768 (`tls::install_default_crypto_provider`), the version 2 envelope installation this
+# package hands its verifiers to (`envelope_v2::install_verifier`), the engine's sender-context
+# pool and the typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client =2.7.0 from
+# crates.io with the same two features as this package, so the graph keeps one copy of that crate.
+# Remove this patch once zodl-slipstream 0.10.0 or a later 0.10 release is on crates.io.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream", tag = "zodl_slipstream-0.10.0" }
 
 # The Ledger engine and the coinholder voting stack name the librustzcash types in their APIs, so
 # they have to be built against the same librustzcash crates as this package. No crates.io release
