@@ -193,13 +193,14 @@ pub unsafe extern "C" fn zcashlc_tor_startup_begin_v1(
             std::slice::from_raw_parts(tor_dir, tor_dir_len)
         }));
         let job = StartupJob::begin(deadline, move |runtime| async move {
-            let client = zcash_client_backend::tor::Client::create(
+            let client = zcash_client_backend::tor::Client::create_with_timeouts(
                 &dir,
                 |permissions: &mut fs_mistrust::MistrustBuilder| {
                     if cfg!(target_os = "ios") {
                         permissions.dangerously_trust_everyone();
                     }
                 },
+                super::client_timeouts(),
             )
             .await
             .map_err(|_| ())?;

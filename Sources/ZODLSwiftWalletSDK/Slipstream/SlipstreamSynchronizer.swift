@@ -2577,10 +2577,19 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             guard await sdkFlags.exchangeRateEnabled else { return }
             let torClient = initializer.container.resolve(TorClient.self)
             do {
-                try await sdkFlags.routeAdmission.withLease {
-                    let isolatedClient = try await torClient.isolatedClient()
-                    exchangeRateSubject.send(try await isolatedClient.getExchangeRateUSD())
+                // A lease per attempt, so a Tor switch waits for one attempt only and a fenced route ends the
+                // fetch; a fresh isolated client per attempt, so a retry gets other circuits.
+                let rate = try await ExchangeRateFetch.run(
+                    shouldAttempt: { await sdkFlags.exchangeRateEnabled },
+                    endsFetch: { $0 is TorTransitionState.Failure }
+                ) { _, timeout in
+                    try await sdkFlags.routeAdmission.withLease {
+                        let isolatedClient = try await torClient.isolatedClient()
+                        return try await isolatedClient.getExchangeRateUSD(timeoutMilliseconds: timeout)
+                    }
                 }
+                guard await sdkFlags.exchangeRateEnabled else { return }
+                exchangeRateSubject.send(rate)
             } catch {
                 // swallow exchange rate fetch errors (best-effort)
             }
@@ -2839,7 +2848,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     // "MARK: Migration" section exactly. The two members that can broadcast (`submitNoteSplit`,
     // `performMigrationBroadcast`) are guarded here by `throwIfSyncingForMigrationBroadcast()`
     // -- an advisory point-in-time check, not a hard mutual-exclusion lock: sync and migration
-    // broadcasts must never share a session, and hosts still sequence sessions themselves.
+    // broadcasts must never share a session, and hosts still sequence sessions themselves. The
+    // engine's transaction lookups after a sync are held back for them, too
+    // (`withMigrationBroadcastAdmission(_:)`).
     // `proveMigrationTransactions` is deliberately NOT guarded: proving is what a SYNC session is
     // for. Neither is `takeMigrationPreparation`, which only RETRIEVES -- a proved preparation's
     // submission is the app's own ordinary path, not a delivery session of the engine's.
@@ -2923,9 +2934,8 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         usk: UnifiedSpendingKey,
         options: MigrationNetworkPrivacyOptions
     ) async throws -> MigrationTransferResult {
-        return try await routeAdmission.withLease {
-            try throwIfSyncingForMigrationBroadcast()
-            return try await migrationHost.migration(for: accountUUID).submitNoteSplit(proposal: proposal, usk: usk, options: options)
+        try await withMigrationBroadcastAdmission {
+            try await migrationHost.migration(for: accountUUID).submitNoteSplit(proposal: proposal, usk: usk, options: options)
         }
     }
 
@@ -2948,12 +2958,12 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         try await migrationHost.migration(for: accountUUID).residualAfterMigration()
     }
 
-    public func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
-        try await migrationHost.migration(for: accountUUID).lockMigrationResidual()
+    public func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
+        try await migrationHost.migration(for: accountUUID).lockMigrationResidual(sourcePool: sourcePool)
     }
 
-    public func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
-        try await migrationHost.migration(for: accountUUID).unlockMigrationResidual()
+    public func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
+        try await migrationHost.migration(for: accountUUID).unlockMigrationResidual(sourcePool: sourcePool)
     }
 
     public func estimateMigrationRuns(accountUUID: AccountUUID) async throws -> MigrationRunEstimate {
@@ -2969,9 +2979,8 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         _ instruction: MigrationBroadcastInstruction,
         options: MigrationNetworkPrivacyOptions
     ) async throws -> MigrationTransferResult {
-        return try await routeAdmission.withLease {
-            try throwIfSyncingForMigrationBroadcast()
-            return try await migrationHost.migration(for: accountUUID).performBroadcast(instruction, options: options)
+        try await withMigrationBroadcastAdmission {
+            try await migrationHost.migration(for: accountUUID).performBroadcast(instruction, options: options)
         }
     }
 
@@ -3073,6 +3082,25 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         batchSignResponse: Data
     ) async throws -> [MigrationSignedTransferPczt] {
         try await initializer.rustBackend.migrationKeystoneApplyBatchSignatures(pczts: pczts, batchSignResponse: batchSignResponse)
+    }
+
+    /// Runs one migration broadcast apart from the wallet's own traffic: with the engine's late
+    /// transaction lookups held back until it returns, and only while no sync is running.
+    ///
+    /// The order matters twice. The guard does not hold sync passes back, so the sync check comes
+    /// after the wait for it. And the wait stays outside the route lease, because a Tor switch
+    /// drains every lease before it stops the engine, and that stop is what ends a long wait.
+    private func withMigrationBroadcastAdmission(
+        _ broadcast: () async throws -> MigrationTransferResult
+    ) async throws -> MigrationTransferResult {
+        let broadcastGuard = try await engine.broadcastGuard()
+        defer { broadcastGuard?.release() }
+        // The wait does not end early for a caller that gave up, so nothing is sent for one after it.
+        try Task.checkCancellation()
+        return try await routeAdmission.withLease {
+            try throwIfSyncingForMigrationBroadcast()
+            return try await broadcast()
+        }
     }
 
     /// Throws ``ZcashError/migrationBroadcastDuringSync`` when the synchronizer is actively syncing.

@@ -466,6 +466,14 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         }
     }
 
+    /// The FFI's name for the pool whose leftover notes are locked or unlocked.
+    private func ffiResidualPool(_ sourcePool: MigrationSourcePool) -> FfiMigrationSourcePool {
+        switch sourcePool {
+        case .orchard: return FfiMigrationSourcePool_Orchard
+        case .sapling: return FfiMigrationSourcePool_Sapling
+        }
+    }
+
     private func proposeSendMaxTransfer(
         accountUUID: AccountUUID,
         address: String,
@@ -2630,12 +2638,13 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
         let locked = zcashlc_migration_lock_residual(
             dbData.0,
             dbData.1,
             accountUUID.id,
-            networkType.networkId
+            networkType.networkId,
+            ffiResidualPool(sourcePool)
         )
 
         // Unlike the ambiguous sentinels above, `-1` here means only "error": `0` is the
@@ -2650,12 +2659,13 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     @DBActor
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
         let unlocked = zcashlc_migration_unlock_residual(
             dbData.0,
             dbData.1,
             accountUUID.id,
-            networkType.networkId
+            networkType.networkId,
+            ffiResidualPool(sourcePool)
         )
 
         // `-1` means only "error" (`0` is the legitimate "nothing was locked" answer).

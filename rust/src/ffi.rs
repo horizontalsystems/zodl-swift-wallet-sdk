@@ -493,8 +493,8 @@ pub struct Balance {
     /// additional scanning.
     value_pending_spendability: i64,
 
-    /// The value in the account that is currently locked by an explicit output lock (e.g. the
-    /// migration residual locked via `zcashlc_migration_lock_residual`) and therefore excluded
+    /// The value in the account that is currently locked by an explicit output lock (e.g. a
+    /// migration leftover locked via `zcashlc_migration_lock_residual`) and therefore excluded
     /// from `spendable_value`. Locked value still belongs to the account: it is part of the
     /// account's total (the sum of this struct's fields), it just cannot be selected for spending
     /// until it is unlocked.
@@ -1112,6 +1112,20 @@ pub enum SendMaxLane {
     OrchardMigrationSweep,
     /// The immediate migration sweep of the account's spendable Sapling notes into Ironwood.
     SaplingMigrationSweep,
+}
+
+/// Selects the pool whose migration leftover `zcashlc_migration_lock_residual` locks and
+/// `zcashlc_migration_unlock_residual` unlocks.
+///
+/// cbindgen:prefix-with-name
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "only C callers construct the variants")]
+pub enum MigrationSourcePool {
+    /// The account's Orchard notes.
+    Orchard,
+    /// The account's Sapling notes.
+    Sapling,
 }
 
 /// Metadata about the status of a transaction obtained by inspecting the chain state.

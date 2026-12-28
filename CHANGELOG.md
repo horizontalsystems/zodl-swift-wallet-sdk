@@ -6,6 +6,81 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.2.0 - 2026-12-24
+
+## Added
+
+- `Synchronizer.lockMigrationResidual(accountUUID:sourcePool:)` and
+  `Synchronizer.unlockMigrationResidual(accountUUID:sourcePool:)`, so the migration leftover can be locked and
+  unlocked in Orchard or in Sapling.
+- `TorClient.getExchangeRateUSD(timeoutMilliseconds:)`: one attempt at the ZEC/USD rate that ends within
+  `timeoutMilliseconds` (30 seconds by default). Calls of `getExchangeRateUSD()` compile unchanged and now end
+  within 30 seconds; they had no deadline of their own.
+
+## Changed
+
+- `unlockMigrationResidual(accountUUID:)` releases only the locks `lockMigrationResidual` placed on Orchard
+  notes; it released every output lock of the account before.
+- The `Synchronizer` requirements are now the two-argument forms. Callers of
+  `lockMigrationResidual(accountUUID:)` and `unlockMigrationResidual(accountUUID:)` compile unchanged and act on
+  Orchard, because these are now protocol extension methods that forward `.orchard`. A conformer or test double
+  that implements only a one-argument form still compiles, but that method no longer satisfies a requirement; see
+  MIGRATING.md.
+- `TorClient.httpRequest(for:maxBytes:retryLimit:)`, and with it `Synchronizer.httpRequestOverTor(for:retryLimit:)`
+  and `httpRequestOverTor(for:maxBytes:retryLimit:)`, end within `request.timeoutInterval`, the retries and the
+  body included: 60 seconds for a `URLRequest` that does not set it. Starting Tor, when it is not running yet,
+  is not included. Before, each of up to `retryLimit + 1`
+  attempts had the Tor client's own connect, request and body deadlines. A caller that needs longer, for a large
+  download, sets a longer `timeoutInterval`; see MIGRATING.md.
+- `SlipstreamSynchronizer` and `SlipstreamEngine` run `zodl-slipstream` 0.10.0 (was 0.9.0; see its changelog,
+  section "0.10.0"). The SDK's Tor circuits to an exit, those of `TorClient` included, can now use Tor's
+  congestion control; there is nothing to change for it.
+- With Tor on, `SynchronizerState.syncStatus` on `SlipstreamSynchronizer` becomes `.upToDate` when the blocks are
+  scanned. The memos, sent outputs and fees of transactions that cannot spend a transparent output of the wallet
+  are stored after that and announced by `SynchronizerEvent.foundTransactions`; before, they were fetched first.
+  Code that reads transactions once at `.upToDate` must read them again on `foundTransactions`, and a
+  synchronizer stopped at `.upToDate` fetches what is left after a later sync. With Tor off, `.upToDate` still
+  comes after them; see MIGRATING.md.
+- With Tor on, a transparent output found by those later fetches is locked until the server's answer shows whether
+  it was spent, for 100 blocks at most. `AccountBalance.unshielded` counts it, and
+  `Synchronizer.proposeShielding(accountUUID:shieldingThreshold:memo:transparentReceiver:)` leaves it out.
+- `performMigrationBroadcast(accountUUID:_:options:)` and `submitNoteSplit(accountUUID:proposal:usk:options:)` on
+  `SlipstreamSynchronizer` hold those later fetches back until they return. The server would otherwise be asked for
+  the wallet's earlier transactions next to the new one, and could link them by their timing. With Tor on, a call
+  can first wait for the fetches in progress to stop, a batch of 256 transactions at most. The check that throws
+  `migrationBroadcastDuringSync` comes after that wait, and a call whose task is cancelled by then throws
+  `CancellationError` and sends nothing.
+- With Tor on or off, a request for the history of a transparent address that fails in transport is sent once more
+  on a fresh connection and is then left for a later sync, and the sync goes on. `.upToDate` can therefore come
+  with the history of one or two addresses not read yet.
+
+## Fixed
+
+- A lightwalletd connect over Tor (a server that is not an OHTTP gateway) gives up after at most two attempts of
+  20 seconds, each on a fresh circuit; a stuck circuit could hold it for 90 seconds.
+- The Orchard migration's broadcasts over Tor ride the synchronizer's Tor client, on isolated circuits, instead of a
+  second Tor client in a `migration_tor` subdirectory of the Tor directory, which bootstrapped on its own. That
+  subdirectory is deleted at the next migration broadcast over Tor; a wallet that makes none keeps it, unused. Two synchronizers of one Tor directory in the process share one Tor client too.
+- A lightwalletd connect over Tor no longer holds the `TorClient` it connects from while it connects, so the other
+  Tor calls of the synchronizer do not wait for it.
+- The Tor connections of a transaction's group, opened to fetch it, are closed after 10 minutes; one stayed open
+  for each transaction fetched for the life of the synchronizer.
+- The ZEC/USD rate over Tor (`refreshExchangeRateUSD()`, `exchangeRateUSDStream`) is fetched again after a failed
+  attempt, up to 3 attempts within 60 seconds, each on a fresh isolated client and, in `SlipstreamSynchronizer`,
+  under a route lease of its own. No attempt starts once the rate is turned off. Within an attempt, an exchange that
+  does not answer is cut before the attempt's deadline and counts as one failed source, so the others still give a
+  rate. It made one attempt with no deadline before.
+
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3702500.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3707500.json
+````
+
 # 9.1.0 - 2026-12-21
 
 ## Added

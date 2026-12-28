@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::{Infallible, TryFrom, TryInto};
 use std::error::Error;
 use std::ffi::{CStr, CString, OsStr};
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::AssertUnwindSafe;
@@ -124,6 +124,7 @@ mod migration_finalize;
 mod migration_gate;
 mod migration_keystone;
 mod migration_plan_cache;
+mod migration_residual;
 mod migration_turnstile;
 mod ohttp;
 mod ohttp_config;
@@ -5624,6 +5625,108 @@ pub unsafe extern "C" fn zcashlc_tor_http_post_once_bounded(
     }
 }
 
+/// Makes an HTTP GET request over Tor as [`zcashlc_tor_http_get_bounded`] does, within
+/// `timeout_ms` milliseconds for the whole call: every attempt, the retries and the body. A zero
+/// timeout fails without sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_get_bounded`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_tor_http_get_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    retry_limit: u8,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_get_impl(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            retry_limit,
+            Some(timeout_ms),
+            Some(max_bytes),
+        )
+    }
+}
+
+/// Makes an HTTP POST request over Tor as [`zcashlc_tor_http_post_bounded`] does, within
+/// `timeout_ms` milliseconds for the whole call. A zero timeout fails without sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_post_bounded`].
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zcashlc_tor_http_post_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    retry_limit: u8,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            retry_limit,
+            |res| {
+                res.is_err()
+                    .then_some(zcash_client_backend::tor::http::Retry::Same)
+            },
+            Some(timeout_ms),
+        )
+    }
+}
+
+/// Makes an HTTP POST request over Tor as [`zcashlc_tor_http_post_once_bounded`] does (sent
+/// once), within `timeout_ms` milliseconds for the whole call. A zero timeout fails without
+/// sending.
+///
+/// # Safety
+///
+/// Same safety requirements as [`zcashlc_tor_http_post_once_bounded`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_tor_http_post_once_bounded_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    max_bytes: usize,
+    timeout_ms: u64,
+) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            TOR_HTTP_UNSENT_RETRIES,
+            retry_if_unsent,
+            Some(timeout_ms),
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn tor_http_post_bounded_impl(
     tor_runtime: *mut TorRuntime,
@@ -5638,6 +5741,39 @@ unsafe fn tor_http_post_bounded_impl(
         Result<http::StatusCode, &zcash_client_backend::tor::Error>,
     ) -> Option<zcash_client_backend::tor::http::Retry>,
 ) -> *mut ffi::HttpResponseBytes {
+    unsafe {
+        tor_http_post_bounded_impl_with_timeout(
+            tor_runtime,
+            url,
+            headers,
+            headers_len,
+            body,
+            body_len,
+            max_bytes,
+            retry_limit,
+            retry_filter,
+            None,
+        )
+    }
+}
+
+/// [`tor_http_post_bounded_impl`] under `timeout_ms` for the whole call when it is set; the body is
+/// then read under that deadline instead of the legacy 60 s one, as for a GET.
+#[allow(clippy::too_many_arguments)]
+unsafe fn tor_http_post_bounded_impl_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    url: *const c_char,
+    headers: *const ffi::HttpRequestHeader,
+    headers_len: usize,
+    body: *const u8,
+    body_len: usize,
+    max_bytes: usize,
+    retry_limit: u8,
+    retry_filter: impl Fn(
+        Result<http::StatusCode, &zcash_client_backend::tor::Error>,
+    ) -> Option<zcash_client_backend::tor::http::Retry>,
+    timeout_ms: Option<u64>,
+) -> *mut ffi::HttpResponseBytes {
     set_tor_http_outcome(FfiTorHttpOutcome {
         kind: 3,
         ..Default::default()
@@ -5646,6 +5782,9 @@ unsafe fn tor_http_post_bounded_impl(
     let retry_filter = AssertUnwindSafe(retry_filter);
 
     let res = catch_panic(|| {
+        if timeout_ms == Some(0) {
+            return Err(anyhow::Error::new(tor::http::ZeroHttpTimeout));
+        }
         let tor_runtime =
             unsafe { tor_runtime.as_mut() }.ok_or_else(|| anyhow!("A Tor runtime is required"))?;
 
@@ -5668,10 +5807,11 @@ unsafe fn tor_http_post_bounded_impl(
             |res: Result<http::StatusCode, &zcash_client_backend::tor::Error>| (*retry_filter)(res);
 
         let client = tor_runtime.client();
-        let response = tor_runtime.runtime().block_on(tor_http_with_body_guard(
+        let response = tor_runtime.runtime().block_on(tor_http_get_response(
             max_bytes,
+            timeout_ms,
             retry_filter,
-            |guard| async move {
+            |guard, explicit_deadline| async move {
                 client
                     .http_post(
                         url,
@@ -5681,7 +5821,7 @@ unsafe fn tor_http_post_bounded_impl(
                             })
                         },
                         body,
-                        |body| guard.parse_get(body, false),
+                        |body| guard.parse_get(body, explicit_deadline),
                         retry_limit,
                         |res| guard.filter(res),
                     )
@@ -6874,6 +7014,48 @@ pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd(
 
         ffi::Decimal::from_rust(rate)
             .ok_or_else(|| anyhow!("Exchange rate has too many significant figures: {}", rate))
+    });
+    unwrap_exc_or(
+        res,
+        ffi::Decimal::from_rust(rust_decimal::Decimal::NEGATIVE_ONE).expect("fits"),
+    )
+}
+
+/// Fetches the current ZEC-USD exchange rate over Tor, as [`zcashlc_get_exchange_rate_usd`] does,
+/// within `timeout_ms` milliseconds for the whole call: the caller cannot interrupt a blocked
+/// native call any other way. Each exchange's query is cut a tenth of the deadline earlier, so a
+/// silent exchange counts as one failed source and the others still give a rate. A zero timeout
+/// fails without fetching.
+///
+/// Returns a negative value on error.
+///
+/// # Safety
+///
+/// As for [`zcashlc_get_exchange_rate_usd`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_get_exchange_rate_usd_with_timeout(
+    tor_runtime: *mut TorRuntime,
+    timeout_ms: u64,
+) -> ffi::Decimal {
+    let tor_runtime = AssertUnwindSafe(tor_runtime);
+
+    let res = catch_panic(|| {
+        use tor::http::ExchangeRateError;
+
+        let timeout = NonZeroU64::new(timeout_ms).ok_or(ExchangeRateError::ZeroTimeout)?;
+        let tor_runtime = unsafe { tor_runtime.as_mut() }.ok_or(ExchangeRateError::NoRuntime)?;
+
+        let start = tokio::time::Instant::now();
+        let rate = tor_runtime
+            .runtime()
+            .block_on(tor::http::zec_to_usd_within(
+                tor_runtime.client(),
+                &mut system_rng(),
+                start,
+                timeout,
+            ))?;
+
+        Ok(ffi::Decimal::from_rust(rate).ok_or(ExchangeRateError::TooPrecise(rate))?)
     });
     unwrap_exc_or(
         res,
@@ -11448,6 +11630,106 @@ pub unsafe extern "C" fn zcashlc_slipstream_notify_tx_change(
     unwrap_exc_or(res, false)
 }
 
+/// A broadcast guard that is counted but may not be ready yet, from
+/// [`zcashlc_slipstream_broadcast_guard_waiter`]. Pass it to
+/// [`zcashlc_slipstream_broadcast_guard_wait`] exactly once.
+pub struct FfiSlipstreamBroadcastGuardWaiter {
+    waiter: slipstream_core::BroadcastGuardWaiter,
+}
+
+/// A broadcast guard that is ready, from [`zcashlc_slipstream_broadcast_guard_wait`]. Release it
+/// with [`zcashlc_slipstream_broadcast_guard_free`] once the broadcast has returned.
+pub struct FfiSlipstreamBroadcastGuard {
+    _guard: slipstream_core::BroadcastGuard,
+}
+
+/// Asks the engine to hold back its late transaction lookups for a broadcast: the first of three
+/// calls around a migration broadcast.
+///
+/// With Tor on, the engine fetches the details of the wallet's own transactions by transaction id
+/// after a sync is reported done (`state` 3). A broadcast sent meanwhile reaches the same server at
+/// the same time, which lets the server link the new transaction to the wallet's earlier ones. From
+/// this call until the guard is freed, no such run starts and a run in progress stops at its next
+/// safe point. Sync passes, stops and frees of the handle are not held back. With Tor off nothing is
+/// fetched late, and the guard is ready at once.
+///
+/// Returns at once. Only this call needs the handle: the wait and the release may overlap any other
+/// call on it, and stay valid after [`zcashlc_slipstream_free`]. Returns null on a null handle or an
+/// internal panic.
+///
+/// # Safety
+///
+/// - `handle` must be null, or a pointer returned by [`zcashlc_slipstream_open`] that has not
+///   previously been freed.
+/// - `handle` must not be passed to two FFI calls at the same time.
+/// - A non-null result must be passed to [`zcashlc_slipstream_broadcast_guard_wait`] exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_waiter(
+    handle: *const SlipstreamHandle,
+) -> *mut FfiSlipstreamBroadcastGuardWaiter {
+    let handle = AssertUnwindSafe(handle);
+    let res = catch_panic(|| {
+        // SAFETY: null, or a live handle that no other call uses (caller contract).
+        let Some(handle) = (unsafe { handle.as_ref() }) else {
+            return Ok(std::ptr::null_mut());
+        };
+        Ok(Box::into_raw(Box::new(FfiSlipstreamBroadcastGuardWaiter {
+            waiter: handle.inner.broadcast_guard_waiter(),
+        })))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Blocks the calling thread until the guard is ready: until the run of late lookups in progress
+/// has stopped, at most the batch in flight (256 transactions) and the read of the chain tip after
+/// it. Stopping or freeing the handle ends the wait. Call it from a thread that may block.
+///
+/// Check whether the engine is syncing after this call, not before it: the guard does not hold sync
+/// passes back, and one may have started meanwhile.
+///
+/// Always consumes `waiter`. Returns null on a null waiter or an internal panic, and then no guard
+/// is held.
+///
+/// # Safety
+///
+/// - `waiter` must be null, or a pointer returned by [`zcashlc_slipstream_broadcast_guard_waiter`]
+///   that has not been passed to this function before.
+/// - A non-null result must be passed to [`zcashlc_slipstream_broadcast_guard_free`] exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_wait(
+    waiter: *mut FfiSlipstreamBroadcastGuardWaiter,
+) -> *mut FfiSlipstreamBroadcastGuard {
+    let waiter = AssertUnwindSafe(waiter);
+    let res = catch_panic(|| {
+        if waiter.is_null() {
+            return Ok(std::ptr::null_mut());
+        }
+        // SAFETY: non-null and from `Box::into_raw`, consumed once (caller contract).
+        let waiter = unsafe { Box::from_raw(*waiter) };
+        Ok(Box::into_raw(Box::new(FfiSlipstreamBroadcastGuard {
+            _guard: waiter.waiter.wait(),
+        })))
+    });
+    unwrap_exc_or_null(res)
+}
+
+/// Releases a broadcast guard. Guards are counted: the engine resumes its late lookups after the
+/// last one is released, no sooner than 5 s later. No-op on null.
+///
+/// # Safety
+///
+/// - `guard` must be null, or a pointer returned by [`zcashlc_slipstream_broadcast_guard_wait`] that
+///   has not previously been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zcashlc_slipstream_broadcast_guard_free(
+    guard: *mut FfiSlipstreamBroadcastGuard,
+) {
+    if !guard.is_null() {
+        // SAFETY: non-null and from `Box::into_raw`, freed once (caller contract).
+        drop(unsafe { Box::from_raw(guard) });
+    }
+}
+
 /// [API v2.1 E-6] The engine-owned wallet-provisioning anchor (policy in slipstream-core
 /// `anchor.rs`): the chain facts a host needs BEFORE creating/restoring a wallet, with the
 /// offline fallback policy INSIDE — no host re-implements provisioning math.
@@ -13965,7 +14247,7 @@ mod tor_startup_ffi_tests {
         assert_eq!((snapshot.generation, snapshot.status), (19, 4));
     }
 
-    fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
+    pub(super) fn open() -> (tempfile::TempDir, *mut SlipstreamHandle) {
         let (dir, db) = crate::test_support::temp_wallet_db(NETWORK_ID_TESTNET);
         let host = b"127.0.0.1";
         let handle = unsafe {
@@ -14363,6 +14645,57 @@ mod tor_startup_ffi_tests {
             zcashlc_slipstream_stop(handle);
             zcashlc_slipstream_tor_startup_free_v1(startup);
             zcashlc_slipstream_free(handle);
+        }
+    }
+}
+
+#[cfg(test)]
+mod slipstream_broadcast_guard_ffi_tests {
+    use super::tor_startup_ffi_tests::open;
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn null_arguments_give_no_guard() {
+        unsafe {
+            assert!(zcashlc_slipstream_broadcast_guard_waiter(ptr::null()).is_null());
+            assert!(zcashlc_slipstream_broadcast_guard_wait(ptr::null_mut()).is_null());
+            zcashlc_slipstream_broadcast_guard_free(ptr::null_mut());
+        }
+    }
+
+    /// Nothing is fetched on a handle that runs no session, so its guards are ready at once, and
+    /// several can be held together.
+    #[test]
+    fn guards_on_an_idle_handle_are_ready_at_once() {
+        let (_dir, handle) = open();
+        unsafe {
+            let first = zcashlc_slipstream_broadcast_guard_wait(
+                zcashlc_slipstream_broadcast_guard_waiter(handle),
+            );
+            let second = zcashlc_slipstream_broadcast_guard_wait(
+                zcashlc_slipstream_broadcast_guard_waiter(handle),
+            );
+            assert!(!first.is_null());
+            assert!(!second.is_null());
+            zcashlc_slipstream_broadcast_guard_free(first);
+            zcashlc_slipstream_broadcast_guard_free(second);
+            zcashlc_slipstream_free(handle);
+        }
+    }
+
+    /// Only the first call needs the handle: a wallet that closes the engine while a broadcast
+    /// waits, or while it is sent, neither strands the wait nor invalidates the guard.
+    #[test]
+    fn a_wait_and_a_guard_outlive_the_handle() {
+        let (_dir, handle) = open();
+        unsafe {
+            let waiter = zcashlc_slipstream_broadcast_guard_waiter(handle);
+            assert!(!waiter.is_null());
+            zcashlc_slipstream_free(handle);
+            let guard = zcashlc_slipstream_broadcast_guard_wait(waiter);
+            assert!(!guard.is_null());
+            zcashlc_slipstream_broadcast_guard_free(guard);
         }
     }
 }

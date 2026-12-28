@@ -1188,27 +1188,28 @@ final class MigrationLogicTests: ZcashTestCase {
 
     // MARK: - Residual locking and the run-count estimate (delegation)
 
-    /// `lockMigrationResidual()` is a straight delegation to the welding lock call, bound to this
+    /// `lockMigrationResidual(sourcePool:)` is a straight delegation to the welding lock call, bound to this
     /// actor's own account: the total the welding reports comes back untouched.
     func testLockMigrationResidualForwardsTotalAndAccount() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDReturnValue = Zatoshi(38_000)
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi(38_000)
         let migration = makeMigration(welding: welding, account: accountA)
 
-        let locked = try await migration.lockMigrationResidual()
+        let locked = try await migration.lockMigrationResidual(sourcePool: .sapling)
 
         XCTAssertEqual(locked, Zatoshi(38_000))
-        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDReceivedAccountUUID, accountA)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountA)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
     }
 
     /// A zero locked total is a legitimate outcome (nothing was spendable, or everything spendable
     /// was already locked), not an error: it passes through unchanged.
     func testLockMigrationResidualZeroTotalPassesThrough() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDReturnValue = Zatoshi.zero
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi.zero
         let migration = makeMigration(welding: welding, account: accountA)
 
-        let locked = try await migration.lockMigrationResidual()
+        let locked = try await migration.lockMigrationResidual(sourcePool: .sapling)
 
         XCTAssertEqual(locked, Zatoshi.zero)
     }
@@ -1217,11 +1218,11 @@ final class MigrationLogicTests: ZcashTestCase {
     /// `rustMigrationLockResidual`, rethrown untouched so the caller can retry.
     func testLockMigrationResidualRethrowsWhenWeldingThrows() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDThrowableError = ZcashError.rustMigrationLockResidual("boom")
+        welding.lockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationLockResidual("boom")
         let migration = makeMigration(welding: welding, account: accountA)
 
         do {
-            _ = try await migration.lockMigrationResidual()
+            _ = try await migration.lockMigrationResidual(sourcePool: .sapling)
             XCTFail("Expected lockMigrationResidual to rethrow the welding error")
         } catch ZcashError.rustMigrationLockResidual {
             // expected
@@ -1230,26 +1231,27 @@ final class MigrationLogicTests: ZcashTestCase {
         }
     }
 
-    /// `unlockMigrationResidual()` is the release half: a straight delegation returning the
+    /// `unlockMigrationResidual(sourcePool:)` is the release half: a straight delegation returning the
     /// welding's cleared-lock count, bound to this actor's own account.
     func testUnlockMigrationResidualForwardsCountAndAccount() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.unlockMigrationResidualAccountUUIDReturnValue = 4
+        welding.unlockMigrationResidualAccountUUIDSourcePoolReturnValue = 4
         let migration = makeMigration(welding: welding, account: accountA)
 
-        let cleared = try await migration.unlockMigrationResidual()
+        let cleared = try await migration.unlockMigrationResidual(sourcePool: .sapling)
 
         XCTAssertEqual(cleared, 4)
-        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDReceivedAccountUUID, accountA)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountA)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
     }
 
     func testUnlockMigrationResidualRethrowsWhenWeldingThrows() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.unlockMigrationResidualAccountUUIDThrowableError = ZcashError.rustMigrationUnlockResidual("boom")
+        welding.unlockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationUnlockResidual("boom")
         let migration = makeMigration(welding: welding, account: accountA)
 
         do {
-            _ = try await migration.unlockMigrationResidual()
+            _ = try await migration.unlockMigrationResidual(sourcePool: .sapling)
             XCTFail("Expected unlockMigrationResidual to rethrow the welding error")
         } catch ZcashError.rustMigrationUnlockResidual {
             // expected

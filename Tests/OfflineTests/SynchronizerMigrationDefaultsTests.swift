@@ -162,6 +162,18 @@ final class SynchronizerMigrationDefaultsTests: XCTestCase {
         await assertThrowsMigrationUnimplemented { _ = try await self.synchronizer.unlockMigrationResidual(accountUUID: self.accountUUID) }
     }
 
+    func testLockMigrationResidualWithSourcePoolDefaultThrowsUnimplemented() async {
+        await assertThrowsMigrationUnimplemented {
+            _ = try await self.synchronizer.lockMigrationResidual(accountUUID: self.accountUUID, sourcePool: .sapling)
+        }
+    }
+
+    func testUnlockMigrationResidualWithSourcePoolDefaultThrowsUnimplemented() async {
+        await assertThrowsMigrationUnimplemented {
+            _ = try await self.synchronizer.unlockMigrationResidual(accountUUID: self.accountUUID, sourcePool: .sapling)
+        }
+    }
+
     func testEstimateMigrationRunsDefaultThrowsUnimplemented() async {
         await assertThrowsMigrationUnimplemented { _ = try await self.synchronizer.estimateMigrationRuns(accountUUID: self.accountUUID) }
     }

@@ -124,7 +124,9 @@ public actor TorClient {
         try? await setDormant(mode: Normal)
     }
 
-    /// Makes an HTTP request over Tor.
+    /// Makes an HTTP request over Tor. The request, its retries and its body included, ends within
+    /// `request.timeoutInterval` (60 seconds unless the request sets another value). Starting Tor, when it
+    /// is not running yet, comes before that and is not included.
     ///
     /// - Parameter maxBytes: Nonnegative maximum allowed response size in bytes (defaults to 257 MiB)
     /// - Parameter retryLimit: the maximum number of times that a failed request should be retried.
@@ -157,6 +159,7 @@ public actor TorClient {
             throw ZcashError.rustTorHttpRequest("`TorClient.httpRequest` requires a URL")
         }
 
+        let timeoutMilliseconds = Self.totalTimeoutMilliseconds(of: request)
         let headers = request.allHTTPHeaderFields ?? [:]
         // Duplicate the header names and values into C strings.
         let cHeadersMut = headers.map { key, value in
@@ -178,28 +181,30 @@ public actor TorClient {
         try cHeaders.withUnsafeBufferPointer { headersPtr in
             switch request.httpMethod?.lowercased() {
             case "get":
-                responsePtr = zcashlc_tor_http_get_bounded(
+                responsePtr = zcashlc_tor_http_get_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
                     UInt(headersPtr.count),
                     retryLimit,
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             case "post" where postOnce:
                 let data = request.httpBody ?? Data()
-                responsePtr = zcashlc_tor_http_post_once_bounded(
+                responsePtr = zcashlc_tor_http_post_once_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
                     UInt(headersPtr.count),
                     data.bytes,
                     UInt(data.count),
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             case "post":
                 let data = request.httpBody ?? Data()
-                responsePtr = zcashlc_tor_http_post_bounded(
+                responsePtr = zcashlc_tor_http_post_bounded_with_timeout(
                     runtime,
                     [CChar](url.absoluteString.utf8CString),
                     headersPtr.baseAddress,
@@ -207,7 +212,8 @@ public actor TorClient {
                     data.bytes,
                     UInt(data.count),
                     retryLimit,
-                    UInt(maxBytes)
+                    UInt(maxBytes),
+                    timeoutMilliseconds
                 )
             default:
                 throw ZcashError.rustTorHttpRequest("Only GET and POST requests are supported")
@@ -384,11 +390,13 @@ public actor TorClient {
         )
     }
 
-    public func getExchangeRateUSD() async throws -> FiatCurrencyResult {
+    /// Fetches the ZEC/USD rate over Tor in one attempt, which ends within `timeoutMilliseconds`: the
+    /// native call cannot be interrupted any other way. ``ExchangeRateFetch`` retries it.
+    public func getExchangeRateUSD(timeoutMilliseconds: UInt64 = 30_000) async throws -> FiatCurrencyResult {
         try await prepareRuntime()
         guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
 
-        let rate = zcashlc_get_exchange_rate_usd(runtime)
+        let rate = zcashlc_get_exchange_rate_usd_with_timeout(runtime, max(1, timeoutMilliseconds))
 
         if rate.is_sign_negative {
             throw ZcashError.rustTorClientGet(lastErrorMessage(fallback: "`TorClient.get` failed with unknown error"))
@@ -408,32 +416,82 @@ public actor TorClient {
 
         return newValue
     }
+}
 
-    public func connectToLightwalletd(endpoint: String) async throws -> TorLwdConn {
-        try await prepareRuntime()
-        guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
+extension TorClient {
+    /// The native deadline of ``httpRequest(for:maxBytes:retryLimit:)``: `request.timeoutInterval` for the
+    /// whole call, so a stuck exit or a slow body cannot hold it past what its caller asked for. Without
+    /// it, each of up to `retryLimit + 1` attempts had the client's own connect, request and body
+    /// deadlines (minutes in all). A missing or nonpositive interval gets the `URLRequest` default.
+    static func totalTimeoutMilliseconds(of request: URLRequest) -> UInt64 {
+        let seconds = request.timeoutInterval
+        guard seconds.isFinite, seconds > 0 else { return defaultTimeoutMilliseconds }
+        return UInt64(max(1, (min(seconds, maximumTimeoutSeconds) * 1000).rounded(.up)))
+    }
 
+    /// `URLRequest`'s default `timeoutInterval`, in milliseconds.
+    static let defaultTimeoutMilliseconds: UInt64 = 60_000
+
+    /// A day: a longer interval is taken as this.
+    private static let maximumTimeoutSeconds: TimeInterval = 86_400
+
+    /// Connects to the lightwalletd server at `endpoint` on an isolated circuit of its own.
+    ///
+    /// The connect runs off this actor, on an isolated runtime this actor hands over (as ``httpGet(for:retryLimit:timeoutMilliseconds:)``
+    /// does): a connect can take tens of seconds over Tor, and it used to hold this client, and every caller isolating
+    /// from it, for all that time. The native connect is bounded (two attempts of at most 20 s), and a submission's
+    /// budget bounds it further.
+    public nonisolated func connectToLightwalletd(endpoint: String) async throws -> TorLwdConn {
         guard !endpoint.containsCStringNullBytesBeforeStringEnding() else {
             throw ZcashError.rustTorConnectToLightwalletd("endpoint string contains null bytes")
         }
-
-        let lwdConnPtr: OpaquePointer?
-        if let budget = SubmissionBudget.current {
-            lwdConnPtr = httpGetNative.connectLightwalletdWithTimeout(
-                runtime, [CChar](endpoint.utf8CString), try budget.remainingMilliseconds()
-            )
-        } else {
-            lwdConnPtr = httpGetNative.connectLightwalletd(runtime, [CChar](endpoint.utf8CString))
+        let native = httpGetNative
+        let (isolated, timeout) = try await isolatedRuntimeForConnect()
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.connectQueue.async {
+                let endpointCString = [CChar](endpoint.utf8CString)
+                let connection: OpaquePointer?
+                if let timeout {
+                    connection = native.connectLightwalletdWithTimeout(isolated.pointer, endpointCString, timeout)
+                } else {
+                    connection = native.connectLightwalletd(isolated.pointer, endpointCString)
+                }
+                // The error is this thread's; read it before anything else runs here.
+                let failure = connection == nil
+                    ? lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` failed with unknown error")
+                    : nil
+                // The connection holds its own handle of the Tor client, so the runtime it was opened on is no longer needed.
+                native.freeRuntime(isolated.pointer)
+                if let connection {
+                    continuation.resume(returning: TorLwdConn(connPtr: connection, free: native.freeLightwalletd))
+                } else {
+                    continuation.resume(throwing: ZcashError.rustTorConnectToLightwalletd(failure ?? ""))
+                }
+            }
         }
-
-        guard let lwdConnPtr else {
-            throw ZcashError.rustTorConnectToLightwalletd(
-                lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` failed with unknown error")
-            )
-        }
-
-        return TorLwdConn(connPtr: lwdConnPtr, free: httpGetNative.freeLightwalletd)
     }
+
+    /// The queue of the blocking native connects, concurrent: one stuck connect holds up no other.
+    private static let connectQueue = DispatchQueue(label: "cash.z.tor.connect", qos: .userInitiated, attributes: .concurrent)
+
+    /// An isolated runtime of this client, owned by the caller, who frees it with `freeRuntime`, and what is
+    /// left of a submission's budget once the runtime is ready (nil outside a submission).
+    private func isolatedRuntimeForConnect() async throws -> (TorOwnedRuntime, UInt64?) {
+        try await prepareRuntime()
+        guard let runtime = underlyingRuntime else { throw ZcashError.torClientUnavailable }
+        let timeout = try SubmissionBudget.current?.remainingMilliseconds()
+        guard let isolated = httpGetNative.isolateRuntime(runtime) else {
+            throw ZcashError.rustTorConnectToLightwalletd(
+                lastErrorMessage(fallback: "`TorClient.connectToLightwalletd` could not isolate the runtime")
+            )
+        }
+        return (TorOwnedRuntime(pointer: isolated), timeout)
+    }
+}
+
+/// A native runtime handed from a ``TorClient`` to the one operation that frees it.
+private struct TorOwnedRuntime: @unchecked Sendable {
+    let pointer: OpaquePointer
 }
 
 private struct TorRuntimeAttempt {

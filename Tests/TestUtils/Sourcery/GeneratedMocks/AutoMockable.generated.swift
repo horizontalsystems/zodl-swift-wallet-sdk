@@ -3976,49 +3976,49 @@ class SynchronizerMock: Synchronizer {
 
     // MARK: - lockMigrationResidual
 
-    var lockMigrationResidualAccountUUIDThrowableError: Error?
-    var lockMigrationResidualAccountUUIDCallsCount = 0
-    var lockMigrationResidualAccountUUIDCalled: Bool {
-        return lockMigrationResidualAccountUUIDCallsCount > 0
+    var lockMigrationResidualAccountUUIDSourcePoolThrowableError: Error?
+    var lockMigrationResidualAccountUUIDSourcePoolCallsCount = 0
+    var lockMigrationResidualAccountUUIDSourcePoolCalled: Bool {
+        return lockMigrationResidualAccountUUIDSourcePoolCallsCount > 0
     }
-    var lockMigrationResidualAccountUUIDReceivedAccountUUID: AccountUUID?
-    var lockMigrationResidualAccountUUIDReturnValue: Zatoshi!
-    var lockMigrationResidualAccountUUIDClosure: ((AccountUUID) async throws -> Zatoshi)?
+    var lockMigrationResidualAccountUUIDSourcePoolReceivedArguments: (accountUUID: AccountUUID, sourcePool: MigrationSourcePool)?
+    var lockMigrationResidualAccountUUIDSourcePoolReturnValue: Zatoshi!
+    var lockMigrationResidualAccountUUIDSourcePoolClosure: ((AccountUUID, MigrationSourcePool) async throws -> Zatoshi)?
 
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
-        if let error = lockMigrationResidualAccountUUIDThrowableError {
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
+        if let error = lockMigrationResidualAccountUUIDSourcePoolThrowableError {
             throw error
         }
-        lockMigrationResidualAccountUUIDCallsCount += 1
-        lockMigrationResidualAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = lockMigrationResidualAccountUUIDClosure {
-            return try await closure(accountUUID)
+        lockMigrationResidualAccountUUIDSourcePoolCallsCount += 1
+        lockMigrationResidualAccountUUIDSourcePoolReceivedArguments = (accountUUID: accountUUID, sourcePool: sourcePool)
+        if let closure = lockMigrationResidualAccountUUIDSourcePoolClosure {
+            return try await closure(accountUUID, sourcePool)
         } else {
-            return lockMigrationResidualAccountUUIDReturnValue
+            return lockMigrationResidualAccountUUIDSourcePoolReturnValue
         }
     }
 
     // MARK: - unlockMigrationResidual
 
-    var unlockMigrationResidualAccountUUIDThrowableError: Error?
-    var unlockMigrationResidualAccountUUIDCallsCount = 0
-    var unlockMigrationResidualAccountUUIDCalled: Bool {
-        return unlockMigrationResidualAccountUUIDCallsCount > 0
+    var unlockMigrationResidualAccountUUIDSourcePoolThrowableError: Error?
+    var unlockMigrationResidualAccountUUIDSourcePoolCallsCount = 0
+    var unlockMigrationResidualAccountUUIDSourcePoolCalled: Bool {
+        return unlockMigrationResidualAccountUUIDSourcePoolCallsCount > 0
     }
-    var unlockMigrationResidualAccountUUIDReceivedAccountUUID: AccountUUID?
-    var unlockMigrationResidualAccountUUIDReturnValue: Int!
-    var unlockMigrationResidualAccountUUIDClosure: ((AccountUUID) async throws -> Int)?
+    var unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments: (accountUUID: AccountUUID, sourcePool: MigrationSourcePool)?
+    var unlockMigrationResidualAccountUUIDSourcePoolReturnValue: Int!
+    var unlockMigrationResidualAccountUUIDSourcePoolClosure: ((AccountUUID, MigrationSourcePool) async throws -> Int)?
 
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
-        if let error = unlockMigrationResidualAccountUUIDThrowableError {
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
+        if let error = unlockMigrationResidualAccountUUIDSourcePoolThrowableError {
             throw error
         }
-        unlockMigrationResidualAccountUUIDCallsCount += 1
-        unlockMigrationResidualAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = unlockMigrationResidualAccountUUIDClosure {
-            return try await closure(accountUUID)
+        unlockMigrationResidualAccountUUIDSourcePoolCallsCount += 1
+        unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments = (accountUUID: accountUUID, sourcePool: sourcePool)
+        if let closure = unlockMigrationResidualAccountUUIDSourcePoolClosure {
+            return try await closure(accountUUID, sourcePool)
         } else {
-            return unlockMigrationResidualAccountUUIDReturnValue
+            return unlockMigrationResidualAccountUUIDSourcePoolReturnValue
         }
     }
 
@@ -6732,49 +6732,49 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
 
     // MARK: - lockMigrationResidual
 
-    var lockMigrationResidualAccountUUIDThrowableError: Error?
-    var lockMigrationResidualAccountUUIDCallsCount = 0
-    var lockMigrationResidualAccountUUIDCalled: Bool {
-        return lockMigrationResidualAccountUUIDCallsCount > 0
+    var lockMigrationResidualAccountUUIDSourcePoolThrowableError: Error?
+    var lockMigrationResidualAccountUUIDSourcePoolCallsCount = 0
+    var lockMigrationResidualAccountUUIDSourcePoolCalled: Bool {
+        return lockMigrationResidualAccountUUIDSourcePoolCallsCount > 0
     }
-    var lockMigrationResidualAccountUUIDReceivedAccountUUID: AccountUUID?
-    var lockMigrationResidualAccountUUIDReturnValue: Zatoshi!
-    var lockMigrationResidualAccountUUIDClosure: ((AccountUUID) async throws -> Zatoshi)?
+    var lockMigrationResidualAccountUUIDSourcePoolReceivedArguments: (accountUUID: AccountUUID, sourcePool: MigrationSourcePool)?
+    var lockMigrationResidualAccountUUIDSourcePoolReturnValue: Zatoshi!
+    var lockMigrationResidualAccountUUIDSourcePoolClosure: ((AccountUUID, MigrationSourcePool) async throws -> Zatoshi)?
 
-    func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
-        if let error = lockMigrationResidualAccountUUIDThrowableError {
+    func lockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Zatoshi {
+        if let error = lockMigrationResidualAccountUUIDSourcePoolThrowableError {
             throw error
         }
-        lockMigrationResidualAccountUUIDCallsCount += 1
-        lockMigrationResidualAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = lockMigrationResidualAccountUUIDClosure {
-            return try await closure(accountUUID)
+        lockMigrationResidualAccountUUIDSourcePoolCallsCount += 1
+        lockMigrationResidualAccountUUIDSourcePoolReceivedArguments = (accountUUID: accountUUID, sourcePool: sourcePool)
+        if let closure = lockMigrationResidualAccountUUIDSourcePoolClosure {
+            return try await closure(accountUUID, sourcePool)
         } else {
-            return lockMigrationResidualAccountUUIDReturnValue
+            return lockMigrationResidualAccountUUIDSourcePoolReturnValue
         }
     }
 
     // MARK: - unlockMigrationResidual
 
-    var unlockMigrationResidualAccountUUIDThrowableError: Error?
-    var unlockMigrationResidualAccountUUIDCallsCount = 0
-    var unlockMigrationResidualAccountUUIDCalled: Bool {
-        return unlockMigrationResidualAccountUUIDCallsCount > 0
+    var unlockMigrationResidualAccountUUIDSourcePoolThrowableError: Error?
+    var unlockMigrationResidualAccountUUIDSourcePoolCallsCount = 0
+    var unlockMigrationResidualAccountUUIDSourcePoolCalled: Bool {
+        return unlockMigrationResidualAccountUUIDSourcePoolCallsCount > 0
     }
-    var unlockMigrationResidualAccountUUIDReceivedAccountUUID: AccountUUID?
-    var unlockMigrationResidualAccountUUIDReturnValue: Int!
-    var unlockMigrationResidualAccountUUIDClosure: ((AccountUUID) async throws -> Int)?
+    var unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments: (accountUUID: AccountUUID, sourcePool: MigrationSourcePool)?
+    var unlockMigrationResidualAccountUUIDSourcePoolReturnValue: Int!
+    var unlockMigrationResidualAccountUUIDSourcePoolClosure: ((AccountUUID, MigrationSourcePool) async throws -> Int)?
 
-    func unlockMigrationResidual(accountUUID: AccountUUID) async throws -> Int {
-        if let error = unlockMigrationResidualAccountUUIDThrowableError {
+    func unlockMigrationResidual(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> Int {
+        if let error = unlockMigrationResidualAccountUUIDSourcePoolThrowableError {
             throw error
         }
-        unlockMigrationResidualAccountUUIDCallsCount += 1
-        unlockMigrationResidualAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = unlockMigrationResidualAccountUUIDClosure {
-            return try await closure(accountUUID)
+        unlockMigrationResidualAccountUUIDSourcePoolCallsCount += 1
+        unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments = (accountUUID: accountUUID, sourcePool: sourcePool)
+        if let closure = unlockMigrationResidualAccountUUIDSourcePoolClosure {
+            return try await closure(accountUUID, sourcePool)
         } else {
-            return unlockMigrationResidualAccountUUIDReturnValue
+            return unlockMigrationResidualAccountUUIDSourcePoolReturnValue
         }
     }
 

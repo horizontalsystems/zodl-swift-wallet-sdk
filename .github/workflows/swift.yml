@@ -52,13 +52,20 @@ jobs:
       timeout-minutes: 1
 
     # The runner image already ships rustup, so no toolchain action is needed.
+    # The toolchain goes into a folder of its own: the self-hosted image ships a
+    # stable toolchain too, and once a newer stable is out, rustup cannot update
+    # that copy in place ("Invalid cross-device link").
     - name: Setup Rust
+      env:
+        RUSTUP_HOME: ${{ runner.temp }}/rustup
       run: |
         rustup toolchain install stable --profile minimal --component rustfmt
         rustup override set stable
 
     - name: Rustfmt
       timeout-minutes: 5
+      env:
+        RUSTUP_HOME: ${{ runner.temp }}/rustup
       run: make check-format-rust
 
   build:

@@ -508,24 +508,25 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
     /// nothing is broadcast).
     func testLockMigrationResidualForwardsToTheAccountsActor() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDReturnValue = Zatoshi(21_500)
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi(21_500)
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
-        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
 
         XCTAssertEqual(locked, Zatoshi(21_500))
-        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
     }
 
     /// A lock failure (in particular the concurrent-lock race, which the caller may retry)
     /// propagates through the `Synchronizer` surface untouched.
     func testLockMigrationResidualPropagatesTheWeldingError() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.lockMigrationResidualAccountUUIDThrowableError = ZcashError.rustMigrationLockResidual("concurrent lock race")
+        welding.lockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationLockResidual("concurrent lock race")
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
         do {
-            _ = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+            _ = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
             XCTFail("expected rustMigrationLockResidual to propagate")
         } catch ZcashError.rustMigrationLockResidual {
             // expected
@@ -535,17 +536,57 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
     }
 
     /// `unlockMigrationResidual` — the release half; "Migrate anyway" composes as this call
-    /// followed by `proposeImmediateMigration` — forwards to the per-account actor and returns the
+    /// followed by `proposeImmediateMigration` with the same pool — forwards to the per-account actor and returns the
     /// cleared-lock count untouched.
     func testUnlockMigrationResidualForwardsToTheAccountsActor() async throws {
         let welding = ZcashRustBackendWeldingMock()
-        welding.unlockMigrationResidualAccountUUIDReturnValue = 7
+        welding.unlockMigrationResidualAccountUUIDSourcePoolReturnValue = 7
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        let cleared = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
+
+        XCTAssertEqual(cleared, 7)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .sapling)
+    }
+
+    func testUnlockMigrationResidualPropagatesTheWeldingError() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.unlockMigrationResidualAccountUUIDSourcePoolThrowableError = ZcashError.rustMigrationUnlockResidual("boom")
+        let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        do {
+            _ = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID, sourcePool: .sapling)
+            XCTFail("expected rustMigrationUnlockResidual to propagate")
+        } catch ZcashError.rustMigrationUnlockResidual {
+            // expected
+        } catch {
+            XCTFail("expected rustMigrationUnlockResidual, got \(error)")
+        }
+    }
+
+    func testOneArgumentLockMigrationResidualMeansOrchard() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.lockMigrationResidualAccountUUIDSourcePoolReturnValue = Zatoshi(21_500)
+        let synchronizer: any Synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        let locked = try await synchronizer.lockMigrationResidual(accountUUID: accountUUID)
+
+        XCTAssertEqual(locked, Zatoshi(21_500))
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.lockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .orchard)
+    }
+
+    func testOneArgumentUnlockMigrationResidualMeansOrchard() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.unlockMigrationResidualAccountUUIDSourcePoolReturnValue = 7
+        let synchronizer: any Synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
         let cleared = try await synchronizer.unlockMigrationResidual(accountUUID: accountUUID)
 
         XCTAssertEqual(cleared, 7)
-        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDReceivedAccountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.accountUUID, accountUUID)
+        XCTAssertEqual(welding.unlockMigrationResidualAccountUUIDSourcePoolReceivedArguments?.sourcePool, .orchard)
     }
 
     /// `estimateMigrationRuns` forwards to the per-account actor and hands the engine's
@@ -940,6 +981,175 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
         XCTAssertEqual(recorder.callCount, 1, "the host must be consulted when the synchronizer is not syncing")
     }
 
+    // MARK: - Enforcement: the engine's late lookups
+
+    /// The engine's lookups are held back from before the broadcaster connects until the broadcast
+    /// has returned.
+    func testMigrationBroadcastsHoldTheEngineGuardUntilTheyReturn() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        let broadcaster = ScriptedBroadcaster(script: .unreadableHeight)
+        var heldAtConnect: [Bool] = []
+        broadcaster.onBroadcast = { heldAtConnect.append(engine.broadcastGuardDouble.isHeld) }
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(welding: ZcashRustBackendWeldingMock(), broadcaster: broadcaster),
+            engine: engine
+        )
+
+        for (index, broadcast) in migrationBroadcasts(of: synchronizer).enumerated() {
+            _ = try await broadcast.send()
+
+            XCTAssertEqual(heldAtConnect.count, index + 1, "\(broadcast.name) reaches the broadcaster once")
+            XCTAssertEqual(heldAtConnect.last, true, "\(broadcast.name) connects with the guard held")
+            XCTAssertFalse(engine.broadcastGuardDouble.isHeld, "\(broadcast.name) releases the guard when it returns")
+        }
+    }
+
+    func testMigrationBroadcastsReleaseTheEngineGuardWhenTheyThrow() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(
+                welding: ZcashRustBackendWeldingMock(),
+                broadcaster: ScriptedBroadcaster(script: .throwing(ZcashError.migrationTorUnavailable))
+            ),
+            engine: engine
+        )
+
+        for (index, broadcast) in migrationBroadcasts(of: synchronizer).enumerated() {
+            do {
+                _ = try await broadcast.send()
+                XCTFail("\(broadcast.name): expected migrationTorUnavailable")
+            } catch {
+                XCTAssertEqual((error as? ZcashError)?.code, .migrationTorUnavailable, broadcast.name)
+            }
+            XCTAssertEqual(engine.broadcastGuardDouble.takenCount, index + 1, broadcast.name)
+            XCTAssertEqual(engine.broadcastGuardDouble.releasedCount, index + 1, broadcast.name)
+        }
+    }
+
+    /// The guard does not hold sync passes back, so one can start while a broadcast waits for it.
+    /// The sync check therefore comes after the wait.
+    func testASyncThatStartsDuringTheWaitForTheEngineGuardRefusesTheBroadcast() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        let recorder = FactoryInvocationRecorder()
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(
+                welding: ZcashRustBackendWeldingMock(),
+                broadcaster: ScriptedBroadcaster(script: .unreadableHeight),
+                factoryRecorder: recorder
+            ),
+            engine: engine
+        )
+
+        for broadcast in migrationBroadcasts(of: synchronizer) {
+            await synchronizer.setInternalSyncStatusForTesting(.synced)
+            engine.broadcastGuardGate.close()
+            let waiting = expectation(description: "\(broadcast.name) waits for the guard")
+            await engine.onCall("broadcastGuard") { waiting.fulfill() }
+            let result = Task { try await broadcast.send() }
+            await fulfillment(of: [waiting], timeout: 5)
+
+            await synchronizer.setInternalSyncStatusForTesting(.syncing(0.5, false))
+            engine.broadcastGuardGate.open()
+
+            do {
+                _ = try await result.value
+                XCTFail("\(broadcast.name): expected migrationBroadcastDuringSync")
+            } catch {
+                XCTAssertEqual((error as? ZcashError)?.code, .migrationBroadcastDuringSync, broadcast.name)
+            }
+            XCTAssertFalse(engine.broadcastGuardDouble.isHeld, "\(broadcast.name) releases the guard when refused")
+        }
+        XCTAssertEqual(recorder.callCount, 0, "a refused broadcast never reaches the host")
+    }
+
+    /// The wait can outlast the caller's patience. A broadcast that nobody waits for any more must
+    /// not go out once the wait ends.
+    func testABroadcastCancelledDuringTheWaitForTheEngineGuardIsNotSent() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        let recorder = FactoryInvocationRecorder()
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(
+                welding: ZcashRustBackendWeldingMock(),
+                broadcaster: ScriptedBroadcaster(script: .unreadableHeight),
+                factoryRecorder: recorder
+            ),
+            engine: engine
+        )
+
+        for broadcast in migrationBroadcasts(of: synchronizer) {
+            engine.broadcastGuardGate.close()
+            let waiting = expectation(description: "\(broadcast.name) waits for the guard")
+            await engine.onCall("broadcastGuard") { waiting.fulfill() }
+            let result = Task { try await broadcast.send() }
+            await fulfillment(of: [waiting], timeout: 5)
+
+            result.cancel()
+            engine.broadcastGuardGate.open()
+
+            do {
+                _ = try await result.value
+                XCTFail("\(broadcast.name): expected CancellationError")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(broadcast.name): \(error)")
+            }
+            XCTAssertFalse(engine.broadcastGuardDouble.isHeld, "\(broadcast.name) releases the guard when cancelled")
+        }
+        XCTAssertEqual(recorder.callCount, 0, "a cancelled broadcast never reaches the host")
+    }
+
+    /// Switching Tor waits for every admitted request before it stops the engine, and stopping the
+    /// engine is what ends a long wait for the guard. A broadcast that is only waiting must
+    /// therefore not count as admitted.
+    func testABroadcastWaitingForTheEngineGuardDoesNotHoldUpATorSwitch() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(
+                welding: ZcashRustBackendWeldingMock(),
+                broadcaster: ScriptedBroadcaster(script: .unreadableHeight)
+            ),
+            engine: engine
+        )
+        let admission = mockContainer.resolve(SDKFlags.self).routeAdmission
+
+        for broadcast in migrationBroadcasts(of: synchronizer) {
+            engine.broadcastGuardGate.close()
+            let waiting = expectation(description: "\(broadcast.name) waits for the guard")
+            await engine.onCall("broadcastGuard") { waiting.fulfill() }
+            let result = Task { try await broadcast.send() }
+            await fulfillment(of: [waiting], timeout: 5)
+
+            try await admission.drain(deadline: DispatchTime.now().uptimeNanoseconds + 1_000_000_000)
+
+            engine.broadcastGuardGate.open()
+            _ = try await result.value
+        }
+    }
+
+    /// When the engine cannot hold its lookups back, nothing is broadcast next to them.
+    func testABroadcastIsRefusedWhenTheEngineCannotHoldItsLookupsBack() async throws {
+        let engine = GatedFakeSlipstreamEngine()
+        await engine.setBroadcastGuardError(ZcashError.migrationBroadcastDuringSync)
+        let recorder = FactoryInvocationRecorder()
+        let synchronizer = try makeSynchronizer(
+            migrationHost: makeHost(
+                welding: ZcashRustBackendWeldingMock(),
+                broadcaster: ScriptedBroadcaster(script: .unreadableHeight),
+                factoryRecorder: recorder
+            ),
+            engine: engine
+        )
+
+        for broadcast in migrationBroadcasts(of: synchronizer) {
+            do {
+                _ = try await broadcast.send()
+                XCTFail("\(broadcast.name): expected migrationBroadcastDuringSync")
+            } catch {
+                XCTAssertEqual((error as? ZcashError)?.code, .migrationBroadcastDuringSync, broadcast.name)
+            }
+        }
+        XCTAssertEqual(recorder.callCount, 0, "a refused broadcast never reaches the host")
+    }
+
     // MARK: - The preparation accessor (the txid seam)
 
     /// `takeMigrationPreparation` forwards to the per-account actor and is NOT sync-guarded: it
@@ -1062,7 +1272,10 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
     /// Builds a `SlipstreamSynchronizer` whose one `OrchardMigrationHost` is `migrationHost`,
     /// substituted via the same container-mock seam `SlipstreamSynchronizer.init` resolves the
     /// production host through -- mirrors `SDKSynchronizerMigrationTests.makeSynchronizer(migrationHost:)`.
-    private func makeSynchronizer(migrationHost: OrchardMigrationHost) throws -> SlipstreamSynchronizer {
+    private func makeSynchronizer(
+        migrationHost: OrchardMigrationHost,
+        engine: (any SlipstreamEngineControlling)? = nil
+    ) throws -> SlipstreamSynchronizer {
         mockContainer.mock(type: OrchardMigrationHost.self, isSingleton: true) { _ in migrationHost }
 
         let initializer = Initializer(
@@ -1081,7 +1294,32 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
             isExchangeRateEnabled: false
         )
 
+        if let engine {
+            return SlipstreamSynchronizer(initializer: initializer, alternateEndpoints: [], engine: engine)
+        }
         return SlipstreamSynchronizer(initializer: initializer)
+    }
+
+    /// The two members that broadcast, ready to call, so a rule for both is stated once.
+    private func migrationBroadcasts(
+        of synchronizer: SlipstreamSynchronizer
+    ) -> [(name: String, send: () async throws -> MigrationTransferResult)] {
+        let accountUUID = accountUUID
+        let options = MigrationNetworkPrivacyOptions(useTor: false, submissionEndpoint: submissionEndpoint)
+        let proposal = NoteSplitProposal(outputNotes: [Zatoshi(1_000)], fee: Zatoshi(100), proposalHandle: 1)
+        let usk = TestsData(networkType: .testnet).spendingKey
+        return [
+            ("performMigrationBroadcast", {
+                try await synchronizer.performMigrationBroadcast(
+                    accountUUID: accountUUID,
+                    MigrationBroadcastInstruction(id: 1),
+                    options: options
+                )
+            }),
+            ("submitNoteSplit", {
+                try await synchronizer.submitNoteSplit(accountUUID: accountUUID, proposal: proposal, usk: usk, options: options)
+            })
+        ]
     }
 
     /// Builds an `OrchardMigrationHost` via its injecting initializer, following R4-A/R4-B's seam

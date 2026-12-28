@@ -43,6 +43,7 @@ protocol SlipstreamEngineControlling: Actor {
     func stop() async -> SlipstreamStopReport
     func stopForWalletChange() async -> SlipstreamStopReport
     func notifyTxChange() async
+    func broadcastGuard() async throws -> (any SlipstreamBroadcastGuarding)?
     func close() async
     func reopen(server newServer: LightWalletEndpoint, network: ZcashNetwork) async throws
     func walletSummary(confirmationsPolicy: ConfirmationsPolicy) async -> WalletSummary?
